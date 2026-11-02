@@ -1,23 +1,22 @@
 {
-  "name": "se_project_grp_27",
+  "name": "howl2go",
   "version": "1.0.0",
-  "description": "- Proj 1   - Proj 1a1 - Problem familiarization   - Proj 1b1 - Problem Anticipation   - Proj 1c1 - Problem Condensation   - Proj 1d1 - Problem Reflection   - Proj 1e1 - Poster",
-  "main": "index.js",
+  "description": "Howl2Go: natural-language fast food search with nutrition-aware recommendations",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "prepare": "husky"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/harsha711/SE_Project_Grp_27.git"
+    "url": "git+https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO.git"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/harsha711/SE_Project_Grp_27/issues"
+    "url": "https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues"
   },
-  "homepage": "https://github.com/harsha711/SE_Project_Grp_27#readme",
+  "homepage": "https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO#readme",
   "lint-staged": {
     "*.{js,jsx,ts,tsx}": [
       "echo 'Checking JavaScript/TypeScript files...'"

@@ -8,17 +8,9 @@
 
 *Crave it. Find it. Instantly.*
 
-
-
 [![Watch the demo](https://img.youtube.com/vi/VIDEO_ID_HERE/0.jpg)](https://drive.google.com/file/d/1GpH5jJUv2xHC_xYNScsTxllGcykTA2Hj/view?usp=drive_link)
 
-
 <!-- Build & Quality Badges -->
-[![Backend Deployment Status](https://img.shields.io/badge/Backend-Live-brightgreen.svg?style=flat&logo=render)](https://howl2go-backend-service.onrender.com/api/health)
-[![DOI](https://img.shields.io/badge/DOI-10.5281/zenodo.17547804-blue?style=flat-square)](https://doi.org/10.5281/zenodo.17547804)
-[![Coverage Status](https://coveralls.io/repos/github/harsha711/SE_Project_Grp_27/badge.svg?branch=main)](https://coveralls.io/github/harsha711/SE_Project_Grp_27?branch=main)
-[![Build Status](https://img.shields.io/badge/build-passing-brightgreen)](https://github.com/harsha711/SE_Project_Grp_27)
-[![Tests](https://img.shields.io/badge/tests-404%20passing-success)](https://github.com/harsha711/SE_Project_Grp_27)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <!-- Technology Badges -->
@@ -32,7 +24,7 @@
 <!-- Frontend Stack -->
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-4-06B6D4?logo=tailwindcss)](https://tailwindcss.com/)
 [![Framer Motion](https://img.shields.io/badge/Framer-Motion-BC4DD4?logo=framer)](https://www.framer.com/motion/)
-[![Jest](https://img.shields.io/badge/Jest-29-C21325?logo=jest)](https://jestjs.io/)
+[![Jest](https://img.shields.io/badge/Jest-30-C21325?logo=jest)](https://jestjs.io/)
 [![Testing Library](https://img.shields.io/badge/Testing_Library-React-E33332?logo=testinglibrary)](https://testing-library.com/)
 
 <!-- Code Quality & Tools -->
@@ -41,13 +33,7 @@
 [![Husky](https://img.shields.io/badge/Husky-Git_Hooks-42B883)](https://typicode.github.io/husky/)
 [![Code Style](https://img.shields.io/badge/code_style-standard-brightgreen.svg)](https://standardjs.com/)
 
-<!-- Project Stats -->
-[![GitHub Stars](https://img.shields.io/github/stars/harsha711/SE_Project_Grp_27?style=social)](https://github.com/harsha711/SE_Project_Grp_27)
-[![GitHub Forks](https://img.shields.io/github/forks/harsha711/SE_Project_Grp_27?style=social)](https://github.com/harsha711/SE_Project_Grp_27/fork)
-[![GitHub Issues](https://img.shields.io/github/issues/harsha711/SE_Project_Grp_27)](https://github.com/harsha711/SE_Project_Grp_27/issues)
-[![GitHub Pull Requests](https://img.shields.io/github/issues-pr/harsha711/SE_Project_Grp_27)](https://github.com/harsha711/SE_Project_Grp_27/pulls)
-
-[Documentation](Proj_2/docs/) • [Getting Started](Proj_2/docs/GETTING_STARTED.md) • [API Docs](Proj_2/docs/API_DOCUMENTATION.md) • [Features](Proj_2/docs/FEATURES.md)
+[Documentation](app/docs/) • [Getting Started](app/docs/GETTING_STARTED.md) • [API Docs](app/docs/API_DOCUMENTATION.md) • [Features](app/docs/FEATURES.md)
 
 </div>
 
@@ -72,7 +58,7 @@ Our AI instantly understands your requirements and shows you exactly what you're
 <td width="50%">
 
 ### 🧠 **Natural Language Search**
-Search using conversational queries instead of complex filters. Powered by Llama 3.1 via Groq.
+Search using conversational queries instead of complex filters. Powered by Qwen3.8 via Groq.
 
 ### 📊 **Smart Nutritional Filtering**
 Filter by calories, protein, carbs, fat, fiber, sugar, transfat, and 10+ nutritional parameters.
@@ -105,8 +91,8 @@ Complete REST API, TypeScript support, comprehensive docs, and pre-commit and po
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/harsha711/SE_Project_Grp_27.git
-cd SE_Project_Grp_27/Proj\ 2
+git clone https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO.git
+cd CSC-519-Project-HOWL2GO/app
 ```
 
 ### 2. Setup Backend
@@ -135,7 +121,7 @@ npm run dev
 ### 4. Open Application
 Navigate to **http://localhost:3000** and start searching!
 
-📖 **[Full Setup Guide →](Proj_2/docs/DEVELOPER_SETUP.md)**
+📖 **[Full Setup Guide →](app/docs/DEVELOPER_SETUP.md)**
 
 ## 🎯 How It Works
 
@@ -158,7 +144,7 @@ graph LR
 
 | Home Page | Search Results |
 |-----------|----------------|
-| <img src="Proj_2/docs/screenshots/home.png" width="400" alt="Home Page"/> | <img src="Proj_2/docs/screenshots/results.png" width="400" alt="Search Results"/> |
+| <img src="app/docs/screenshots/home.png" width="400" alt="Home Page"/> | <img src="app/docs/screenshots/results.png" width="400" alt="Search Results"/> |
 
 ## 🛠️ Tech Stack
 
@@ -172,7 +158,7 @@ graph LR
 **Backend**
 - Node.js 18+ with Express.js 5
 - MongoDB Atlas with Mongoose
-- Groq SDK (Llama 3.1 8B Instant)
+- Groq SDK (Qwen3.8 27B)
 - CORS, Morgan, dotenv
 
 **DevOps**
@@ -185,10 +171,10 @@ graph LR
 
 | Document | Description |
 |----------|-------------|
-| [Getting Started](Proj_2/docs/GETTING_STARTED.md) | Complete user guide with search examples |
-| [Developer Setup](Proj_2/docs/DEVELOPER_SETUP.md) | Development environment setup |
-| [API Documentation](Proj_2/docs/API_DOCUMENTATION.md) | REST API reference |
-| [Features](Proj_2/docs/FEATURES.md) | Complete feature catalog |
+| [Getting Started](app/docs/GETTING_STARTED.md) | Complete user guide with search examples |
+| [Developer Setup](app/docs/DEVELOPER_SETUP.md) | Development environment setup |
+| [API Documentation](app/docs/API_DOCUMENTATION.md) | REST API reference |
+| [Features](app/docs/FEATURES.md) | Complete feature catalog |
 
 ## 🧪 Testing
 
@@ -211,14 +197,13 @@ npm test
 ## 🗂️ Project Structure
 
 ```
-SE_Project_Grp_27/
-├── Proj_2/
+CSC-519-Project-HOWL2GO/
+├── .github/workflows/        # Backend and frontend CI
+├── app/
 │   ├── Howl2Go_backend/      # Express.js API server
 │   ├── Howl2Go_frontend/     # Next.js React app
-│   ├── Howl2Go_LLM/          # LLM testing scripts
-│   ├── docs/                 # Project documentation
-|
-├── Proj_1/                   # Project planning docs
+│   ├── data/fast-food/       # Nutrition CSV for npm run import:fastfood
+│   └── docs/                 # Project documentation
 └── README.md                 # This file
 ```
 
@@ -242,19 +227,7 @@ SE_Project_Grp_27/
 - Group Orders Optimization
 - Smart Reordering Suggestions
 
-**[Full Roadmap →](Proj_2/docs/FEATURES.md)**
-
-## 👥 Team
-
-**SE_Project_Grp_27**
-- Lead Developers:  
-[Harsha](https://github.com/harsha711)  <br>
-[Pratham](https://github.com/pratham2879)  <br>
-[Samarth](https://github.com/Samarth061)  <br>
-[Jai](https://github.com/JaiRumz)  <br>
-
-- Course: Software Engineering  
-- Institution: NC State University (Fall 2025)
+**[Full Roadmap →](app/docs/FEATURES.md)**
 
 ## 📄 License
 
@@ -280,14 +253,14 @@ We welcome contributions! Please see our [Contributing Guide](CONTRIBUTING.md) f
 ## 📞 Support
 
 - 📧 Email: supp0rt.howl2go@gmail.com
-- 🐛 Issues: [GitHub Issues](https://github.com/harsha711/SE_Project_Grp_27/issues)
-- 💬 Discussions: [GitHub Discussions](https://github.com/harsha711/SE_Project_Grp_27/discussions)
+- 🐛 Issues: [GitHub Issues](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues)
+- 💬 Discussions: [GitHub Discussions](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/discussions)
 
 ---
 
 <div align="center">
 
-**Made with ❤️ by SE_Project_Grp_27**
+**Made with ❤️ by the Howl2Go team**
 
 *Crave it. Find it. Instantly.*
 

@@ -7,25 +7,28 @@ on:
     push:
         branches: ["main"]
         paths:
-            - "Proj_2/Howl2Go_frontend/**" # ⬅️ IMPORTANT: Only run if files in frontend folder changed
+            - "app/Howl2Go_frontend/**" # ⬅️ IMPORTANT: Only run if files in frontend folder changed
+            - ".github/workflows/frontend-ci.yml"
 
     # Also run on pull requests that target the 'main' branch
     pull_request:
         branches: ["main"]
         paths:
-            - "Proj_2/Howl2Go_frontend/**" # ⬅️ IMPORTANT: Only run if files in frontend folder changed
+            - "app/Howl2Go_frontend/**" # ⬅️ IMPORTANT: Only run if files in frontend folder changed
+            - ".github/workflows/frontend-ci.yml"
 
 # A workflow is made of one or more jobs
 jobs:
     # We have one job called 'test-frontend'
     test-frontend:
         # The type of server to run on
-        runs-on: ubuntu-latest
+        # GitHub-hosted runners are disabled for this repo by the enterprise admin
+        runs-on: self-hosted
 
         # ⬅️ IMPORTANT: Tell all commands to run inside the frontend folder
         defaults:
             run:
-                working-directory: "./Proj_2/Howl2Go_frontend"
+                working-directory: "./app/Howl2Go_frontend"
 
         # The sequence of steps to run
         steps:
@@ -47,20 +50,13 @@ jobs:
             # 4. Run linter to check code quality
             - name: Run linter
               run: npm run lint
-              continue-on-error: true # Don't fail the build if linting fails
 
             # 5. Run your tests
             # This runs the 'npm test' script from your package.json
             - name: Run tests
               run: npm test -- --passWithNoTests
-              continue-on-error: true # Continue even if some tests fail (96% passing)
 
-            # 6. Generate test coverage report
-            - name: Generate test coverage
-              run: npm run test:coverage -- --passWithNoTests
-              continue-on-error: true
-
-            # 7. Build the Next.js application
+            # 6. Build the Next.js application
             # This ensures your code can be built for production
             - name: Build application
               run: npm run build

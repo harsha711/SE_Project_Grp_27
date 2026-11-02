@@ -1,7 +1,0 @@
-node_modules/
-.env
-npm-debug.log
-.DS_Store
-coverage/
-src/scripts/
-src/dummy_tests/
