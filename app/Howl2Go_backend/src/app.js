@@ -5,6 +5,7 @@ import session from 'express-session';
 import MongoStore from 'connect-mongo';
 import env from './config/env.js';
 import routes from './routes/index.js';
+import healthRouter from './routes/health.routes.js';
 
 const app = express();
 
@@ -16,6 +17,9 @@ app.use(cors({
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
+
+// Probes must not create sessions or depend on the session store
+app.use('/api/health', healthRouter);
 
 // Session middleware
 app.use(session({

@@ -13,6 +13,12 @@ test("GET /api/health responds with service status", async () => {
     assert.ok(response.body.uptime >= 0);
 });
 
+test("GET /api/health does not create a session", async () => {
+    const response = await request(app).get("/api/health").expect(200);
+
+    assert.equal(response.headers["set-cookie"], undefined);
+});
+
 test("GET /api/unknown returns 404 payload", async () => {
     const response = await request(app).get("/api/unknown").expect(404);
 
