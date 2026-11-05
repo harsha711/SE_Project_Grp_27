@@ -2,7 +2,9 @@
 import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
 import assert from "node:assert/strict";
 import request from "supertest";
+import mongoose from "mongoose";
 import app from "../app.js";
+import connectDB from "../config/database.js";
 
 test("GET /api/health responds with service status", async () => {
     const response = await request(app).get("/api/health").expect(200);
@@ -23,6 +25,22 @@ test("GET /api/health/live returns ok", async () => {
     const response = await request(app).get("/api/health/live").expect(200);
 
     assert.equal(response.body.status, "ok");
+});
+
+test("GET /api/health/ready returns 503 when Mongo is not connected", async () => {
+    const response = await request(app).get("/api/health/ready").expect(503);
+
+    assert.equal(response.body.status, "not_ready");
+});
+
+test("GET /api/health/ready returns 200 when Mongo is connected", async () => {
+    await connectDB();
+    try {
+        const response = await request(app).get("/api/health/ready").expect(200);
+        assert.equal(response.body.status, "ready");
+    } finally {
+        await mongoose.connection.close();
+    }
 });
 
 test("GET /api/unknown returns 404 payload", async () => {

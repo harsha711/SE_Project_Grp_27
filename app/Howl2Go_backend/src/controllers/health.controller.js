@@ -1,3 +1,5 @@
+import mongoose from 'mongoose';
+
 export const getHealthStatus = (req, res) => {
   res.json({
     status: 'ok',
@@ -9,4 +11,12 @@ export const getHealthStatus = (req, res) => {
 
 export const getLiveness = (req, res) => {
   res.json({ status: 'ok' });
+};
+
+export const getReadiness = (req, res) => {
+  if (mongoose.connection.readyState === 1) {
+    return res.json({ status: 'ready' });
+  }
+
+  res.status(503).json({ status: 'not_ready', reason: 'mongodb_not_connected' });
 };
