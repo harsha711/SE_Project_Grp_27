@@ -7,6 +7,7 @@ import env from './config/env.js';
 import routes from './routes/index.js';
 import healthRouter from './routes/health.routes.js';
 import { register } from './config/metrics.js';
+import { recordRequestDuration } from './middleware/metrics.middleware.js';
 
 const app = express();
 
@@ -27,6 +28,9 @@ app.get('/metrics', async (req, res) => {
   res.set('Content-Type', register.contentType);
   res.send(await register.metrics());
 });
+
+// Below health and /metrics so the numbers only reflect real user traffic
+app.use(recordRequestDuration);
 
 // Session middleware
 app.use(session({
