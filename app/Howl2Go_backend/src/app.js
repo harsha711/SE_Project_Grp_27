@@ -6,6 +6,7 @@ import MongoStore from 'connect-mongo';
 import env from './config/env.js';
 import routes from './routes/index.js';
 import healthRouter from './routes/health.routes.js';
+import { register } from './config/metrics.js';
 
 const app = express();
 
@@ -20,6 +21,12 @@ app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
 
 // Probes must not create sessions or depend on the session store
 app.use('/api/health', healthRouter);
+
+// Same for Prometheus scrapes
+app.get('/metrics', async (req, res) => {
+  res.set('Content-Type', register.contentType);
+  res.send(await register.metrics());
+});
 
 // Session middleware
 app.use(session({
