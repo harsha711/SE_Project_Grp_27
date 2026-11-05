@@ -5,6 +5,7 @@ import request from "supertest";
 import mongoose from "mongoose";
 import app from "../app.js";
 import connectDB from "../config/database.js";
+import config from "../config/env.js";
 
 test("GET /api/health responds with service status", async () => {
     const response = await request(app).get("/api/health").expect(200);
@@ -13,6 +14,19 @@ test("GET /api/health responds with service status", async () => {
     assert.equal(response.body.service, "food-delivery-backend");
     assert.match(response.body.timestamp, /^\d{4}-\d{2}-\d{2}T/);
     assert.ok(response.body.uptime >= 0);
+});
+
+test("GET /api/health reports the app version", async () => {
+    const originalVersion = config.appVersion;
+    assert.equal(originalVersion, process.env.APP_VERSION || "dev");
+
+    config.appVersion = "1.2.3-test";
+    try {
+        const response = await request(app).get("/api/health").expect(200);
+        assert.equal(response.body.version, "1.2.3-test");
+    } finally {
+        config.appVersion = originalVersion;
+    }
 });
 
 test("GET /api/health does not create a session", async () => {

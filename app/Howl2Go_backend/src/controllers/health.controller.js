@@ -1,9 +1,11 @@
 import mongoose from 'mongoose';
+import config from '../config/env.js';
 
 export const getHealthStatus = (req, res) => {
   res.json({
     status: 'ok',
     service: 'food-delivery-backend',
+    version: config.appVersion,
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
   });
