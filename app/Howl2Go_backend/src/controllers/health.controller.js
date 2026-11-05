@@ -6,3 +6,7 @@ export const getHealthStatus = (req, res) => {
     timestamp: new Date().toISOString(),
   });
 };
+
+export const getLiveness = (req, res) => {
+  res.json({ status: 'ok' });
+};
