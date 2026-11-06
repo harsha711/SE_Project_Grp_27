@@ -15,6 +15,7 @@ previous="$(service_annotation "$component" "$namespace" "$PREVIOUS_SLOT_ANNOTAT
 [ -n "$previous" ] || fail "no previous slot recorded for $component, nothing to roll back to"
 
 if [ "$live" = "$previous" ]; then
+  set_service_slot "$component-preview" "$namespace" "$(other_slot "$live")"
   log "$component is already live on $previous, nothing to do"
   exit 0
 fi

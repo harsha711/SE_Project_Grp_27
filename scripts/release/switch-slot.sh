@@ -14,6 +14,7 @@ candidate="$(service_annotation "$component" "$namespace" "$CANDIDATE_SLOT_ANNOT
 [ -n "$candidate" ] || fail "no candidate recorded for $component. Run deploy-candidate.sh first"
 
 if [ "$live" = "$candidate" ]; then
+  set_service_slot "$component-preview" "$namespace" "$(other_slot "$live")"
   log "$component is already live on $candidate, nothing to do"
   exit 0
 fi

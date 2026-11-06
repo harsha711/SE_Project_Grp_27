@@ -18,11 +18,17 @@ candidate="$(other_slot "$live")"
 # Re-running after a switch must not overwrite the rollback copy in the idle slot
 if [ "$(slot_version "$component" "$live" "$namespace")" = "$version" ] \
   && [ "$(slot_image "$component" "$live" "$namespace")" = "$image" ]; then
+  set_service_slot "$component-preview" "$namespace" "$candidate"
   log "$component $version is already live on $live, nothing to do"
   exit 0
 fi
 
 log "$component is live on $live, deploying $version to $candidate"
+
+# The idle slot is about to change, so clear the notes first. If anything below fails,
+# switch and rollback refuse to send users there.
+kubectl patch service "$component" -n "$namespace" \
+  -p "{\"metadata\":{\"annotations\":{\"$CANDIDATE_SLOT_ANNOTATION\":null,\"$PREVIOUS_SLOT_ANNOTATION\":null}}}" >/dev/null
 
 kubectl patch deployment "$component-$candidate" -n "$namespace" \
   -p "{\"spec\":{\"template\":{\"metadata\":{\"labels\":{\"version\":\"$version\"}},\"spec\":{\"containers\":[{\"name\":\"$component\",\"image\":\"$image\"}]}}}}" >/dev/null
@@ -33,8 +39,7 @@ fi
 
 set_service_slot "$component-preview" "$namespace" "$candidate"
 
-# The idle slot now holds the candidate, so there is nothing to roll back to until the next switch
 kubectl patch service "$component" -n "$namespace" \
-  -p "{\"metadata\":{\"annotations\":{\"$CANDIDATE_SLOT_ANNOTATION\":\"$candidate\",\"$PREVIOUS_SLOT_ANNOTATION\":null}}}" >/dev/null
+  -p "{\"metadata\":{\"annotations\":{\"$CANDIDATE_SLOT_ANNOTATION\":\"$candidate\"}}}" >/dev/null
 
 log "$component-preview now points at $candidate ($version)"
