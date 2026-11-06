@@ -28,6 +28,7 @@ helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
   --wait --timeout 10m
 
 kubectl apply -f "$here/podmonitors/"
+kubectl apply -f "$here/rules/"
 kubectl apply -f "$here/traefik-metrics.yaml"
 
 kubectl get pods -n "$namespace"
