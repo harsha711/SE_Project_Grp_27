@@ -1,0 +1,54 @@
+# Shared helpers for the release scripts. Sourced, not run directly.
+
+PREVIOUS_SLOT_ANNOTATION="howl2go/previous-slot"
+CANDIDATE_SLOT_ANNOTATION="howl2go/candidate-slot"
+ROLLOUT_TIMEOUT="${ROLLOUT_TIMEOUT:-180s}"
+
+log() {
+  echo "[$(basename "$0")] $*"
+}
+
+fail() {
+  echo "[$(basename "$0")] ERROR: $*" >&2
+  exit 1
+}
+
+require_component() {
+  case "$1" in
+    backend|frontend) ;;
+    *) fail "component must be backend or frontend, got '$1'" ;;
+  esac
+}
+
+other_slot() {
+  case "$1" in
+    blue) echo green ;;
+    green) echo blue ;;
+    *) fail "unexpected slot '$1'" ;;
+  esac
+}
+
+# Prints the slot the stable Service points at
+active_slot() {
+  kubectl get service "$1" -n "$2" -o jsonpath='{.spec.selector.slot}'
+}
+
+service_annotation() {
+  kubectl get service "$1" -n "$2" -o json \
+    | sed -n "s|.*\"$3\": \"\([a-z]*\)\".*|\1|p" \
+    | head -n 1
+}
+
+slot_version() {
+  kubectl get deployment "$1-$2" -n "$3" -o jsonpath='{.spec.template.metadata.labels.version}'
+}
+
+slot_image() {
+  kubectl get deployment "$1-$2" -n "$3" -o jsonpath='{.spec.template.spec.containers[0].image}'
+}
+
+# Points a Service at a slot
+set_service_slot() {
+  kubectl patch service "$1" -n "$2" \
+    -p "{\"spec\":{\"selector\":{\"slot\":\"$3\"}}}" >/dev/null
+}
