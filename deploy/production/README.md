@@ -1,0 +1,46 @@
+# Production blue/green
+
+Each component runs in two slots, blue and green. Both stay running. Users go to the live slot, and a new version gets tested in the other one first.
+
+## Services
+
+| Service            | Purpose                 | Starts on |
+| ------------------ | ----------------------- | --------- |
+| `backend`          | Live backend            | blue      |
+| `backend-preview`  | Inactive backend        | green     |
+| `frontend`         | Live frontend           | blue      |
+| `frontend-preview` | Inactive frontend       | green     |
+
+The ingress sends users to `frontend`. Requests for the host `preview.howl2go.test` go to `frontend-preview`, so a candidate frontend can be tested and measured through Traefik. This route is for testing only.
+
+The backend and `/metrics` aren't exposed through the ingress.
+
+## What needs to exist first
+
+These aren't in this folder:
+
+- A `production` namespace
+- A `backend-secrets` Secret with `MONGODB_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET` and `SESSION_SECRET`
+- The images `howl2go-backend:dev` and `howl2go-frontend:dev`
+
+## Deploy
+
+Only use this to set up a new cluster. Running it again resets the Services to blue and the slots to the versions in these files, which can move users to the wrong slot.
+
+    kubectl apply -n production -f deploy/production
+
+## Switch traffic by hand
+
+Changing the slot in a Service selector moves traffic straight away, with no restart. The old slot keeps running, so switching back is the rollback.
+
+    kubectl patch service backend -n production -p '{"spec":{"selector":{"slot":"green"}}}'
+
+Check the live slot:
+
+    kubectl get service backend -n production -o jsonpath='{.spec.selector.slot}'
+
+On PowerShell, escape the quotes in the patch: `'{\"spec\":{\"selector\":{\"slot\":\"green\"}}}'`.
+
+## Versions
+
+The `version` label on a pod is copied into `APP_VERSION`, so the backend reports it at `/api/health` and in `app_info` at `/metrics`. It stays out of the Deployment selector, because a selector can't change after creation.
