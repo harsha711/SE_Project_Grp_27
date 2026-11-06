@@ -25,9 +25,11 @@ These aren't in this folder:
 
 ## Deploy
 
-Only use this to set up a new cluster. Running it again resets the Services to blue and the slots to the versions in these files, which can move users to the wrong slot.
+    scripts/release/setup-production.sh production
 
-    kubectl apply -n production -f deploy/production
+This creates anything that's missing and leaves the rest alone, so it's safe to re-run.
+
+Don't use `kubectl apply` on this folder on a live cluster. It resets the Services to blue and the slots to the versions in these files, which can move users to the wrong slot. To change a setting such as a probe on a live cluster, apply that one Deployment file only, and make sure its version label and image match what's running.
 
 ## Switch traffic by hand
 
