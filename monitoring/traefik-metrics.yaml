@@ -1,0 +1,13 @@
+# K3s merges this into its Traefik chart. It allows only one HelmChartConfig for the chart,
+# so any other Traefik settings for the cluster have to go in this same file.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    metrics:
+      prometheus:
+        # Same as the backend. The default has nothing between 0.3s and 1.2s
+        buckets: "0.05,0.1,0.25,0.3,0.5,1,2.5,5,10"
