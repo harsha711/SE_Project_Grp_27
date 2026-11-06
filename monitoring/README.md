@@ -36,6 +36,10 @@ Both PodMonitors have a `sampleLimit` of 2000. A scrape over the limit is reject
 
 Changing `traefik-metrics.yaml` restarts Traefik, and a few requests can fail during the restart. Don't change it during a release. Re-running `install.sh` without changing the file doesn't restart Traefik.
 
+## SLIs and SLOs
+
+`rules/sli.rules.yaml` turns the scraped metrics into request rate, error ratio and p95 latency. `SLO.md` explains the targets, the baselines and how to check the rules. `slo-thresholds.conf` holds the same targets for the release gate.
+
 ## Open the UIs
 
 Run each one in its own terminal:
