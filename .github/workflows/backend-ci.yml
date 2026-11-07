@@ -36,6 +36,11 @@ jobs:
               run: npm ci
               working-directory: "app/Howl2Go_backend"
 
+            # Fail on high or critical vulnerabilities in runtime dependencies (dev tooling isn't shipped)
+            - name: Audit dependencies
+              run: npm audit --omit=dev --audit-level=high
+              working-directory: "app/Howl2Go_backend"
+
             - name: Run linter
               run: npm run lint
               working-directory: "app/Howl2Go_backend"
