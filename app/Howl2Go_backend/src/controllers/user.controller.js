@@ -14,8 +14,8 @@ export const register = async (req, res) => {
         const { name, email, password } = req.body;
         //console.log(req.body);
 
-        // Validate required fields
-        if (!name || !email || !password) {
+        // Require non-empty strings: an object like {"$gt": ""} would otherwise reach the Mongo query
+        if (![name, email, password].every((v) => typeof v === "string" && v)) {
             return res.status(400).json({
                 success: false,
                 message: "Please provide name, email, and password",
@@ -100,8 +100,8 @@ export const login = async (req, res) => {
     try {
         const { email, password } = req.body;
 
-        // Validate required fields
-        if (!email || !password) {
+        // Require non-empty strings: an object like {"$gt": ""} would otherwise reach the Mongo query
+        if (![email, password].every((v) => typeof v === "string" && v)) {
             return res.status(400).json({
                 success: false,
                 message: "Please provide email and password",
