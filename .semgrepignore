@@ -1,0 +1,6 @@
+node_modules/
+.next/
+__tests__/
+app/data/
+coverage/
+*.min.js
