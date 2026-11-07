@@ -38,6 +38,10 @@ jobs:
             - name: Install dependencies
               run: npm ci
 
+            # Fail on high or critical vulnerabilities in runtime dependencies (dev tooling isn't shipped)
+            - name: Audit dependencies
+              run: npm audit --omit=dev --audit-level=high
+
             # 4. Run linter to check code quality
             - name: Run linter
               run: npm run lint
