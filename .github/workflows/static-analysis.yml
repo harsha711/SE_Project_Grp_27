@@ -26,16 +26,25 @@ jobs:
 
             # Semgrep CE: no account or token. Code scanning (SARIF upload) is off on this private repo,
             # so findings are printed as ::error annotations instead, which GitHub shows inline on the PR.
+            # The runner has no python3-venv or pip and we have no sudo there, so make the venv without pip
+            # and bootstrap pip from its pinned, checksum-verified wheel. The venv lives in the runner's home
+            # and is reused, so this only downloads once per Semgrep version.
             - name: Install Semgrep
               run: |
-                  python3 -m venv "$RUNNER_TEMP/semgrep"
-                  "$RUNNER_TEMP/semgrep/bin/pip" install --quiet semgrep==1.184.0
+                  SG="$HOME/.cache/semgrep-1.184.0"
+                  if [ ! -x "$SG/bin/semgrep" ]; then
+                    rm -rf "$SG" && python3 -m venv --without-pip "$SG"
+                    curl -fsSL -o "$RUNNER_TEMP/pip.whl" https://files.pythonhosted.org/packages/py3/p/pip/pip-24.2-py3-none-any.whl
+                    echo "2cd581cf58ab7fcfca4ce8efa6dcacd0de5bf8d0a3eb9ec927e07405f4d9e2a2  $RUNNER_TEMP/pip.whl" | sha256sum -c -
+                    "$SG/bin/python" "$RUNNER_TEMP/pip.whl/pip" install --quiet semgrep==1.184.0
+                  fi
+                  echo "$SG/bin" >> "$GITHUB_PATH"
 
             - name: Run Semgrep
               env:
                   SEMGREP_SEND_METRICS: "off"
               run: |
-                  "$RUNNER_TEMP/semgrep/bin/semgrep" scan --metrics=off \
+                  semgrep scan --metrics=off \
                     --config p/javascript --config p/typescript --config p/nodejsscan --config p/secrets \
                     --error --json --output semgrep.json app/
 
