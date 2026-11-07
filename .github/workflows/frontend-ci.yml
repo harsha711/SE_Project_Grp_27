@@ -1,26 +1,17 @@
 # A friendly name for your workflow, shown in GitHub
 name: Frontend CI
 
-# This controls *when* the workflow runs
+# Run on every push and PR into main or dev. No path filters: branch protection
+# requires this check, and a skipped workflow never reports a status.
 on:
-    # Run on pushes to the 'main' branch
     push:
-        branches: ["main"]
-        paths:
-            - "app/Howl2Go_frontend/**" # ⬅️ IMPORTANT: Only run if files in frontend folder changed
-            - ".github/workflows/frontend-ci.yml"
-
-    # Also run on pull requests that target the 'main' branch
+        branches: [main, dev]
     pull_request:
-        branches: ["main"]
-        paths:
-            - "app/Howl2Go_frontend/**" # ⬅️ IMPORTANT: Only run if files in frontend folder changed
-            - ".github/workflows/frontend-ci.yml"
+        branches: [main, dev]
 
 # A workflow is made of one or more jobs
 jobs:
-    # We have one job called 'test-frontend'
-    test-frontend:
+    frontend-test:
         # The type of server to run on
         # GitHub-hosted runners are disabled for this repo by the enterprise admin
         runs-on: self-hosted
@@ -46,6 +37,10 @@ jobs:
             # 'npm ci' is faster and safer for CI than 'npm install'
             - name: Install dependencies
               run: npm ci
+
+            # Fail on high or critical vulnerabilities in runtime dependencies (dev tooling isn't shipped)
+            - name: Audit dependencies
+              run: npm audit --omit=dev --audit-level=high
 
             # 4. Run linter to check code quality
             - name: Run linter
