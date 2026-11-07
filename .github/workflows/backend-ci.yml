@@ -36,6 +36,10 @@ jobs:
               run: npm ci
               working-directory: "app/Howl2Go_backend"
 
+            - name: Run linter
+              run: npm run lint
+              working-directory: "app/Howl2Go_backend"
+
             # Create .env for tests. MongoDB is the Atlas howl2go-test database (never the main howl2go DB:
             # tests run deleteMany({}) on users/carts). CI-only fallbacks are used if JWT/session secrets are unset.
             # The in-memory DB (USE_MEMORY_DB) can't run here: the runner CPU lacks AVX, which mongod 5.0+ needs.
