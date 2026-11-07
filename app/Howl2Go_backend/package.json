@@ -11,7 +11,8 @@
         "import:fastfood": "node src/scripts/importFastFoodData.js",
         "prepare": "husky",
         "enrich:fastfood": "node src/scripts/enrichFastFoodData.js",
-        "eval:search": "node src/scripts/evalSearch.js"
+        "eval:search": "node src/scripts/evalSearch.js",
+        "lint": "eslint ."
     },
     "keywords": [],
     "author": "",
@@ -31,7 +32,10 @@
         "morgan": "^1.10.1"
     },
     "devDependencies": {
+        "@eslint/js": "^9.39.5",
         "@types/node": "^24.10.0",
+        "eslint": "^9.39.5",
+        "globals": "^17.14.0",
         "husky": "^9.1.7",
         "lint-staged": "^16.2.4",
         "mongodb-memory-server": "^10.4.3",

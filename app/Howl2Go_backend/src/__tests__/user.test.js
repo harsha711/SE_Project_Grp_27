@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
+import { test, beforeAll, afterAll } from "@jest/globals";
 import assert from "node:assert/strict";
 import request from "supertest";
 import mongoose from "mongoose";
@@ -7,7 +7,6 @@ import User from "../models/User.js";
 import { generateAccessToken } from "../utils/jwt.util.js";
 import connectDB from "../config/database.js";
 
-let testUser;
 let authToken;
 
 // Setup before tests
@@ -53,7 +52,6 @@ test("POST /api/users/register - should register a new user successfully", async
     assert.ok(response.body.data.accessToken);
     assert.ok(response.body.data.refreshToken);
 
-    testUser = response.body.data.user;
     authToken = response.body.data.accessToken;
 });
 

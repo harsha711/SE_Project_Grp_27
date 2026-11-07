@@ -1,5 +1,4 @@
-import { describe, test, expect, afterAll, beforeAll } from "@jest/globals";
-import assert from "node:assert/strict";
+import { describe, test, expect, afterAll } from "@jest/globals";
 import mongoose from "mongoose";
 import connectDB from "../config/database.js";
 

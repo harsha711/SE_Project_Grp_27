@@ -86,7 +86,7 @@ export const verifyToken = (token, isRefreshToken = false) => {
 export const decodeToken = (token) => {
   try {
     return jwt.decode(token);
-  } catch (error) {
+  } catch {
     return null;
   }
 };
