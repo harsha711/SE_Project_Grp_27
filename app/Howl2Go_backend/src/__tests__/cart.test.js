@@ -952,7 +952,7 @@ describe("Cart API Tests", () => {
             });
 
             // Create an existing user cart with an item
-            const existingUserCart = await Cart.create({
+            await Cart.create({
                 sessionId: "different-session-id",
                 userId: user._id,
                 items: [{

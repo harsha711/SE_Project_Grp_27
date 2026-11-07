@@ -1,9 +1,6 @@
 // import test from 'node:test';
-import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
+import { test } from "@jest/globals";
 import assert from "node:assert/strict";
-import {
-    recommendFood
-} from "../controllers/food.controller.js";
 
 // Mock request and response objects
 const mockRequest = (body = {}, parsedCriteria = null, mongoQuery = null) => ({

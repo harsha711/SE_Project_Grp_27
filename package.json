@@ -17,17 +17,6 @@
     "url": "https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues"
   },
   "homepage": "https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO#readme",
-  "lint-staged": {
-    "*.{js,jsx,ts,tsx}": [
-      "echo 'Checking JavaScript/TypeScript files...'"
-    ],
-    "*.py": [
-      "echo 'Checking Python files...'"
-    ],
-    "*.{json,md,yml,yaml}": [
-      "echo 'Checking JSON/Markdown/YAML files...'"
-    ]
-  },
   "devDependencies": {
     "husky": "^9.1.7",
     "lint-staged": "^16.2.4"
