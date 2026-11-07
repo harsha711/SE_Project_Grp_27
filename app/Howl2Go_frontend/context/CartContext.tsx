@@ -70,6 +70,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         // Add new item - use price from API if available, otherwise calculate
         const itemPrice = foodItem.price ?? calculatePrice(foodItem.calories);
         const newItem: CartItem = {
+          // nosemgrep: node_insecure_random_generator -- a local list key, not a secret or token
           id: `cart-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
           foodItem,
           quantity,
