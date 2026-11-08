@@ -73,4 +73,4 @@ Traffic was 80% cart, 10% login and 10% profile. Frontend traffic only requested
 
 ## Check the rules
 
-    kubectl create --dry-run=client -f monitoring/rules/sli.rules.yaml -o jsonpath='{.spec}' | docker run -i --rm --entrypoint promtool prom/prometheus check rules
+    kubectl create --dry-run=client -f monitoring/rules/sli.rules.yaml -o jsonpath='{.spec}' | docker run -i --rm --entrypoint promtool prom/prometheus:v3.16.0 check rules
