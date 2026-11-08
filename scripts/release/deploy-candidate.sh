@@ -12,6 +12,10 @@ version="$3"
 namespace="$4"
 require_component "$component"
 
+# The version becomes a pod label, so it must be a valid label value. Checked before anything changes.
+[[ "$version" =~ ^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$ ]] \
+  || fail "version '$version' is not a valid label value (letters, digits, '.', '_', '-', at most 63)"
+
 live="$(active_slot "$component" "$namespace")"
 candidate="$(other_slot "$live")"
 
