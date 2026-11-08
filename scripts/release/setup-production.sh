@@ -9,10 +9,12 @@ source "$(dirname "$0")/helpers.sh"
 namespace="$1"
 manifests="$(dirname "$0")/../../deploy/production"
 
+# kubectl exits 1 whenever something already exists, so its exit code can't tell a re-run from a failure.
+# Accept only the lines we expect and fail on anything else, such as an unreachable cluster or a bad manifest.
 output="$(kubectl create --save-config -n "$namespace" -f "$manifests" 2>&1)" || true
 
-errors="$(echo "$output" | grep '^Error' | grep -v 'AlreadyExists' || true)"
-[ -z "$errors" ] || fail "$errors"
+unexpected="$(echo "$output" | grep -v ' created$' | grep -v 'AlreadyExists' | grep -v '^Warning:' | grep -v '^$' || true)"
+[ -z "$unexpected" ] || fail "$unexpected"
 
 created="$(echo "$output" | grep -c ' created$' || true)"
 existing="$(echo "$output" | grep -c 'AlreadyExists' || true)"
