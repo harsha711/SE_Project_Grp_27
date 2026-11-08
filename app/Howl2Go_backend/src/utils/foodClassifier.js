@@ -84,6 +84,7 @@ const MCDONALDS_NOT_VEGETARIAN = /fries|hash brown/;
  * @returns {{category: string, tags: string[]}}
  */
 export const classifyItem = (item, company = "") => {
+    // nosemgrep: regex_dos -- /\s+/ is linear and every pattern here is a constant, not user input
     const name = String(item || "")
         .toLowerCase()
         .replace(/\s+/g, " ");

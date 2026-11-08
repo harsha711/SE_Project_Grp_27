@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
+import { test, beforeAll, afterAll } from "@jest/globals";
 import assert from "node:assert/strict";
 import request from "supertest";
 import mongoose from "mongoose";
@@ -7,7 +7,6 @@ import User from "../models/User.js";
 import { generateAccessToken } from "../utils/jwt.util.js";
 import connectDB from "../config/database.js";
 
-let testUser;
 let authToken;
 
 // Setup before tests
@@ -53,7 +52,6 @@ test("POST /api/users/register - should register a new user successfully", async
     assert.ok(response.body.data.accessToken);
     assert.ok(response.body.data.refreshToken);
 
-    testUser = response.body.data.user;
     authToken = response.body.data.accessToken;
 });
 
@@ -101,6 +99,17 @@ test("POST /api/users/register - should fail with short password", async () => {
 });
 
 // Login Tests
+test("POST /api/users/register - should reject a non-string email (NoSQL injection)", async () => {
+    const response = await request(app).post("/api/users/register").send({
+        name: "Injected",
+        email: { $gt: "" },
+        password: "Password123!",
+    });
+
+    assert.equal(response.status, 400);
+    assert.equal(response.body.success, false);
+});
+
 test("POST /api/users/login - should login successfully", async () => {
     const response = await request(app).post("/api/users/login").send({
         email: "test@example.com",
@@ -143,6 +152,16 @@ test("POST /api/users/login - should fail without credentials", async () => {
 });
 
 // Profile Tests
+test("POST /api/users/login - should reject a non-string email (NoSQL injection)", async () => {
+    const response = await request(app).post("/api/users/login").send({
+        email: { $gt: "" },
+        password: "Password123!",
+    });
+
+    assert.equal(response.status, 400);
+    assert.equal(response.body.success, false);
+});
+
 test("GET /api/users/profile - should get profile with valid token", async () => {
     const response = await request(app)
         .get("/api/users/profile")
