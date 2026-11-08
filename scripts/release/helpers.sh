@@ -34,9 +34,7 @@ active_slot() {
 }
 
 service_annotation() {
-  kubectl get service "$1" -n "$2" -o json \
-    | sed -n "s|.*\"$3\": \"\([a-z]*\)\".*|\1|p" \
-    | head -n 1
+  kubectl get service "$1" -n "$2" -o jsonpath="{.metadata.annotations['$3']}"
 }
 
 slot_version() {
