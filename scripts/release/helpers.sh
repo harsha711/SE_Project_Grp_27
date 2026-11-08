@@ -47,6 +47,13 @@ slot_image() {
   kubectl get deployment "$1-$2" -n "$3" -o jsonpath='{.spec.template.spec.containers[0].image}'
 }
 
+# Succeeds when the slot's rollout is done and at least one pod is ready.
+# rollout status alone passes for a Deployment scaled to 0.
+slot_ready() {
+  kubectl rollout status deployment "$1-$2" -n "$3" --timeout=30s >/dev/null || return 1
+  [ "$(kubectl get deployment "$1-$2" -n "$3" -o jsonpath='{.status.readyReplicas}')" -ge 1 ] 2>/dev/null
+}
+
 # Points a Service at a slot
 set_service_slot() {
   kubectl patch service "$1" -n "$2" \

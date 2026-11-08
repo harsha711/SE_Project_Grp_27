@@ -20,6 +20,9 @@ if [ "$live" = "$previous" ]; then
   exit 0
 fi
 
+slot_ready "$component" "$previous" "$namespace" \
+  || fail "$component-$previous is not ready. Users are still on $live"
+
 # Clearing the candidate stops a later switch from moving users back to the version just rejected
 kubectl patch service "$component" -n "$namespace" \
   -p "{\"metadata\":{\"annotations\":{\"$CANDIDATE_SLOT_ANNOTATION\":null}},\"spec\":{\"selector\":{\"slot\":\"$previous\"}}}" >/dev/null

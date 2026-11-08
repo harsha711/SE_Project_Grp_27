@@ -19,7 +19,7 @@ if [ "$live" = "$candidate" ]; then
   exit 0
 fi
 
-kubectl rollout status deployment "$component-$candidate" -n "$namespace" --timeout=30s >/dev/null \
+slot_ready "$component" "$candidate" "$namespace" \
   || fail "$component-$candidate is not ready. Users are still on $live"
 
 kubectl patch service "$component" -n "$namespace" \
