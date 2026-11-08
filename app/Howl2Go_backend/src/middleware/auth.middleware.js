@@ -125,7 +125,7 @@ export const optionalAuth = async (req, res, next) => {
     }
 
     next();
-  } catch (error) {
+  } catch {
     // If there's an error with optional auth, just continue without user
     next();
   }

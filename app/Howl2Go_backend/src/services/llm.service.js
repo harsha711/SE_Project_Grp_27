@@ -148,7 +148,7 @@ User request: ${userPrompt}
                 parsedCriteria = JSON.parse(
                     content.replace(/<think>[\s\S]*?<\/think>/g, "").trim()
                 );
-            } catch (parseError) {
+            } catch {
                 throw new Error(
                     `Failed to parse LLM response as JSON: ${content}`
                 );
