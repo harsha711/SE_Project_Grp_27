@@ -13,7 +13,7 @@ Each component runs in two slots, blue and green. Both stay running. Users go to
 
 The ingress sends users to `frontend`. Requests for the host `preview.howl2go.test` go to `frontend-preview`, so a candidate frontend can be tested and measured through Traefik. This route is for testing only.
 
-The backend and `/metrics` aren't exposed through the ingress.
+The ingress has no route to the backend. The frontend's `/api/proxy?path=` route does forward GET requests to it, though, so backend GET endpoints, `/metrics` included, can still be reached through the frontend.
 
 ## What needs to exist first
 
