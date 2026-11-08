@@ -5,6 +5,9 @@ import session from 'express-session';
 import MongoStore from 'connect-mongo';
 import env from './config/env.js';
 import routes from './routes/index.js';
+import healthRouter from './routes/health.routes.js';
+import { register } from './config/metrics.js';
+import { recordRequestDuration } from './middleware/metrics.middleware.js';
 
 const app = express();
 
@@ -16,6 +19,18 @@ app.use(cors({
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
+
+// Probes must not create sessions or depend on the session store
+app.use('/api/health', healthRouter);
+
+// Same for Prometheus scrapes
+app.get('/metrics', async (req, res) => {
+  res.set('Content-Type', register.contentType);
+  res.send(await register.metrics());
+});
+
+// Below health and /metrics so the numbers only reflect real user traffic
+app.use(recordRequestDuration);
 
 // Session middleware
 app.use(session({
