@@ -40,6 +40,8 @@ kubectl patch deployment "$component-$candidate" -n "$namespace" \
 if ! kubectl rollout status deployment "$component-$candidate" -n "$namespace" --timeout="$ROLLOUT_TIMEOUT"; then
   fail "$component-$candidate did not become ready. Users are still on $live"
 fi
+slot_ready "$component" "$candidate" "$namespace" \
+  || fail "$component-$candidate has no ready pod. Users are still on $live"
 
 set_service_slot "$component-preview" "$namespace" "$candidate"
 
