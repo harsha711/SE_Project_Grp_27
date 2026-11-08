@@ -1,6 +1,6 @@
 # Release scripts
 
-Small scripts for blue/green releases. The production workflow calls them, and they can also be run by hand. Each one exits with 0 on success and non-zero on failure. Run them with Bash (Git Bash on Windows).
+Small scripts for blue/green releases. They're meant to be called by the release workflow, and can also be run by hand. Each one exits with 0 on success and non-zero on failure. Run them with Bash (Git Bash on Windows).
 
 | Script                | Usage                                                     | What it does                                                                   |
 | --------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -14,7 +14,7 @@ Small scripts for blue/green releases. The production workflow calls them, and t
 
 ## Example release
 
-    scripts/release/deploy-candidate.sh backend howl2go-backend:dev 1.1.0 production
+    scripts/release/deploy-candidate.sh backend howl2go-backend:1.1.0 1.1.0 production
     scripts/release/switch-slot.sh backend production
 
 If the new version misbehaves after the switch:
