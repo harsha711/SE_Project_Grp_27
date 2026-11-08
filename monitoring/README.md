@@ -71,6 +71,7 @@ The `Watchdog` alert is always firing. It's there to show that alerting works.
 ## Uninstall
 
     kubectl delete -f monitoring/podmonitors/
+    kubectl delete -f monitoring/rules/
     helm uninstall monitoring -n monitoring
 
 `traefik-metrics.yaml` stays in place, since removing it would restart Traefik for no benefit. This also leaves the Prometheus volume, the `grafana-admin` Secret and the chart's CRDs in place, so a later install keeps the old data and password. To delete the stored metrics and the password as well:
