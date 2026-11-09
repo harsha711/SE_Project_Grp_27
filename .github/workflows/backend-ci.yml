@@ -45,18 +45,26 @@ jobs:
               run: npm run lint
               working-directory: "app/Howl2Go_backend"
 
-            # Create .env for tests. MongoDB is the Atlas howl2go-test database (never the main howl2go DB:
-            # tests run deleteMany({}) on users/carts). CI-only fallbacks are used if JWT/session secrets are unset.
-            # The in-memory DB (USE_MEMORY_DB) can't run here: the runner CPU lacks AVX, which mongod 5.0+ needs.
+            # A throwaway MongoDB on the runner instead of Atlas: the campus network drops about 1 in 3 new
+            # connections, so Atlas runs timed out. 4.4 because mongod 5.0+ needs AVX, which the runner CPU lacks.
+            # Bound to localhost on a random port, and a fresh database every run.
+            - name: Start MongoDB
+              run: |
+                  name="mongo-ci-${{ github.run_id }}-${{ github.run_attempt }}"
+                  docker run -d --name "$name" -p 127.0.0.1::27017 mongo:4.4
+                  timeout 60 bash -c "until docker exec $name mongo --quiet --eval 'db.adminCommand({ping: 1}).ok' >/dev/null 2>&1; do sleep 1; done"
+                  port="$(docker port "$name" 27017 | head -1 | cut -d: -f2)"
+                  echo "MONGODB_URI=mongodb://127.0.0.1:$port/howl2go-test" >> "$GITHUB_ENV"
+
+            # Create .env for tests. Tests run deleteMany({}) on users/carts, so only ever the throwaway database above.
+            # CI-only fallbacks are used if JWT/session secrets are unset.
             - name: Create .env from example + GitHub Secrets
               env:
                   JWT_SECRET: ${{ secrets.JWT_SECRET || 'ci-only-jwt-secret-not-for-production-use' }}
                   JWT_REFRESH_SECRET: ${{ secrets.JWT_REFRESH_SECRET || 'ci-only-jwt-refresh-secret-not-for-production' }}
                   SESSION_SECRET: ${{ secrets.SESSION_SECRET || 'ci-only-session-secret-not-for-production-use' }}
                   GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-                  MONGODB_URI: ${{ secrets.MONGODB_URI_TEST }}
               run: |
-                  if [ -z "$MONGODB_URI" ]; then echo "::error::Add the MONGODB_URI_TEST repo secret (Atlas URI ending in /howl2go-test)"; exit 1; fi
                   {
                     echo "PORT=4000"
                     echo "NODE_ENV=test"
@@ -78,9 +86,12 @@ jobs:
                   echo ".env created with $(grep -c '=' .env) entries"
               working-directory: "app/Howl2Go_backend"
 
-            # Run backend tests against the Atlas test database from .env
             - name: Run backend tests
               env:
                   CI: "true"
               run: npm test
               working-directory: "app/Howl2Go_backend"
+
+            - name: Stop MongoDB
+              if: always()
+              run: docker rm -f "mongo-ci-${{ github.run_id }}-${{ github.run_attempt }}" || true
