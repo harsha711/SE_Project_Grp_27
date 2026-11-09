@@ -38,9 +38,14 @@ Runtime dependency audits fail on high or critical vulnerabilities. Jest fails
 if no tests are found. Jobs have a 30-minute timeout and read-only repository
 token permissions. New runs supersede older runs for the same workflow/ref.
 Backend jobs also share a repository-wide concurrency group because they use
-the same test database; at most one backend job runs at a time. GitHub retains
-only one pending job per concurrency group, so a newer pending job can supersede
-an older one. Review checks on the latest commit before merging.
+the same test database; at most one backend job runs at a time. The job uses
+`queue: max` with `cancel-in-progress: false`, allowing up to 100 pending jobs
+instead of replacing another PR's waiting check. Jobs beyond that queue capacity
+are canceled by GitHub. Per-ref workflow cancellation still supersedes obsolete
+commits from the same PR. Review checks on the latest commit before merging.
+All backend jobs must use that group to participate in the lock. After this
+workflow merges into `dev`, update older feature branches before relying on
+serialization across their PRs.
 
 ## Runner and secrets
 
@@ -74,6 +79,15 @@ supported Apple Silicon machine, can use the temporary database mode below.
 `GROQ_API_KEY` is **not required or injected** for ordinary CI. Groq-dependent
 logic uses mocks, including error responses. Live provider verification is an
 explicit, separate command and is not a required PR check.
+
+The food route validation/error suite also uses an in-memory session store,
+so it can run without MongoDB. Cart and food data integration suites retain
+the real database/session-store coverage.
+
+A successful check on one VCL VM does not establish connectivity on another.
+Validate the dedicated `csc519` runner separately: Atlas must accept that VM's
+current outbound IP, and its DNS/network access must reach the cluster. The
+queue prevents concurrent test-data changes; it does not repair connectivity.
 
 Pull requests use `pull_request`, not `pull_request_target`. Fork/Dependabot PRs
 do not normally receive repository secrets, so the Atlas-backed backend check
@@ -113,6 +127,11 @@ To reproduce CI audits, run `npm audit --omit=dev --audit-level=high` from each
 application directory. Audit results can change when new advisories are published.
 
 If available, run `actionlint` from the repository root to validate workflows.
+Version 1.7.12 does not yet recognize GitHub's documented `concurrency.queue`
+property ([upstream issue](https://github.com/rhysd/actionlint/issues/657)). Treat
+that specific schema diagnostic as a tool limitation; keep `queue: max` so
+waiting PR checks are not replaced. Validate the queue setting against
+[GitHub's concurrency documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
 
 ### Optional live Groq smoke test
 
