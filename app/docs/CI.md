@@ -2,26 +2,20 @@
 
 ## Branch and pull request workflow
 
-Create feature branches from the latest `dev` and open pull requests back into
-`dev`. For this phase, Adit's branch is `ashah45/ci-release-triggers`.
-Changes go through PR review; the team will enable branch protection after the
-required check names have been verified on GitHub.
+Create feature branches from the current integration branch and open pull
+requests back into it. Changes go through PR review; enable branch protection
+after the required check names have been verified on GitHub.
 
-All three quality workflows run on:
-
-| Event | Branches |
-| --- | --- |
-| Push | `dev`, `main`, `release-*` |
-| Pull request opened, updated, or reopened | Target branch `dev`, `main`, `release-*` |
+The linked workflow files below are the source of truth for push and pull-request
+branch filters. Keep those filters consistent across the quality workflows.
 
 For pull requests, the filter matches the **target** branch, not the feature
 branch. Pushing a feature branch alone does not run CI; open a PR targeting
-`dev`. There are no path filters, so documentation-only PRs also report checks.
+the integration branch. There are no path filters, so documentation-only PRs
+also report checks.
 
-Use release names such as `release-0.2.0`. The historical `release/v0.1.0` name
-does not match `release-*`. These workflows validate code; image publishing,
-staging deployment, and production blue-green release orchestration are separate
-work owned by Sailesh and Harsha.
+These workflows validate code. Image publishing, staging deployment, and
+production blue-green release orchestration belong to the deployment workflows.
 
 ## Checks required before merge
 
@@ -30,51 +24,51 @@ Confirm the exact check names shown on a successful PR before enabling protectio
 
 | Workflow | Job ID | Gates |
 | --- | --- | --- |
-| Backend CI | `backend-test` | Locked dependency installation, runtime dependency audit, ESLint, Jest unit/integration tests |
-| Frontend CI | `frontend-test` | Locked dependency installation, runtime dependency audit, ESLint, Jest, production Next.js build |
-| Static Analysis | `semgrep` | JavaScript, TypeScript, Node.js and secret scanning; findings appear as error annotations |
+| [Backend CI](../../.github/workflows/backend-ci.yml) | `backend-test` | Locked dependency installation, runtime dependency audit, ESLint, Jest unit/integration tests |
+| [Frontend CI](../../.github/workflows/frontend-ci.yml) | `frontend-test` | Locked dependency installation, runtime dependency audit, ESLint, Jest, production Next.js build |
+| [Static Analysis](../../.github/workflows/static-analysis.yml) | `semgrep` | JavaScript, TypeScript, Node.js and secret scanning; findings appear as error annotations |
 
 Runtime dependency audits fail on high or critical vulnerabilities. Jest fails
 if no tests are found. Jobs have a 30-minute timeout and read-only repository
-token permissions. New runs supersede older runs for the same workflow/ref.
-Backend jobs also share a repository-wide concurrency group because they use
-the same test database; at most one backend job runs at a time. The job uses
-`queue: max` with `cancel-in-progress: false`, allowing up to 100 pending jobs
-instead of replacing another PR's waiting check. Jobs beyond that queue capacity
-are canceled by GitHub. Per-ref workflow cancellation still supersedes obsolete
-commits from the same PR. Review checks on the latest commit before merging.
-All backend jobs must use that group to participate in the lock. After this
-workflow merges into `dev`, update older feature branches before relying on
-serialization across their PRs.
+token permissions. Concurrency groups use the PR number for pull requests, so
+newer commits supersede that PR's older runs. Push events fall back to
+`github.run_id`, keeping separate pushes independent. Each backend job gets its
+own MongoDB container and database, so no job-level shared-database lock is needed.
+Review checks on the latest commit before merging.
 
 ## Runner and secrets
 
-GitHub-hosted runners are disabled for this repository. Harsha owns registering
-the Linux self-hosted VCL runner and documenting re-registration after a VCL
+GitHub-hosted runners are disabled for this repository. The runner setup must
+register a Linux self-hosted VCL runner and document re-registration after a VCL
 reservation expires. A queued job needs an online runner carrying the
 `self-hosted` label; changing workflow triggers does not provision one.
 
-The runner needs Node.js 20 support through `actions/setup-node`, npm, Python 3
+The runner needs Docker access, the `timeout` utility, Node.js 20 support through `actions/setup-node`, npm, Python 3
 with `venv`, curl, SHA-256 verification tools, and outbound access to GitHub,
-npm, the pinned Semgrep dependencies/rule registry, and the Atlas test database.
-Atlas network access must allow the runner's current address.
+npm, the pinned Semgrep dependencies/rule registry, and the MongoDB container registry.
 
-The repo admin must configure:
+Backend CI requires no repository secrets. These test secrets are optional:
 
 | Repository secret | Use |
 | --- | --- |
-| `MONGODB_URI_TEST` | Required MongoDB URI whose database path is exactly `/howl2go-test`, with any connection options in its query string |
 | `JWT_SECRET`, `JWT_REFRESH_SECRET`, `SESSION_SECRET` | Optional for CI; explicit CI-only fallback values are supplied when absent |
 
-Backend tests delete users and carts. They must use an isolated test database,
-never staging or production data. The workflow rejects missing/malformed URIs
-and database paths other than `/howl2go-test` before starting Jest. Credentials
-are passed through the test step environment, not written to a `.env` file.
-Do not manually run another suite against this shared database during CI.
+The `Start MongoDB` step creates a fresh `mongo:4.4` container for the run and
+attempt, bound to `127.0.0.1` on a dynamically assigned port. It waits for a
+successful ping and writes `MONGODB_URI` to `GITHUB_ENV`. The test step inherits
+that URI; it must not override it with a repository secret or an empty value.
+The `Stop MongoDB` step removes the container with `if: always()`, including
+after failed tests.
 
-The VCL runner lacks AVX for the MongoDB binaries used by
-`mongodb-memory-server`, so CI uses Atlas. An AVX-capable local machine, or a
-supported Apple Silicon machine, can use the temporary database mode below.
+Backend tests delete users and carts. They must use only the disposable
+`howl2go-test` database, never staging or production data. The workflow rejects
+missing/malformed URIs and database paths other than `/howl2go-test` before
+starting Jest. Test credentials are supplied through the step environment,
+not written to a `.env` file.
+
+The runner CPU lacks AVX, which MongoDB 5.0+ requires, so CI uses the compatible
+`mongo:4.4` container. An AVX-capable local machine, or a supported Apple Silicon
+machine, can use the temporary database mode below.
 
 `GROQ_API_KEY` is **not required or injected** for ordinary CI. Groq-dependent
 logic uses mocks, including error responses. Live provider verification is an
@@ -84,16 +78,15 @@ The food route validation/error suite also uses an in-memory session store,
 so it can run without MongoDB. Cart and food data integration suites retain
 the real database/session-store coverage.
 
-A successful check on one VCL VM does not establish connectivity on another.
-Validate the dedicated `csc519` runner separately: Atlas must accept that VM's
-current outbound IP, and its DNS/network access must reach the cluster. The
-queue prevents concurrent test-data changes; it does not repair connectivity.
+A successful check on one VM does not validate every runner. Confirm Docker
+permissions, container startup, local connectivity, and cleanup on the runner
+used for the final checks. CI no longer depends on outbound database connections.
 
 Pull requests use `pull_request`, not `pull_request_target`. Fork/Dependabot PRs
-do not normally receive repository secrets, so the Atlas-backed backend check
-cannot pass there without an approved, separate test-environment arrangement.
-Do not bypass this restriction by running untrusted code with privileged secrets
-on the shared self-hosted runner.
+do not normally receive repository secrets, but backend tests can run with the
+local container and CI-only fallback values. Repository/enterprise policy must
+still allow the workflow to execute on an available self-hosted runner. Do not
+give untrusted code privileged secrets or unrestricted access to the runner.
 
 ## Local verification
 
@@ -103,7 +96,7 @@ Use Node.js 20 to match CI. From the repository root:
 # Install root tooling used by the pre-commit hook.
 npm ci
 
-# Backend: temporary local MongoDB, no Atlas or Groq credentials required.
+# Backend: temporary local MongoDB, no external database or Groq credentials required.
 cd app/Howl2Go_backend
 npm ci
 npm run lint
@@ -127,11 +120,6 @@ To reproduce CI audits, run `npm audit --omit=dev --audit-level=high` from each
 application directory. Audit results can change when new advisories are published.
 
 If available, run `actionlint` from the repository root to validate workflows.
-Version 1.7.12 does not yet recognize GitHub's documented `concurrency.queue`
-property ([upstream issue](https://github.com/rhysd/actionlint/issues/657)). Treat
-that specific schema diagnostic as a tool limitation; keep `queue: max` so
-waiting PR checks are not replaced. Validate the queue setting against
-[GitHub's concurrency documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
 
 ### Optional live Groq smoke test
 
@@ -150,15 +138,15 @@ a regression in the ordinary test suite.
 
 ## Phase 1 acceptance on GitHub
 
-1. Open the feature PR into `dev`; verify all three checks run on its latest commit.
-2. After integration, create/update a `release-*` branch through the team's PR process
+1. Open a feature PR into the integration branch; verify all three checks run on its latest commit.
+2. After integration, create/update a release branch matching the configured filters through the PR process
    and verify all three push workflows run.
 3. Verify a PR targeting that release branch also runs all three workflows.
-4. Confirm missing test database configuration fails clearly and no Groq key is
-   needed by the default suite.
+4. Confirm container startup publishes the local test URI, all checks run without
+   repository secrets, and cleanup removes the container even when tests fail.
 
 Trigger definitions and local checks can be verified before pushing. Actual event
-delivery, runner availability, repository secrets and successful checks must be
+delivery, runner availability, Docker startup/cleanup and successful checks must be
 verified in GitHub after the user pushes and opens the PR.
 
 References: [GitHub workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax),
