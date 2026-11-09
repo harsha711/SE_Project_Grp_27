@@ -14,6 +14,8 @@ export const config = {
     secret: process.env.SESSION_SECRET || 'your-secret-key-change-this-in-production',
     name: process.env.SESSION_NAME || 'howl2go.sid',
     maxAge: Number.parseInt(process.env.SESSION_MAX_AGE || '86400000', 10), // 24 hours default
+    // Secure in production unless the site is served over plain HTTP (SESSION_COOKIE_SECURE=false)
+    cookieSecure: process.env.NODE_ENV === 'production' && process.env.SESSION_COOKIE_SECURE !== 'false',
   },
   groq: {
     apiKey: process.env.GROQ_API_KEY,

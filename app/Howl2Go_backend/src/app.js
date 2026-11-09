@@ -11,6 +11,9 @@ import { recordRequestDuration } from './middleware/metrics.middleware.js';
 
 const app = express();
 
+// Trust the one proxy in front (Traefik) so HTTPS is detected and secure cookies get set
+app.set('trust proxy', 1);
+
 // Global middleware
 app.use(cors({
   origin: process.env.FRONTEND_URL || 'http://localhost:3000',
@@ -53,8 +56,8 @@ app.use(session({
   cookie: {
     maxAge: env.session.maxAge,
     httpOnly: true,
-    secure: env.nodeEnv === 'production', // Use secure cookies in production
-    sameSite: env.nodeEnv === 'production' ? 'none' : 'lax',
+    secure: env.session.cookieSecure,
+    sameSite: env.session.cookieSecure ? 'none' : 'lax',
   }
 }));
 
