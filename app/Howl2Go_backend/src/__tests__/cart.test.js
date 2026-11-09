@@ -211,7 +211,7 @@ describe("Cart API Tests", () => {
                 quantity: 1,
             });
 
-            expect(response.status).toBeGreaterThanOrEqual(400);
+            assert.strictEqual(response.status, 400);
             assert.strictEqual(response.body.success, false);
         });
 

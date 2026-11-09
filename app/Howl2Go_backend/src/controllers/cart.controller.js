@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Cart from '../models/Cart.js';
 import FastFoodItem from '../models/FastFoodItem.js';
 import { calculatePrice } from '../utils/pricing.js';
@@ -69,6 +70,13 @@ export const addItemToCart = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: 'Food item ID is required'
+      });
+    }
+
+    if (!mongoose.isValidObjectId(foodItemId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid food item ID'
       });
     }
 
