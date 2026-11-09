@@ -29,6 +29,35 @@ The API defaults to `http://localhost:4000`. A health-check endpoint is availabl
 -   `npm start` – start the server once with Node.js
 -   `npm test` – run Node's built-in test runner against files in `src/**/__tests__`
 
+## Metrics
+
+Prometheus metrics are served at `GET /metrics` on the backend port (`4000`).
+
+| Metric                                 | Type      | Labels                           | What it tells you                       |
+| -------------------------------------- | --------- | -------------------------------- | --------------------------------------- |
+| `http_server_request_duration_seconds` | Histogram | `method`, `route`, `status_code` | Request count and how long requests take |
+| `app_info`                             | Gauge     | `version`                        | Version of the running app, always `1`  |
+| `process_*`, `nodejs_*`                | Mixed     | Set by `prom-client`             | CPU, memory and event loop stats        |
+
+Request duration buckets, in seconds: `0.05`, `0.1`, `0.25`, `0.3`, `0.5`, `1`, `2.5`, `5`, `10`.
+
+### Allowed label values
+
+Each new label value creates a new series in Prometheus, so these stay limited:
+
+-   `method`: the HTTP method
+-   `status_code`: the HTTP status code
+-   `route`: the Express route template, such as `/api/cart/items/:foodItemId`, or `unmatched`. Raw URLs and ids are never used
+-   `version`: the value of `APP_VERSION`, or `dev` if it isn't set
+
+### What isn't counted
+
+Request duration only covers user traffic. These are left out or grouped together:
+
+-   `/api/health*` and `/metrics` aren't recorded, since probes and scrapes would make the numbers look better than they are
+-   Requests rejected before the timer starts, such as invalid JSON and CORS preflight requests, aren't recorded
+-   Paths with no route are recorded as `unmatched`. This includes logged-out requests to `/api/users/profile` and `/api/users/change-password`, which are rejected before a route is matched
+
 # Howl2Go Backend Docker Guide
 
 This guide explains how to build and run the Howl2Go Express API (`app/Howl2Go_backend`) with the provided production `Dockerfile`. The container installs only runtime dependencies, drops root privileges, and serves the API on port `4000`.
@@ -52,6 +81,7 @@ This guide explains how to build and run the Howl2Go Express API (`app/Howl2Go_b
 | `GROQ_API_KEY`           | ✅ (LLM features) | –                                           | Groq LLM API token                                                                       |
 | `PORT`                   | ⛔                | `4000`                                      | Container listens on this port; change only if you also update the `EXPOSE`/port mapping |
 | `NODE_ENV`               | ⛔                | `production` (set in Dockerfile)            | Controls logging/error verbosity                                                         |
+| `APP_VERSION`            | ⛔                | `dev`                                       | Version reported by `/api/health` and the `app_info` metric                              |
 | `SESSION_SECRET`         | ⚠️                | `your-secret-key-change-this-in-production` | Used for session signing; override in production                                         |
 | `SESSION_NAME`           | ⛔                | `howl2go.sid`                               | Cookie/session name                                                                      |
 | `SESSION_MAX_AGE`        | ⛔                | `86400000`                                  | Session TTL in ms                                                                        |

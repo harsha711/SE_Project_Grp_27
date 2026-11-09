@@ -1,0 +1,23 @@
+version: 2
+# Weekly update PRs into dev, so they go through the same CI gates as any other PR
+updates:
+    - package-ecosystem: npm
+      directory: /app/Howl2Go_backend
+      target-branch: dev
+      schedule:
+          interval: weekly
+      open-pull-requests-limit: 5
+
+    - package-ecosystem: npm
+      directory: /app/Howl2Go_frontend
+      target-branch: dev
+      schedule:
+          interval: weekly
+      open-pull-requests-limit: 5
+
+    - package-ecosystem: github-actions
+      directory: /
+      target-branch: dev
+      schedule:
+          interval: weekly
+      open-pull-requests-limit: 5

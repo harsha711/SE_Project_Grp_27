@@ -29,16 +29,50 @@ curl -X POST http://localhost:4000/api/food/recommend \
 
 **`GET /api/health`**
 
-Check if the API is running.
+Check if the API is running and which version it is. `version` comes from `APP_VERSION` and defaults to `dev`.
 
 **Response:**
 ```json
 {
   "status": "ok",
   "service": "food-delivery-backend",
-  "uptime": 3600.45
+  "version": "dev",
+  "uptime": 3600.45,
+  "timestamp": "2026-11-04T20:00:00.000Z"
 }
 ```
+
+**`GET /api/health/live`**
+
+Liveness check for Kubernetes startup and liveness probes. Returns 200 while the process is running and does not check any dependencies.
+
+**Response:**
+```json
+{
+  "status": "ok"
+}
+```
+
+**`GET /api/health/ready`**
+
+Readiness check for Kubernetes readiness probes. Returns 200 when MongoDB is connected and 503 when it is not. Groq is not checked.
+
+**Response (200):**
+```json
+{
+  "status": "ready"
+}
+```
+
+**Response (503):**
+```json
+{
+  "status": "not_ready",
+  "reason": "mongodb_not_connected"
+}
+```
+
+These endpoints do not create a session.
 
 ---
 
