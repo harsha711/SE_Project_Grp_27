@@ -1,17 +1,19 @@
-import { test, expect, jest, beforeAll, beforeEach, afterAll } from "@jest/globals";
+import { test, expect, jest, beforeEach } from "@jest/globals";
 import request from "supertest";
-import mongoose from "mongoose";
-import app from "../app.js";
-import connectDB from "../config/database.js";
-import { llmService } from "../services/llm.service.js";
+import session from "express-session";
 
-// Exercise the real route and middleware with MongoDB, but never call Groq.
+// These validation/error paths never query application data. Use an in-memory
+// session store so importing the app cannot open a MongoDB connection either.
+// Real session persistence remains covered by cart/food integration suites.
+jest.unstable_mockModule("connect-mongo", () => ({
+    default: { create: () => new session.MemoryStore() },
+}));
+
+const { default: app } = await import("../app.js");
+const { llmService } = await import("../services/llm.service.js");
+
 // A real-provider smoke test is available through npm run test:live:groq.
 let parseQuery;
-
-beforeAll(async () => {
-    await connectDB();
-});
 
 beforeEach(() => {
     parseQuery = jest.spyOn(llmService, "parseQuery").mockResolvedValue({
@@ -19,10 +21,6 @@ beforeEach(() => {
         criteria: {},
         rawResponse: "{}",
     });
-});
-
-afterAll(async () => {
-    await mongoose.connection.close();
 });
 
 test.each([
