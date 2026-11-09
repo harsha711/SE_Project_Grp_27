@@ -1,13 +1,20 @@
 # A friendly name for your workflow, shown in GitHub
 name: Frontend CI
 
-# Run on every push and PR into main or dev. No path filters: branch protection
+# Run on pushes and PRs targeting main, dev, or release-*. No path filters: branch protection
 # requires this check, and a skipped workflow never reports a status.
 on:
     push:
-        branches: [main, dev]
+        branches: [main, dev, 'release-*']
     pull_request:
-        branches: [main, dev]
+        branches: [main, dev, 'release-*']
+
+concurrency:
+    group: frontend-ci-${{ github.ref }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
 
 # A workflow is made of one or more jobs
 jobs:
@@ -15,6 +22,7 @@ jobs:
         # The type of server to run on
         # GitHub-hosted runners are disabled for this repo by the enterprise admin
         runs-on: self-hosted
+        timeout-minutes: 30
 
         # ⬅️ IMPORTANT: Tell all commands to run inside the frontend folder
         defaults:
@@ -32,6 +40,8 @@ jobs:
               uses: actions/setup-node@v4
               with:
                   node-version: 20 # Or your project's Node.js version
+                  cache: npm
+                  cache-dependency-path: app/Howl2Go_frontend/package-lock.json
 
             # 3. Install your project's dependencies
             # 'npm ci' is faster and safer for CI than 'npm install'
@@ -49,7 +59,7 @@ jobs:
             # 5. Run your tests
             # This runs the 'npm test' script from your package.json
             - name: Run tests
-              run: npm test -- --passWithNoTests
+              run: npm test -- --ci --runInBand
 
             # 6. Build the Next.js application
             # This ensures your code can be built for production
