@@ -8,6 +8,7 @@
         "dev": "nodemon src/server.js",
         "start": "node src/server.js",
         "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --runInBand",
+        "test:live:groq": "node --test src/__tests__/groq.live.test.js",
         "import:fastfood": "node src/scripts/importFastFoodData.js",
         "prepare": "husky",
         "enrich:fastfood": "node src/scripts/enrichFastFoodData.js",
