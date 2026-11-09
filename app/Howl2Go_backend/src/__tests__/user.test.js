@@ -151,6 +151,20 @@ test("POST /api/users/login - should fail without credentials", async () => {
     assert.equal(response.body.success, false);
 });
 
+test("POST /api/users/login - should return 400 when there is no request body", async () => {
+    const response = await request(app).post("/api/users/login");
+
+    assert.equal(response.status, 400);
+    assert.equal(response.body.success, false);
+});
+
+test("POST /api/users/register - should return 400 when there is no request body", async () => {
+    const response = await request(app).post("/api/users/register");
+
+    assert.equal(response.status, 400);
+    assert.equal(response.body.success, false);
+});
+
 // Profile Tests
 test("POST /api/users/login - should reject a non-string email (NoSQL injection)", async () => {
     const response = await request(app).post("/api/users/login").send({

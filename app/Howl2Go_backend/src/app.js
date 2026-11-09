@@ -18,6 +18,11 @@ app.use(cors({
 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+// Express 5 leaves req.body undefined when a request has no body
+app.use((req, res, next) => {
+  req.body ??= {};
+  next();
+});
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
 
 // Probes must not create sessions or depend on the session store
