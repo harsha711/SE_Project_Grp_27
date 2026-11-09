@@ -10,7 +10,7 @@ on:
         branches: [main, dev, 'release-*']
 
 concurrency:
-    group: frontend-ci-${{ github.ref }}
+    group: frontend-ci-${{ github.ref }}-${{ github.event.pull_request.number || github.run_id }}
     cancel-in-progress: true
 
 permissions:
