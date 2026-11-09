@@ -22,7 +22,7 @@ The Grafana password is generated on the first run and stored in the `grafana-ad
 
 | Target                            | What it gives us                                 | Set up by                 |
 | --------------------------------- | ------------------------------------------------ | ------------------------- |
-| Backend pods, staging and production | Request duration and counts per route, Node.js runtime | `podmonitors/backend.yaml` |
+| Backend pods in production (and staging, once it exists) | Request duration and counts per route, Node.js runtime | `podmonitors/backend.yaml` |
 | Traefik                           | Requests and duration per Service, used for the frontend, which has no `/metrics` | `podmonitors/traefik.yaml` |
 | kube-state-metrics, node-exporter | Pod state and node CPU, memory and disk          | The chart                 |
 
@@ -32,7 +32,7 @@ Traefik doesn't know about slots. Its `service` label shows `production-frontend
 
 Both PodMonitors have a `sampleLimit` of 2000. A scrape over the limit is rejected and the target shows as down, with `sample limit exceeded` as the error, so a metrics mistake can't overload Prometheus. A backend pod returns about 100 samples today, and that grows with each route and status code it serves.
 
-`traefik-metrics.yaml` adds latency buckets to Traefik, because the default has nothing between 0.3s and 1.2s. K3s allows one HelmChartConfig for its Traefik chart, so any other Traefik settings have to go in this file. If the cluster already has a `traefik` HelmChartConfig that `install.sh` didn't create, the script stops before changing anything, so it can't wipe those settings. Merge them into `traefik-metrics.yaml` first, then label the existing one as the error message shows.
+`traefik-metrics.yaml` adds latency buckets to Traefik, because the default has nothing between 0.3s and 1.2s. K3s allows one HelmChartConfig for its Traefik chart, so any other Traefik settings have to go in this file. If the cluster already has a `traefik` HelmChartConfig without the `howl2go-monitoring` label, the script stops before applying its Traefik settings, so it can't wipe settings someone else put there. If an older `install.sh` created it, just label it as the error message shows. Otherwise merge its settings into `traefik-metrics.yaml` first, then label it.
 
 Changing `traefik-metrics.yaml` restarts Traefik, and a few requests can fail during the restart. Don't change it during a release. Re-running `install.sh` without changing the file doesn't restart Traefik.
 

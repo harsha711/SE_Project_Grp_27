@@ -8,7 +8,7 @@ chart_version="92.21.1"
 here="$(dirname "$0")"
 
 # K3s allows one HelmChartConfig for Traefik, and applying ours replaces whatever is there.
-# Stops if one exists that this script didn't create. A failed lookup stops the script too (set -e),
+# Stops if one exists without our label. A failed lookup stops the script too (set -e),
 # so an API error is never taken to mean "no config".
 check_traefik_config() {
   local found owner
@@ -16,8 +16,9 @@ check_traefik_config() {
   [ -n "$found" ] || return 0
   owner="$(kubectl get helmchartconfig traefik -n kube-system -o jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}')"
   if [ "$owner" != "howl2go-monitoring" ]; then
-    echo "ERROR: kube-system/traefik HelmChartConfig already exists and wasn't created by this script." >&2
-    echo "Merge its settings into monitoring/traefik-metrics.yaml, then run:" >&2
+    echo "ERROR: kube-system/traefik HelmChartConfig exists without the howl2go-monitoring label." >&2
+    echo "If an older install.sh created it, label it with the command below. Otherwise merge its settings" >&2
+    echo "into monitoring/traefik-metrics.yaml first, then label it:" >&2
     echo "  kubectl label helmchartconfig traefik -n kube-system app.kubernetes.io/part-of=howl2go-monitoring" >&2
     exit 1
   fi
@@ -30,9 +31,9 @@ kubectl create namespace "$namespace" --dry-run=client -o yaml | kubectl apply -
 # The Grafana password is generated once and never written to a file or printed
 if ! kubectl get secret grafana-admin -n "$namespace" >/dev/null 2>&1; then
   password="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  kubectl create secret generic grafana-admin -n "$namespace" \
-    --from-literal=admin-user=admin \
-    --from-literal=admin-password="$password" >/dev/null
+  # Sent through stdin with the printf builtin, so the password never appears in a process's arguments
+  printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: grafana-admin\n  namespace: %s\ntype: Opaque\nstringData:\n  admin-user: admin\n  admin-password: "%s"\n' \
+    "$namespace" "$password" | kubectl create -f - >/dev/null
   echo "created grafana-admin secret"
 fi
 
