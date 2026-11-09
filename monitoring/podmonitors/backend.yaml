@@ -1,0 +1,26 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: backend
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames:
+      - staging
+      - production
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: howl2go
+      app.kubernetes.io/component: backend
+  # A scrape over this limit is rejected and the target shows as down
+  sampleLimit: 2000
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_component]
+          targetLabel: component
+        - sourceLabels: [__meta_kubernetes_pod_label_slot]
+          targetLabel: slot
+        - sourceLabels: [__meta_kubernetes_pod_label_version]
+          targetLabel: version

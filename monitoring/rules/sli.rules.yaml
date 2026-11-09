@@ -1,0 +1,81 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: sli
+  namespace: monitoring
+spec:
+  groups:
+    # Core routes only. Health checks and /metrics are never recorded by the backend.
+    - name: sli.backend
+      rules:
+        - record: sli:request_rate:rate5m
+          labels:
+            route_class: core
+          expr: |
+            sum by (namespace, component, slot, version) (
+              rate(http_server_request_duration_seconds_count{route=~"/api/(users|cart)(/.*)?"}[5m])
+            )
+        # The "or" gives 0 instead of no data when there are requests but no 5xx
+        - record: sli:error_ratio:rate5m
+          labels:
+            route_class: core
+          expr: |
+            (
+              sum by (namespace, component, slot, version) (
+                rate(http_server_request_duration_seconds_count{route=~"/api/(users|cart)(/.*)?", status_code=~"5.."}[5m])
+              )
+              or
+              0 * sum by (namespace, component, slot, version) (
+                rate(http_server_request_duration_seconds_count{route=~"/api/(users|cart)(/.*)?"}[5m])
+              )
+            )
+            /
+            sum by (namespace, component, slot, version) (
+              rate(http_server_request_duration_seconds_count{route=~"/api/(users|cart)(/.*)?"}[5m])
+            )
+        - record: sli:latency_p95:rate5m
+          labels:
+            route_class: core
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le, namespace, component, slot, version) (
+                rate(http_server_request_duration_seconds_bucket{route=~"/api/(users|cart)(/.*)?"}[5m])
+              )
+            )
+
+    # The frontend is measured at Traefik, per Service. The service label separates live from preview.
+    - name: sli.frontend
+      rules:
+        - record: sli:request_rate:rate5m
+          labels:
+            component: frontend
+          expr: |
+            sum by (service) (
+              rate(traefik_service_requests_total{service=~".*-frontend(-preview)?-[0-9]+@kubernetes"}[5m])
+            )
+        - record: sli:error_ratio:rate5m
+          labels:
+            component: frontend
+          expr: |
+            (
+              sum by (service) (
+                rate(traefik_service_requests_total{service=~".*-frontend(-preview)?-[0-9]+@kubernetes", code=~"5.."}[5m])
+              )
+              or
+              0 * sum by (service) (
+                rate(traefik_service_requests_total{service=~".*-frontend(-preview)?-[0-9]+@kubernetes"}[5m])
+              )
+            )
+            /
+            sum by (service) (
+              rate(traefik_service_requests_total{service=~".*-frontend(-preview)?-[0-9]+@kubernetes"}[5m])
+            )
+        - record: sli:latency_p95:rate5m
+          labels:
+            component: frontend
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le, service) (
+                rate(traefik_service_request_duration_seconds_bucket{service=~".*-frontend(-preview)?-[0-9]+@kubernetes"}[5m])
+              )
+            )

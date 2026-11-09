@@ -1,0 +1,80 @@
+# Monitoring
+
+Prometheus, Grafana and Alertmanager, installed from the kube-prometheus-stack Helm chart.
+
+- Prometheus collects and stores metrics. It keeps 7 days of data, up to 4 GB, on a 5 GB volume.
+- Grafana shows the metrics as dashboards.
+- Alertmanager receives alerts from Prometheus and routes them.
+
+The settings are in `helm/values.yaml`. The chart version is pinned in `install.sh`.
+
+## Install or upgrade
+
+Needs `kubectl` and `helm`, with `kubectl` pointing at the cluster.
+
+    monitoring/install.sh
+
+The same command does both, so it's safe to re-run. Helm's revision number goes up on every run, even when nothing changed.
+
+The Grafana password is generated on the first run and stored in the `grafana-admin` Secret. It isn't in the repo. Re-running keeps the same password.
+
+## What gets scraped
+
+| Target                            | What it gives us                                 | Set up by                 |
+| --------------------------------- | ------------------------------------------------ | ------------------------- |
+| Backend pods in production (and staging, once it exists) | Request duration and counts per route, Node.js runtime | `podmonitors/backend.yaml` |
+| Traefik                           | Requests and duration per Service, used for the frontend, which has no `/metrics` | `podmonitors/traefik.yaml` |
+| kube-state-metrics, node-exporter | Pod state and node CPU, memory and disk          | The chart                 |
+
+Backend series get `component`, `slot` and `version` labels from the pod, so each slot and version can be queried on its own. `namespace` tells staging and production apart.
+
+Traefik doesn't know about slots. Its `service` label shows `production-frontend-3000@kubernetes` for live traffic and `production-frontend-preview-3000@kubernetes` for the candidate.
+
+Both PodMonitors have a `sampleLimit` of 2000. A scrape over the limit is rejected and the target shows as down, with `sample limit exceeded` as the error, so a metrics mistake can't overload Prometheus. A backend pod returns about 100 samples today, and that grows with each route and status code it serves.
+
+`traefik-metrics.yaml` adds latency buckets to Traefik, because the default has nothing between 0.3s and 1.2s. K3s allows one HelmChartConfig for its Traefik chart, so any other Traefik settings have to go in this file. If the cluster already has a `traefik` HelmChartConfig without the `howl2go-monitoring` label, the script stops before applying its Traefik settings, so it can't wipe settings someone else put there. If an older `install.sh` created it, just label it as the error message shows. Otherwise merge its settings into `traefik-metrics.yaml` first, then label it.
+
+Changing `traefik-metrics.yaml` restarts Traefik, and a few requests can fail during the restart. Don't change it during a release. Re-running `install.sh` without changing the file doesn't restart Traefik.
+
+## SLIs and SLOs
+
+`rules/sli.rules.yaml` turns the scraped metrics into request rate, error ratio and p95 latency. `SLO.md` explains the targets, the baselines and how to check the rules. `slo-thresholds.conf` holds the same targets for the release gate.
+
+## Open the UIs
+
+Run each one in its own terminal:
+
+    kubectl port-forward -n monitoring svc/monitoring-grafana 3001:80
+    kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 9090:9090
+    kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 9093:9093
+
+| UI           | URL                   |
+| ------------ | --------------------- |
+| Grafana      | http://localhost:3001 |
+| Prometheus   | http://localhost:9090 |
+| Alertmanager | http://localhost:9093 |
+
+Log in to Grafana as `admin`. To get the password:
+
+    kubectl get secret grafana-admin -n monitoring -o jsonpath='{.data.admin-password}' | base64 -d; echo
+
+The password commands Helm prints after an install don't apply here, because they look for a different Secret.
+
+## Check it's working
+
+    kubectl get pods -n monitoring
+
+All pods should be `Running`. In Prometheus, every target on the Status > Target health page should be up.
+
+The `Watchdog` alert is always firing. It's there to show that alerting works.
+
+## Uninstall
+
+    kubectl delete -f monitoring/podmonitors/
+    kubectl delete -f monitoring/rules/
+    helm uninstall monitoring -n monitoring
+
+`traefik-metrics.yaml` stays in place, since removing it would restart Traefik for no benefit. This also leaves the Prometheus volume, the `grafana-admin` Secret and the chart's CRDs in place, so a later install keeps the old data and password. To delete the stored metrics and the password as well:
+
+    kubectl delete pvc -n monitoring -l app.kubernetes.io/name=prometheus
+    kubectl delete secret grafana-admin -n monitoring
