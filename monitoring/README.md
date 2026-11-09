@@ -32,7 +32,7 @@ Traefik doesn't know about slots. Its `service` label shows `production-frontend
 
 Both PodMonitors have a `sampleLimit` of 2000. A scrape over the limit is rejected and the target shows as down, with `sample limit exceeded` as the error, so a metrics mistake can't overload Prometheus. A backend pod returns about 100 samples today, and that grows with each route and status code it serves.
 
-`traefik-metrics.yaml` adds latency buckets to Traefik, because the default has nothing between 0.3s and 1.2s. K3s allows one HelmChartConfig for its Traefik chart, so any other Traefik settings have to go in this file.
+`traefik-metrics.yaml` adds latency buckets to Traefik, because the default has nothing between 0.3s and 1.2s. K3s allows one HelmChartConfig for its Traefik chart, so any other Traefik settings have to go in this file. If the cluster already has a `traefik` HelmChartConfig that `install.sh` didn't create, the script stops before changing anything, so it can't wipe those settings. Merge them into `traefik-metrics.yaml` first, then label the existing one as the error message shows.
 
 Changing `traefik-metrics.yaml` restarts Traefik, and a few requests can fail during the restart. Don't change it during a release. Re-running `install.sh` without changing the file doesn't restart Traefik.
 

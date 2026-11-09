@@ -5,6 +5,9 @@ kind: HelmChartConfig
 metadata:
   name: traefik
   namespace: kube-system
+  labels:
+    # install.sh only replaces a config that carries this label
+    app.kubernetes.io/part-of: howl2go-monitoring
 spec:
   valuesContent: |-
     metrics:
