@@ -85,6 +85,29 @@
           register: images
           changed_when: "'IMAGES_IMPORTED' in images.stdout"
 
+        - name: Find existing application deployments after importing new images
+          ansible.builtin.command:
+            argv:
+              - /usr/local/bin/k3s
+              - kubectl
+              - get
+              - deployments
+              - '-n'
+              - staging
+              - '-l'
+              - app.kubernetes.io/name=howl2go,app.kubernetes.io/component in (backend,frontend)
+              - '-o'
+              - name
+          when: images.changed
+          register: existing_apps
+          changed_when: false
+
+        - name: Restart existing application pods before checking new image health
+          ansible.builtin.command:
+            argv: [/usr/local/bin/k3s, kubectl, rollout, restart, "{{ item }}", '-n', staging]
+          loop: "{{ existing_apps.stdout_lines | default([]) }}"
+          when: images.changed
+
         - name: Deploy staging without logging the optional Groq key
           ansible.builtin.command:
             argv: [bash, "{{ remote_root }}/{{ source_revision.stdout }}/deploy/staging/deploy.sh"]
@@ -95,10 +118,6 @@
           register: deployment
           changed_when: "deployment.stdout is search('(?m) (created|configured)$')"
           no_log: true
-
-        - name: Restart application pods after importing a new image revision
-          ansible.builtin.command: /usr/local/bin/k3s kubectl rollout restart deployment/backend deployment/frontend -n staging
-          when: images.changed
 
         - name: Wait for the application rollouts
           ansible.builtin.command:
