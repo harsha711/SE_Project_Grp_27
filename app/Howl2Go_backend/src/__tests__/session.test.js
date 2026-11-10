@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import request from "supertest";
 
 // app.js reads its settings on import, so each case loads a fresh copy
+const openStores = [];
 const loadApp = async (env) => {
     Object.assign(process.env, env);
     let app;
     await jest.isolateModulesAsync(async () => {
-        app = (await import("../app.js")).default;
+        const loaded = await import("../app.js");
+        app = loaded.default;
+        openStores.push(loaded.sessionStore);
     });
     return app;
 };
@@ -18,9 +21,11 @@ const sessionCookie = (response) =>
 describe("Session cookie in production", () => {
     const originalNodeEnv = process.env.NODE_ENV;
 
-    afterEach(() => {
+    afterEach(async () => {
         process.env.NODE_ENV = originalNodeEnv;
         delete process.env.SESSION_COOKIE_SECURE;
+        // Each copy of the app opens its own session store connection
+        await Promise.all(openStores.splice(0).map((store) => store.close()));
     });
 
     test("is secure by default, so it is not sent over plain HTTP", async () => {

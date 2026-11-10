@@ -37,19 +37,22 @@ app.get('/metrics', async (req, res) => {
 // Below health and /metrics so the numbers only reflect real user traffic
 app.use(recordRequestDuration);
 
+// Exported so tests can close its database connection
+export const sessionStore = MongoStore.create({
+  mongoUrl: env.mongodbUri,
+  touchAfter: 24 * 3600, // lazy session update (in seconds)
+  crypto: {
+    secret: env.session.secret
+  }
+});
+
 // Session middleware
 app.use(session({
   secret: env.session.secret,
   name: env.session.name,
   resave: false,
   saveUninitialized: true, // Create session even if not modified (needed for cart)
-  store: MongoStore.create({
-    mongoUrl: env.mongodbUri,
-    touchAfter: 24 * 3600, // lazy session update (in seconds)
-    crypto: {
-      secret: env.session.secret
-    }
-  }),
+  store: sessionStore,
   cookie: {
     maxAge: env.session.maxAge,
     httpOnly: true,
