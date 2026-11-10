@@ -246,7 +246,7 @@ describe("Cart API Tests", () => {
             assert.strictEqual(response.body.success, false);
         });
 
-        test("PATCH /api/cart/items/:id - should return 404 for an invalid item ID", async () => {
+        test("PATCH /api/cart/items/:id - should return 400 for an invalid item ID", async () => {
             // A cart must exist, or the request stops at "Cart not found"
             await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
 
@@ -254,8 +254,9 @@ describe("Cart API Tests", () => {
                 .patch("/api/cart/items/invalid-id")
                 .send({ quantity: 5 });
 
-            expect(response.status).toBe(404);
+            expect(response.status).toBe(400);
             assert.strictEqual(response.body.success, false);
+            assert.strictEqual(response.body.message, "Invalid food item ID");
         });
 
         test("PATCH /api/cart/items/:id - should return 404 for an item not in the cart", async () => {
@@ -286,19 +287,25 @@ describe("Cart API Tests", () => {
             assert.strictEqual(response.body.success, false);
         });
 
-        test("DELETE /api/cart/items/:id - should handle invalid item ID", async () => {
+        test("DELETE /api/cart/items/:id - should return 400 for an invalid item ID", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
+
             const response = await agent.delete("/api/cart/items/invalid-id");
 
-            expect(response.status).toBeGreaterThanOrEqual(400);
+            expect(response.status).toBe(400);
             assert.strictEqual(response.body.success, false);
+            assert.strictEqual(response.body.message, "Invalid food item ID");
         });
 
-        test("DELETE /api/cart/items/:id - should handle non-existent item", async () => {
+        test("DELETE /api/cart/items/:id - should return 404 for an item not in the cart", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
+
             const fakeId = new mongoose.Types.ObjectId();
             const response = await agent.delete(`/api/cart/items/${fakeId}`);
 
-            expect(response.status).toBeGreaterThanOrEqual(400);
+            expect(response.status).toBe(404);
             assert.strictEqual(response.body.success, false);
+            assert.strictEqual(response.body.message, "Item not in cart");
         });
     });
 

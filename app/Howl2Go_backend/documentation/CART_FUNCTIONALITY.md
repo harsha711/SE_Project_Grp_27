@@ -135,6 +135,8 @@ PATCH /api/cart/items/:foodItemId
 **Behavior:**
 - If quantity is 0, item is removed from cart
 - If quantity is negative, returns 400 error
+- If the item ID is invalid, returns 400 error
+- If the item isn't in the cart, returns 404 error
 
 ### 4. Remove Item from Cart
 
@@ -154,6 +156,10 @@ DELETE /api/cart/items/:foodItemId
   }
 }
 ```
+
+**Behavior:**
+- If the item ID is invalid, returns 400 error
+- If the item isn't in the cart, returns 404 error
 
 ### 5. Clear Cart
 

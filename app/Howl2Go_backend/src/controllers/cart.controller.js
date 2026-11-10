@@ -157,6 +157,13 @@ export const updateCartItemQuantity = async (req, res) => {
     const { quantity } = req.body;
     const parsedQuantity = parseInt(quantity, 10);
 
+    if (!mongoose.isValidObjectId(foodItemId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid food item ID'
+      });
+    }
+
     // 0 is valid here: it removes the item from the cart
     if (Number.isNaN(parsedQuantity) || parsedQuantity < 0) {
       return res.status(400).json({
@@ -175,7 +182,7 @@ export const updateCartItemQuantity = async (req, res) => {
       });
     }
 
-    if (!cart.items.some((item) => item.foodItem.toString() === foodItemId)) {
+    if (!cart.hasItem(foodItemId)) {
       return res.status(404).json({
         success: false,
         message: 'Item not in cart'
@@ -218,6 +225,13 @@ export const removeItemFromCart = async (req, res) => {
   try {
     const { foodItemId } = req.params;
 
+    if (!mongoose.isValidObjectId(foodItemId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid food item ID'
+      });
+    }
+
     const sessionId = req.session.id;
     const cart = await Cart.findOne({ sessionId });
 
@@ -225,6 +239,13 @@ export const removeItemFromCart = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: 'Cart not found'
+      });
+    }
+
+    if (!cart.hasItem(foodItemId)) {
+      return res.status(404).json({
+        success: false,
+        message: 'Item not in cart'
       });
     }
 

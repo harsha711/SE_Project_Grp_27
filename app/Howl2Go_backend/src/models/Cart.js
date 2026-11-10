@@ -99,6 +99,12 @@ cartSchema.methods.addItem = function(itemData) {
   return this.save();
 };
 
+cartSchema.methods.hasItem = function(foodItemId) {
+  return this.items.some(
+    item => toFoodItemId(item.foodItem) === toFoodItemId(foodItemId)
+  );
+};
+
 cartSchema.methods.removeItem = function(foodItemId) {
   this.items = this.items.filter(
     item => toFoodItemId(item.foodItem) !== toFoodItemId(foodItemId)
