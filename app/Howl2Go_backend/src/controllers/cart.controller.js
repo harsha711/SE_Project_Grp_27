@@ -175,6 +175,13 @@ export const updateCartItemQuantity = async (req, res) => {
       });
     }
 
+    if (!cart.items.some((item) => item.foodItem.toString() === foodItemId)) {
+      return res.status(404).json({
+        success: false,
+        message: 'Item not in cart'
+      });
+    }
+
     await cart.updateItemQuantity(foodItemId, parsedQuantity);
 
     // Reload cart with populated items
