@@ -1,0 +1,56 @@
+---
+- name: Check for an existing K3s installation
+  ansible.builtin.stat:
+    path: /usr/local/bin/k3s
+  register: k3s_binary
+
+- name: Read installed K3s version
+  ansible.builtin.command: /usr/local/bin/k3s --version
+  register: installed_k3s
+  changed_when: false
+  when: k3s_binary.stat.exists
+
+- name: Refuse to replace another K3s version
+  ansible.builtin.assert:
+    that:
+      - k3s_version is match('^v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+$')
+      - not k3s_binary.stat.exists or k3s_version in installed_k3s.stdout.split()
+    fail_msg: Use a blank VM or explicitly match k3s_version to the installed version.
+
+- name: Install provisioning and image build tools
+  ansible.builtin.apt:
+    name: [ca-certificates, curl, docker.io, openssl]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Start Docker
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Download the installer from the pinned K3s release
+  ansible.builtin.get_url:
+    url: "https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_version }}/install.sh"
+    dest: /var/tmp/howl2go-k3s-install.sh
+    mode: '0700'
+  when: not k3s_binary.stat.exists
+
+- name: Install K3s with Traefik and local storage
+  ansible.builtin.command: /bin/sh /var/tmp/howl2go-k3s-install.sh
+  environment:
+    INSTALL_K3S_VERSION: "{{ k3s_version }}"
+    INSTALL_K3S_EXEC: server --write-kubeconfig-mode 600
+  args:
+    creates: /etc/systemd/system/k3s.service
+
+- name: Start K3s
+  ansible.builtin.systemd_service:
+    name: k3s
+    enabled: true
+    state: started
+
+- name: Wait for the node to become ready
+  ansible.builtin.command: /usr/local/bin/k3s kubectl wait --for=condition=Ready node --all --timeout=180s
+  changed_when: false
