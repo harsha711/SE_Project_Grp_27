@@ -29,20 +29,14 @@ describe("Session cookie in production", () => {
 
         assert.equal(response.status, 200);
         assert.equal(sessionCookie(response), undefined);
-
-        // The same app sets it behind HTTPS, so the missing cookie above comes from the secure flag
-        const viaHttps = await request(app).get("/").set("X-Forwarded-Proto", "https");
-        assert.ok(sessionCookie(viaHttps), "expected a session cookie behind HTTPS");
     });
 
-    test("is set as secure behind a proxy that terminates HTTPS", async () => {
+    test("ignores X-Forwarded-Proto, since no proxy in front of the backend is trusted", async () => {
         const app = await loadApp({ NODE_ENV: "production" });
         const response = await request(app).get("/").set("X-Forwarded-Proto", "https");
 
-        const cookie = sessionCookie(response);
-        assert.ok(cookie, "expected a session cookie");
-        assert.match(cookie, /; Secure/);
-        assert.match(cookie, /SameSite=None/);
+        assert.equal(response.status, 200);
+        assert.equal(sessionCookie(response), undefined);
     });
 
     test("works over plain HTTP when SESSION_COOKIE_SECURE=false", async () => {
