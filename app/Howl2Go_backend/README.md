@@ -85,6 +85,7 @@ This guide explains how to build and run the Howl2Go Express API (`app/Howl2Go_b
 | `SESSION_SECRET`         | ⚠️                | `your-secret-key-change-this-in-production` | Used for session signing; override in production                                         |
 | `SESSION_NAME`           | ⛔                | `howl2go.sid`                               | Cookie/session name                                                                      |
 | `SESSION_MAX_AGE`        | ⛔                | `86400000`                                  | Session TTL in ms                                                                        |
+| `SESSION_COOKIE_SECURE`  | ⛔                | `true` in production                        | Set to `false` when the backend is reached over plain HTTP, as the production manifests do |
 | `JWT_SECRET`             | ✅                | –                                           | Access token signing key                                                                 |
 | `JWT_EXPIRES_IN`         | ⛔                | `7d`                                        | JWT access token lifetime                                                                |
 | `JWT_REFRESH_SECRET`     | ✅                | –                                           | Refresh token signing key (falls back to `JWT_SECRET` if omitted)                        |

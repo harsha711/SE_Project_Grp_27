@@ -361,10 +361,10 @@ The session is configured with the following settings:
 - **Cookie Name:** `howl2go.sid` (configurable via SESSION_NAME)
 - **Cookie Max Age:** 24 hours (configurable via SESSION_MAX_AGE)
 - **Cookie HTTPOnly:** true (prevents JavaScript access)
-- **Cookie Secure:** true in production (HTTPS only)
-- **Cookie SameSite:** 'none' in production, 'lax' in development
+- **Cookie Secure:** true in production unless SESSION_COOKIE_SECURE=false. The production manifests set it to false, because the backend is only reached over plain HTTP inside the cluster
+- **Cookie SameSite:** 'none' when the cookie is secure, 'lax' otherwise
 - **Session Resave:** false (don't save unchanged sessions)
-- **Session Save Uninitialized:** false (don't save empty sessions)
+- **Session Save Uninitialized:** true (a session is created on the first request, which the cart needs)
 
 ## Security Features
 
