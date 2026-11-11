@@ -26,6 +26,10 @@ Uses whatever cluster `kubectl` points at. It creates the `staging` and `product
 
 `backend-secrets` is created on the first run with random JWT and session secrets and a `MONGODB_URI` for the in-cluster MongoDB. Set `GROQ_API_KEY` in your shell before the first run to enable search; to add it later, delete the Secret and re-run, which also logs everyone out.
 
+Secret values are encoded into a manifest sent on standard input, so they do not appear in `kubectl` process arguments. Existing Secrets are left unchanged.
+
+This entry point currently deploys the local `:dev` images and `version: dev` labels. Re-running it replaces image overrides made with `kubectl set image`. SHA-tagged release inputs must be added across the application manifests, seed Job and image builder before using it for release deployment; tracked in [#52](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/52).
+
 ## What other areas can rely on
 
 | Name | What it is |
@@ -45,3 +49,12 @@ The seed Job runs once. To run it again, which replaces all menu items:
 
     kubectl delete job seed-fastfood -n staging
     deploy/staging/deploy.sh
+
+If a previous seed Job has failed, deployment stops immediately with recovery instructions. Inspect `kubectl logs job/seed-fastfood -n staging`, fix the cause, then use the commands above. The script preserves the failed Job for diagnosis.
+
+## Local script checks
+
+    bash -n deploy/staging/deploy.sh
+    python3 -m unittest discover -s deploy/staging/tests -v
+
+These tests stub `kubectl`; they do not change a cluster.

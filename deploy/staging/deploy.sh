@@ -9,13 +9,27 @@ repo="$(git rev-parse --show-toplevel 2>/dev/null || (cd ../.. && pwd))"
 kubectl apply -f ../namespaces.yaml
 
 # Generated once, then left alone so re-runs don't log everyone out
-if ! kubectl get secret backend-secrets -n "$ns" >/dev/null 2>&1; then
-  kubectl create secret generic backend-secrets -n "$ns" \
-    --from-literal=MONGODB_URI=mongodb://mongo:27017/howl2go \
-    --from-literal=JWT_SECRET="$(openssl rand -hex 32)" \
-    --from-literal=JWT_REFRESH_SECRET="$(openssl rand -hex 32)" \
-    --from-literal=SESSION_SECRET="$(openssl rand -hex 32)" \
-    --from-literal=GROQ_API_KEY="${GROQ_API_KEY:-}"
+existing_secret="$(kubectl get secret backend-secrets -n "$ns" --ignore-not-found -o name)"
+if [[ -z "$existing_secret" ]]; then
+  jwt_secret="$(openssl rand -hex 32 | tr -d '\n' | openssl base64 -A)"
+  refresh_secret="$(openssl rand -hex 32 | tr -d '\n' | openssl base64 -A)"
+  session_secret="$(openssl rand -hex 32 | tr -d '\n' | openssl base64 -A)"
+  groq_key="$(printf '%s' "${GROQ_API_KEY:-}" | openssl base64 -A)"
+  # Base64 keeps arbitrary key contents out of JSON syntax and process arguments.
+  kubectl create -n "$ns" -f - <<EOF
+{
+  "apiVersion": "v1", "kind": "Secret",
+  "metadata": {"name": "backend-secrets"},
+  "type": "Opaque",
+  "stringData": {"MONGODB_URI": "mongodb://mongo:27017/howl2go"},
+  "data": {
+    "JWT_SECRET": "$jwt_secret",
+    "JWT_REFRESH_SECRET": "$refresh_secret",
+    "SESSION_SECRET": "$session_secret",
+    "GROQ_API_KEY": "$groq_key"
+  }
+}
+EOF
 fi
 
 kubectl create configmap fastfood-data -n "$ns" \
@@ -26,8 +40,15 @@ kubectl apply -n "$ns" -f .
 kubectl rollout status deployment/mongo -n "$ns" --timeout=180s
 
 # Seed once. Delete the Job to reload the menu.
-if ! kubectl get job seed-fastfood -n "$ns" >/dev/null 2>&1; then
+seed_job="$(kubectl get job seed-fastfood -n "$ns" --ignore-not-found -o name)"
+if [[ -z "$seed_job" ]]; then
   kubectl create -n "$ns" -f seed/seed-job.yaml
+fi
+seed_failed="$(kubectl get job seed-fastfood -n "$ns" -o 'jsonpath={.status.conditions[?(@.type=="Failed")].status}')"
+if [[ "$seed_failed" == True ]]; then
+  echo 'Seed Job failed. Inspect: kubectl logs job/seed-fastfood -n staging' >&2
+  echo 'After fixing the cause, run: kubectl delete job/seed-fastfood -n staging && deploy/staging/deploy.sh' >&2
+  exit 1
 fi
 kubectl wait --for=condition=complete job/seed-fastfood -n "$ns" --timeout=180s
 
