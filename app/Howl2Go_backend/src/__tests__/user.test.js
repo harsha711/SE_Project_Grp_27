@@ -2,7 +2,7 @@ import { test, beforeAll, afterAll } from "@jest/globals";
 import assert from "node:assert/strict";
 import request from "supertest";
 import mongoose from "mongoose";
-import app from "../app.js";
+import app, { sessionStore } from "../app.js";
 import User from "../models/User.js";
 import { generateAccessToken } from "../utils/jwt.util.js";
 import connectDB from "../config/database.js";
@@ -53,6 +53,24 @@ test("POST /api/users/register - should register a new user successfully", async
     assert.ok(response.body.data.refreshToken);
 
     authToken = response.body.data.accessToken;
+});
+
+test("POST /api/users/login - should not create a session", async () => {
+    // The frontend logs users in from its server, so a session here would never be used
+    const countSessions = () =>
+        new Promise((resolve, reject) =>
+            sessionStore.length((err, count) => (err ? reject(err) : resolve(count)))
+        );
+    const before = await countSessions();
+
+    const response = await request(app).post("/api/users/login").send({
+        email: "test@example.com",
+        password: "Password123!",
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers["set-cookie"], undefined);
+    assert.equal(await countSessions(), before);
 });
 
 test("POST /api/users/register - should fail with duplicate email", async () => {

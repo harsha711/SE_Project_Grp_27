@@ -18,39 +18,62 @@ const loadApp = async (env) => {
 const sessionCookie = (response) =>
     (response.headers["set-cookie"] || []).find((c) => c.startsWith("howl2go.sid="));
 
+// A cart route that answers (400, invalid ID) before any database query
+const cartRequest = (app) => request(app).patch("/api/cart/items/x").send({ quantity: 1 });
+
+const originalNodeEnv = process.env.NODE_ENV;
+
+afterEach(async () => {
+    process.env.NODE_ENV = originalNodeEnv;
+    delete process.env.SESSION_COOKIE_SECURE;
+    // Each copy of the app opens its own session store connection
+    await Promise.all(openStores.splice(0).map((store) => store.close()));
+});
+
 describe("Session cookie in production", () => {
-    const originalNodeEnv = process.env.NODE_ENV;
-
-    afterEach(async () => {
-        process.env.NODE_ENV = originalNodeEnv;
-        delete process.env.SESSION_COOKIE_SECURE;
-        // Each copy of the app opens its own session store connection
-        await Promise.all(openStores.splice(0).map((store) => store.close()));
-    });
-
     test("is secure by default, so it is not sent over plain HTTP", async () => {
         const app = await loadApp({ NODE_ENV: "production" });
-        const response = await request(app).get("/");
+        const response = await cartRequest(app);
 
-        assert.equal(response.status, 200);
+        assert.equal(response.status, 400);
         assert.equal(sessionCookie(response), undefined);
     });
 
     test("ignores X-Forwarded-Proto, since no proxy in front of the backend is trusted", async () => {
         const app = await loadApp({ NODE_ENV: "production" });
-        const response = await request(app).get("/").set("X-Forwarded-Proto", "https");
+        const response = await cartRequest(app).set("X-Forwarded-Proto", "https");
 
-        assert.equal(response.status, 200);
+        assert.equal(response.status, 400);
         assert.equal(sessionCookie(response), undefined);
     });
 
     test("works over plain HTTP when SESSION_COOKIE_SECURE=false", async () => {
         const app = await loadApp({ NODE_ENV: "production", SESSION_COOKIE_SECURE: "false" });
-        const response = await request(app).get("/");
+        const response = await cartRequest(app);
 
         const cookie = sessionCookie(response);
         assert.ok(cookie, "expected a session cookie");
         assert.doesNotMatch(cookie, /; Secure/);
         assert.match(cookie, /SameSite=Lax/);
+    });
+});
+
+describe("Where sessions are created", () => {
+    // Only the cart reads the session, so other requests must not create one
+    test("only cart requests get a session cookie", async () => {
+        const app = await loadApp({ NODE_ENV: "test" });
+
+        assert.ok(sessionCookie(await cartRequest(app)), "expected a session cookie on a cart request");
+
+        const others = [
+            request(app).get("/"),
+            request(app).post("/api/users/login").send({}),
+            request(app).post("/api/users/register").send({}),
+            request(app).post("/api/food/recommend").send({}),
+            request(app).get("/api/no-such-route"),
+        ];
+        for (const response of await Promise.all(others)) {
+            assert.equal(sessionCookie(response), undefined, `${response.req.method} ${response.req.path}`);
+        }
     });
 });

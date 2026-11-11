@@ -26,7 +26,7 @@ A 4xx usually means the client sent something wrong, so it doesn't count against
 
 - `/api/health/*` and `/metrics` aren't recorded. They aren't user traffic, and they would make the numbers look better than they are.
 - Unknown URLs are recorded as `unmatched` and left out of core. Requests rejected by authentication before they reach a route also count as `unmatched`.
-- A 5xx from code that runs before a route is matched, such as the session store or authentication, is also recorded as `unmatched`, so core availability doesn't see it. If the session store goes down, core shows no data instead of errors, and the gate fails on too few requests rather than on errors. The release gate has to account for this.
+- A 5xx from code that runs before a route is matched, such as the session store or authentication, is also recorded as `unmatched`, so core availability doesn't see it. The session store is only used by cart routes, so if it goes down, cart requests drop out of core while user and food routes still report. The release gate has to account for this.
 - `/api/food/recommend` isn't part of core. It waits on the LLM provider, so it's slower and depends on another service. It can get its own SLO later.
 
 ## How the SLIs are recorded

@@ -46,8 +46,9 @@ export const sessionStore = MongoStore.create({
   }
 });
 
-// Session middleware
-app.use(session({
+// Only the cart reads the session. Elsewhere a session would just be an unused document per request,
+// for example on every login the frontend makes from its server.
+app.use('/api/cart', session({
   secret: env.session.secret,
   name: env.session.name,
   resave: false,

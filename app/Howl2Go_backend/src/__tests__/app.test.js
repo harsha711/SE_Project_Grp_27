@@ -202,12 +202,10 @@ describe("App Configuration Tests", () => {
         });
 
         test("should have HttpOnly cookie flag", async () => {
-            const response = await request(app).get("/");
+            const response = await request(app).get("/api/cart");
 
-            if (response.headers["set-cookie"]) {
-                const cookie = response.headers["set-cookie"][0];
-                expect(cookie.toLowerCase()).toContain("httponly");
-            }
+            const cookie = response.headers["set-cookie"].find((c) => c.startsWith("howl2go.sid="));
+            expect(cookie.toLowerCase()).toContain("httponly");
         });
 
         test("should persist cart data across session requests", async () => {

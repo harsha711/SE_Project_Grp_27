@@ -358,6 +358,7 @@ const handleLogin = async (email: string, password: string) => {
 
 The session is configured with the following settings:
 
+- **Where:** only `/api/cart` routes, the only code that reads the session. Other routes don't create sessions or set the cookie
 - **Store:** MongoDB (using connect-mongo)
 - **Cookie Name:** `howl2go.sid` (configurable via SESSION_NAME)
 - **Cookie Max Age:** 24 hours (configurable via SESSION_MAX_AGE)
