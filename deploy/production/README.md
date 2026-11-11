@@ -15,7 +15,7 @@ The ingress sends users to `frontend`. Requests for the host `preview.howl2go.te
 
 Both frontend slots call the live `backend` Service, so a preview frontend is tested against the live backend, and a candidate backend can't be tried through the UI. For a release that changes both, release and switch the backend first, then the frontend.
 
-The ingress has no route to the backend. The frontend's `/api/proxy?path=` route does forward GET requests to it, though, so backend GET endpoints, `/metrics` included, can still be reached through the frontend.
+The ingress has no route to the backend. The frontend's API routes each call one fixed backend endpoint (login, register, token refresh, profile and search), so other backend endpoints, `/metrics` included, can't be reached through the frontend.
 
 ## What needs to exist first
 
