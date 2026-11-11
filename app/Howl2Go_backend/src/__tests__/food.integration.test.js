@@ -2,7 +2,7 @@ import { describe, test, beforeAll, afterAll, afterEach } from "@jest/globals";
 import assert from "node:assert/strict";
 import request from "supertest";
 import mongoose from "mongoose";
-import app from "../app.js";
+import app, { sessionStore } from "../app.js";
 import connectDB from "../config/database.js";
 import FastFoodItem from "../models/FastFoodItem.js";
 import { llmService } from "../services/llm.service.js";
@@ -118,6 +118,7 @@ afterAll(async () => {
         company: { $in: [TEST_COMPANY, "Outside Vendor"] },
     });
     await mongoose.connection.close();
+    await sessionStore.close();
 });
 
 test("POST /api/food/recommend sorts recommendations by protein when criteria requests high protein", async () => {

@@ -2,7 +2,7 @@ import { test, beforeAll, afterAll } from "@jest/globals";
 import assert from "node:assert/strict";
 import request from "supertest";
 import mongoose from "mongoose";
-import app from "../app.js";
+import app, { sessionStore } from "../app.js";
 import connectDB from "../config/database.js";
 import config from "../config/env.js";
 
@@ -14,6 +14,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
     await mongoose.connection.close();
+    await sessionStore.close();
 });
 
 test("GET /metrics returns Prometheus text format", async () => {

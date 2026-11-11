@@ -18,6 +18,11 @@ app.use(cors({
 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+// Express 5 leaves req.body undefined when a request has no body
+app.use((req, res, next) => {
+  req.body ??= {};
+  next();
+});
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
 
 // Probes must not create sessions or depend on the session store
@@ -32,24 +37,33 @@ app.get('/metrics', async (req, res) => {
 // Below health and /metrics so the numbers only reflect real user traffic
 app.use(recordRequestDuration);
 
-// Session middleware
-app.use(session({
+// Exported so tests can close its database connection
+export const sessionStore = MongoStore.create({
+  mongoUrl: env.mongodbUri,
+  touchAfter: 24 * 3600, // lazy session update (in seconds)
+  crypto: {
+    secret: env.session.secret
+  }
+});
+
+// Only the cart reads the session. Elsewhere a session would just be an unused document per request,
+// for example on every login the frontend makes from its server.
+app.use('/api/cart', session({
   secret: env.session.secret,
   name: env.session.name,
   resave: false,
   saveUninitialized: true, // Create session even if not modified (needed for cart)
-  store: MongoStore.create({
-    mongoUrl: env.mongodbUri,
-    touchAfter: 24 * 3600, // lazy session update (in seconds)
-    crypto: {
-      secret: env.session.secret
-    }
-  }),
+  store: sessionStore,
   cookie: {
     maxAge: env.session.maxAge,
     httpOnly: true,
-    secure: env.nodeEnv === 'production', // Use secure cookies in production
-    sameSite: env.nodeEnv === 'production' ? 'none' : 'lax',
+    // Secure only when the request itself came over HTTPS. Over plain HTTP the cookie has already
+    // crossed the network unencrypted, and a Secure cookie would just never be sent back.
+    // No proxy is trusted, so X-Forwarded-Proto is ignored. A proxy that ends HTTPS in front of the
+    // backend would have to be trusted with app.set('trust proxy') before this marks cookies Secure.
+    secure: 'auto',
+    // In-cluster clients and the frontend's server call the backend directly, never cross-site
+    sameSite: 'lax',
   }
 }));
 

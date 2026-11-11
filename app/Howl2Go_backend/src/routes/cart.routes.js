@@ -8,8 +8,24 @@ import {
   mergeCart
 } from '../controllers/cart.controller.js';
 import { optionalAuth, authenticate } from '../middleware/auth.middleware.js';
+import { parseObjectId } from '../utils/objectId.js';
 
 const router = Router();
+
+// Every route with :foodItemId gets the same check, and handlers see the normalized id
+router.param('foodItemId', (req, res, next, value) => {
+  const foodItemId = parseObjectId(value);
+
+  if (!foodItemId) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid food item ID'
+    });
+  }
+
+  req.params.foodItemId = foodItemId;
+  next();
+});
 
 /**
  * @route   GET /api/cart

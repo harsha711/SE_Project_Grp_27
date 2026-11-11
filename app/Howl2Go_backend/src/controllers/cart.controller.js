@@ -1,12 +1,15 @@
 import Cart from '../models/Cart.js';
 import FastFoodItem from '../models/FastFoodItem.js';
 import { calculatePrice } from '../utils/pricing.js';
+import { parseObjectId } from '../utils/objectId.js';
+import { parseWholeNumber } from '../utils/parseWholeNumber.js';
 
 /**
  * Get or create cart for current session
  */
 const getOrCreateCart = async (sessionId, userId = null) => {
-  let cart = await Cart.findOne({ sessionId }).populate('items.foodItem');
+  // Not populated: callers change the cart, and an item whose menu entry was deleted populates as null
+  let cart = await Cart.findOne({ sessionId });
 
   if (!cart) {
     cart = await Cart.create({
@@ -33,6 +36,7 @@ export const getCart = async (req, res) => {
     const userId = req.user?.id || null;
 
     const cart = await getOrCreateCart(sessionId, userId);
+    await cart.populate('items.foodItem');
 
     res.status(200).json({
       success: true,
@@ -63,16 +67,25 @@ export const getCart = async (req, res) => {
  */
 export const addItemToCart = async (req, res) => {
   try {
-    const { foodItemId, quantity = 1 } = req.body;
+    const { quantity = 1 } = req.body;
 
-    if (!foodItemId) {
+    if (!req.body.foodItemId) {
       return res.status(400).json({
         success: false,
         message: 'Food item ID is required'
       });
     }
 
-    const parsedQuantity = parseInt(quantity, 10);
+    const foodItemId = parseObjectId(req.body.foodItemId);
+
+    if (!foodItemId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid food item ID'
+      });
+    }
+
+    const parsedQuantity = parseWholeNumber(quantity);
 
     if (Number.isNaN(parsedQuantity) || parsedQuantity < 1) {
       return res.status(400).json({
@@ -147,7 +160,7 @@ export const updateCartItemQuantity = async (req, res) => {
   try {
     const { foodItemId } = req.params;
     const { quantity } = req.body;
-    const parsedQuantity = parseInt(quantity, 10);
+    const parsedQuantity = parseWholeNumber(quantity);
 
     // 0 is valid here: it removes the item from the cart
     if (Number.isNaN(parsedQuantity) || parsedQuantity < 0) {
@@ -164,6 +177,13 @@ export const updateCartItemQuantity = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: 'Cart not found'
+      });
+    }
+
+    if (!cart.hasItem(foodItemId)) {
+      return res.status(404).json({
+        success: false,
+        message: 'Item not in cart'
       });
     }
 
@@ -210,6 +230,13 @@ export const removeItemFromCart = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: 'Cart not found'
+      });
+    }
+
+    if (!cart.hasItem(foodItemId)) {
+      return res.status(404).json({
+        success: false,
+        message: 'Item not in cart'
       });
     }
 

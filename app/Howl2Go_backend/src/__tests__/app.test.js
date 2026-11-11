@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
 import request from "supertest";
-import app from "../app.js";
+import app, { sessionStore } from "../app.js";
 import connectDB from "../config/database.js";
 import mongoose from "mongoose";
 
@@ -12,6 +12,7 @@ describe("App Configuration Tests", () => {
 
     afterAll(async () => {
         await mongoose.connection.close();
+        await sessionStore.close();
     });
 
     describe("CORS Configuration", () => {
@@ -202,12 +203,10 @@ describe("App Configuration Tests", () => {
         });
 
         test("should have HttpOnly cookie flag", async () => {
-            const response = await request(app).get("/");
+            const response = await request(app).get("/api/cart");
 
-            if (response.headers["set-cookie"]) {
-                const cookie = response.headers["set-cookie"][0];
-                expect(cookie.toLowerCase()).toContain("httponly");
-            }
+            const cookie = response.headers["set-cookie"].find((c) => c.startsWith("howl2go.sid="));
+            expect(cookie.toLowerCase()).toContain("httponly");
         });
 
         test("should persist cart data across session requests", async () => {

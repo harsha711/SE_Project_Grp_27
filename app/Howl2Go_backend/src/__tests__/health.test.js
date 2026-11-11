@@ -1,11 +1,16 @@
 // import test from 'node:test';
-import { test } from "@jest/globals";
+import { test, afterAll } from "@jest/globals";
 import assert from "node:assert/strict";
 import request from "supertest";
 import mongoose from "mongoose";
-import app from "../app.js";
+import app, { sessionStore } from "../app.js";
 import connectDB from "../config/database.js";
 import config from "../config/env.js";
+
+// Importing the app opens a session store connection
+afterAll(async () => {
+    await sessionStore.close();
+});
 
 test("GET /api/health responds with service status", async () => {
     const response = await request(app).get("/api/health").expect(200);
