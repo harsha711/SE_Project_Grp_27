@@ -6,7 +6,7 @@ This document explains the shopping cart functionality with session management i
 
 The cart system uses **express-session** with MongoDB storage to provide persistent shopping carts for both authenticated and guest users. Sessions are stored in MongoDB and expire after 24 hours (`SESSION_MAX_AGE`). Carts are deleted 7 days after they are created.
 
-The website keeps its own cart in the browser and doesn't call these endpoints. They are used by API clients that talk to the backend directly, such as the release test traffic inside the cluster.
+The website keeps its own cart in the browser and doesn't call these endpoints. They are used by API clients that talk to the backend directly, such as curl or load tests.
 
 ## Features
 
@@ -70,6 +70,7 @@ GET /api/cart
       ],
       "totalItems": 2,
       "totalPrice": 11,
+      "totalCalories": 1100,
       "userId": "user_id_or_null"
     }
   }
@@ -182,7 +183,8 @@ DELETE /api/cart
       "id": "cart_id",
       "items": [],
       "totalItems": 0,
-      "totalPrice": 0
+      "totalPrice": 0,
+      "totalCalories": 0
     }
   }
 }
@@ -214,7 +216,7 @@ POST /api/cart/merge
 
 ## Using the Cart API
 
-The cart is tied to the session cookie (`howl2go.sid`). A client gets it on its first `/api/cart` request and has to send it back on later requests, or each request starts a new session and an empty cart. Browsers don't reach the backend: the ingress only routes to the frontend.
+The cart is tied to the session cookie (`howl2go.sid`). A client gets it on its first `/api/cart` request and has to send it back on later requests, or each request starts a new session and an empty cart. The website doesn't use these endpoints, and the ingress only routes to the frontend.
 
 Example with curl, keeping the cookie in a cookie jar:
 
