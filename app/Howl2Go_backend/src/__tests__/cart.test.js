@@ -361,6 +361,71 @@ describe("Cart API Tests", () => {
         });
     });
 
+    describe("Menu item deleted after it was added", () => {
+        // Reloading the menu deletes every item and inserts new ones with new IDs
+        let removedItem;
+
+        beforeEach(async () => {
+            removedItem = await FastFoodItem.create({
+                company: "Test Restaurant",
+                item: "Removed Burger",
+                calories: 300,
+            });
+            await agent.post("/api/cart/items").send({ foodItemId: removedItem._id.toString() });
+            await FastFoodItem.deleteOne({ _id: removedItem._id });
+        });
+
+        test("should still add other items", async () => {
+            const response = await agent.post("/api/cart/items").send({
+                foodItemId: testFoodItem._id.toString(),
+            });
+
+            assert.strictEqual(response.status, 200);
+            assert.strictEqual(response.body.data.cart.items.length, 2);
+        });
+
+        test("should still return the cart with the item's saved details", async () => {
+            const response = await agent.get("/api/cart");
+
+            assert.strictEqual(response.status, 200);
+            assert.strictEqual(response.body.data.cart.items.length, 1);
+            assert.strictEqual(response.body.data.cart.items[0].item, "Removed Burger");
+        });
+
+        test("should still link the cart to a user who signs in", async () => {
+            const User = (await import("../models/User.js")).default;
+            const { generateAccessToken } = await import("../utils/jwt.util.js");
+            const user = await User.create({
+                name: "Deleted Item User",
+                email: "deleted-item@example.com",
+                password: "Password123!",
+            });
+
+            try {
+                const response = await agent
+                    .get("/api/cart")
+                    .set("Authorization", `Bearer ${generateAccessToken(user._id, user.email, user.role)}`);
+
+                assert.strictEqual(response.status, 200);
+                assert.strictEqual(response.body.data.cart.userId, user._id.toString());
+            } finally {
+                await User.deleteOne({ _id: user._id });
+            }
+        });
+
+        test("should still update and remove the deleted item", async () => {
+            const update = await agent
+                .patch(`/api/cart/items/${removedItem._id}`)
+                .send({ quantity: 2 });
+            assert.strictEqual(update.status, 200);
+            assert.strictEqual(update.body.data.cart.totalItems, 2);
+
+            const remove = await agent.delete(`/api/cart/items/${removedItem._id}`);
+            assert.strictEqual(remove.status, 200);
+            assert.strictEqual(remove.body.data.cart.items.length, 0);
+        });
+    });
+
     describe("Cart Calculations", () => {
         test("should calculate total price correctly", async () => {
             // Add items

@@ -7,7 +7,8 @@ import { parseObjectId } from '../utils/objectId.js';
  * Get or create cart for current session
  */
 const getOrCreateCart = async (sessionId, userId = null) => {
-  let cart = await Cart.findOne({ sessionId }).populate('items.foodItem');
+  // Not populated: callers change the cart, and an item whose menu entry was deleted populates as null
+  let cart = await Cart.findOne({ sessionId });
 
   if (!cart) {
     cart = await Cart.create({
@@ -34,6 +35,7 @@ export const getCart = async (req, res) => {
     const userId = req.user?.id || null;
 
     const cart = await getOrCreateCart(sessionId, userId);
+    await cart.populate('items.foodItem');
 
     res.status(200).json({
       success: true,
