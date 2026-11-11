@@ -1,0 +1,34 @@
+# Loads the fast-food menu into staging MongoDB. Re-running replaces the data.
+# The CSV comes from the fastfood-data ConfigMap, which deploy.sh creates from app/data.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-fastfood
+  labels:
+    app.kubernetes.io/name: howl2go
+    app.kubernetes.io/component: seed
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: howl2go
+        app.kubernetes.io/component: seed
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: seed
+          image: howl2go-backend:dev
+          command: [node, src/scripts/importFastFoodData.js]
+          envFrom:
+            - secretRef:
+                name: backend-secrets
+          volumeMounts:
+            # The script reads ../../../data/fast-food from /app/src/scripts
+            - name: data
+              mountPath: /data/fast-food
+              readOnly: true
+      volumes:
+        - name: data
+          configMap:
+            name: fastfood-data
