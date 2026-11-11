@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeAll, afterAll } from "@jest/globals";
 import request from "supertest";
-import app from "../app.js";
+import app, { sessionStore } from "../app.js";
 import connectDB from "../config/database.js";
 import mongoose from "mongoose";
 
@@ -12,6 +12,7 @@ describe("App Configuration Tests", () => {
 
     afterAll(async () => {
         await mongoose.connection.close();
+        await sessionStore.close();
     });
 
     describe("CORS Configuration", () => {

@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from "@jest/globals";
 import assert from "node:assert";
 import request from "supertest";
-import app from "../app.js";
+import app, { sessionStore } from "../app.js";
 import Cart from "../models/Cart.js";
 import FastFoodItem from "../models/FastFoodItem.js";
 import connectDB from "../config/database.js";
@@ -43,6 +43,7 @@ describe("Cart API Tests", () => {
         await FastFoodItem.deleteMany({ company: "Test Restaurant" });
         await Cart.deleteMany({});
         await mongoose.connection.close();
+        await sessionStore.close();
     });
 
     beforeEach(() => {
