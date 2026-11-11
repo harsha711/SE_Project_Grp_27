@@ -614,11 +614,56 @@ describe("Cart API Tests", () => {
             assert.strictEqual(response.body.data.cart.items[0].quantity, 5);
         });
 
-        test("should handle float quantity by converting to integer", async () => {
+        test("should return 400 for a fractional quantity instead of rounding it down", async () => {
             const response = await agent.post("/api/cart/items").send({
                 foodItemId: testFoodItem._id.toString(),
                 quantity: 3.7,
             });
+
+            assert.strictEqual(response.status, 400);
+            assert.strictEqual(response.body.message, "Quantity must be a positive integer");
+        });
+
+        // parseInt read only the leading digits, so these were accepted as other numbers
+        const notWholeNumbers = [1.5, "1.5", "2abc", " 2", "-1", [2], true, null, 1e21, "999999999999999999999"];
+
+        test("POST /api/cart/items - should return 400 for quantities that are not whole numbers", async () => {
+            for (const quantity of notWholeNumbers) {
+                const response = await agent.post("/api/cart/items").send({
+                    foodItemId: testFoodItem._id.toString(),
+                    quantity,
+                });
+
+                assert.strictEqual(response.status, 400, `quantity ${JSON.stringify(quantity)}`);
+                assert.strictEqual(response.body.message, "Quantity must be a positive integer");
+            }
+
+            const cart = await agent.get("/api/cart");
+            assert.strictEqual(cart.body.data.cart.items.length, 0);
+        });
+
+        test("PATCH /api/cart/items/:id - should return 400 for quantities that are not whole numbers", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString(), quantity: 2 });
+
+            for (const quantity of notWholeNumbers) {
+                const response = await agent
+                    .patch(`/api/cart/items/${testFoodItem._id}`)
+                    .send({ quantity });
+
+                assert.strictEqual(response.status, 400, `quantity ${JSON.stringify(quantity)}`);
+                assert.strictEqual(response.body.message, "Valid quantity is required");
+            }
+
+            const cart = await agent.get("/api/cart");
+            assert.strictEqual(cart.body.data.cart.items[0].quantity, 2);
+        });
+
+        test("PATCH /api/cart/items/:id - should accept a quantity sent as a string of digits", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
+
+            const response = await agent
+                .patch(`/api/cart/items/${testFoodItem._id}`)
+                .send({ quantity: "3" });
 
             assert.strictEqual(response.status, 200);
             assert.strictEqual(response.body.data.cart.items[0].quantity, 3);

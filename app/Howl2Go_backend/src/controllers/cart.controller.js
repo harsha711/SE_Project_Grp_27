@@ -2,6 +2,7 @@ import Cart from '../models/Cart.js';
 import FastFoodItem from '../models/FastFoodItem.js';
 import { calculatePrice } from '../utils/pricing.js';
 import { parseObjectId } from '../utils/objectId.js';
+import { parseWholeNumber } from '../utils/parseWholeNumber.js';
 
 /**
  * Get or create cart for current session
@@ -84,7 +85,7 @@ export const addItemToCart = async (req, res) => {
       });
     }
 
-    const parsedQuantity = parseInt(quantity, 10);
+    const parsedQuantity = parseWholeNumber(quantity);
 
     if (Number.isNaN(parsedQuantity) || parsedQuantity < 1) {
       return res.status(400).json({
@@ -159,7 +160,7 @@ export const updateCartItemQuantity = async (req, res) => {
   try {
     const { foodItemId } = req.params;
     const { quantity } = req.body;
-    const parsedQuantity = parseInt(quantity, 10);
+    const parsedQuantity = parseWholeNumber(quantity);
 
     // 0 is valid here: it removes the item from the cart
     if (Number.isNaN(parsedQuantity) || parsedQuantity < 0) {

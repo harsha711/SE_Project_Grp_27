@@ -103,6 +103,7 @@ POST /api/cart/items
 
 **Behavior:**
 - If item already exists in cart, quantity is increased
+- `quantity` is optional and defaults to 1. It must be a whole number of at least 1, sent as a number or a string of digits; anything else (for example 0, 1.5 or "2abc") returns 400 error
 - Creates new cart if none exists for the session
 - Associates cart with user if authenticated
 
@@ -134,7 +135,7 @@ PATCH /api/cart/items/:foodItemId
 
 **Behavior:**
 - If quantity is 0, item is removed from cart
-- If quantity is negative, returns 400 error
+- If quantity isn't a whole number of 0 or more, sent as a number or a string of digits (for example -1, 1.5 or "2abc"), returns 400 error
 - If the item ID is invalid, returns 400 error
 - If the item isn't in the cart, returns 404 error
 
