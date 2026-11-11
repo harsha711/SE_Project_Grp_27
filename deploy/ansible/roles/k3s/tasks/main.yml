@@ -99,6 +99,12 @@
   ansible.builtin.command: /usr/local/bin/k3s kubectl wait --for=condition=Ready node --all --timeout=180s
   changed_when: false
 
+- name: Wait for DNS and storage deployments to be created
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, wait, '--for=create', "deployment/{{ item }}", '-n', kube-system, '--timeout=180s']
+  loop: [coredns, local-path-provisioner]
+  changed_when: false
+
 - name: Verify DNS and storage before building application images
   ansible.builtin.command:
     argv: [/usr/local/bin/k3s, kubectl, rollout, status, "deployment/{{ item }}", '-n', kube-system, '--timeout=180s']

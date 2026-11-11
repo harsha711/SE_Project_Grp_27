@@ -136,15 +136,27 @@
           delay: 5
           until: ingress.status | default(0) == 200
 
-        - name: Verify backend readiness through the frontend proxy
-          ansible.builtin.uri:
-            url: http://127.0.0.1/api/proxy?path=/api/health/ready
-            headers:
-              Host: staging.howl2go.test
-            status_code: 200
-            return_content: true
-          register: readiness
-          failed_when: readiness.status != 200 or readiness.json.status | default('') != 'ready'
+        - name: Verify backend readiness inside the backend pod
+          ansible.builtin.command:
+            argv:
+              - /usr/local/bin/k3s
+              - kubectl
+              - exec
+              - deployment/backend
+              - '-n'
+              - staging
+              - '--'
+              - node
+              - '--input-type=module'
+              - '-e'
+              - |
+                const response = await fetch('http://127.0.0.1:4000/api/health/ready', {
+                  signal: AbortSignal.timeout(10000)
+                });
+                const health = await response.json();
+                if (response.status !== 200 || health.status !== 'ready') process.exit(1);
+                console.log(JSON.stringify(health));
+          changed_when: false
 
         - name: Verify that the seed loaded menu items
           ansible.builtin.command:
