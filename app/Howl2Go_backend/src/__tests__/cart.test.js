@@ -215,6 +215,58 @@ describe("Cart API Tests", () => {
             assert.strictEqual(response.body.success, false);
         });
 
+        test("POST /api/cart/items - should return 400 for an ID that is not a string", async () => {
+            const id = testFoodItem._id.toString();
+            // Numbers and ObjectId-shaped objects pass mongoose.isValidObjectId but fail in the query
+            const badIds = [1, 123456789012, { _bsontype: "ObjectId", id: "aaaaaaaaaaaa" }, [id], {}];
+
+            for (const foodItemId of badIds) {
+                const response = await agent.post("/api/cart/items").send({ foodItemId });
+
+                assert.strictEqual(response.status, 400, `foodItemId ${JSON.stringify(foodItemId)}`);
+                assert.strictEqual(response.body.message, "Invalid food item ID");
+            }
+        });
+
+        test("POST /api/cart/items - should return 400 for an object ID sent as a form field", async () => {
+            const response = await agent
+                .post("/api/cart/items")
+                .type("form")
+                .send("foodItemId[_bsontype]=ObjectId&foodItemId[id]=aaaaaaaaaaaa");
+
+            assert.strictEqual(response.status, 400);
+            assert.strictEqual(response.body.message, "Invalid food item ID");
+        });
+
+        test("POST /api/cart/items - should accept an uppercase item ID", async () => {
+            const response = await agent.post("/api/cart/items").send({
+                foodItemId: testFoodItem._id.toString().toUpperCase(),
+            });
+
+            assert.strictEqual(response.status, 200);
+            assert.strictEqual(response.body.data.cart.items[0].foodItem._id, testFoodItem._id.toString());
+        });
+
+        test("PATCH /api/cart/items/:id - should update an item given its uppercase ID", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
+
+            const response = await agent
+                .patch(`/api/cart/items/${testFoodItem._id.toString().toUpperCase()}`)
+                .send({ quantity: 4 });
+
+            assert.strictEqual(response.status, 200);
+            assert.strictEqual(response.body.data.cart.items[0].quantity, 4);
+        });
+
+        test("DELETE /api/cart/items/:id - should remove an item given its uppercase ID", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
+
+            const response = await agent.delete(`/api/cart/items/${testFoodItem._id.toString().toUpperCase()}`);
+
+            assert.strictEqual(response.status, 200);
+            assert.strictEqual(response.body.data.cart.items.length, 0);
+        });
+
         test("POST /api/cart/items - should default missing quantity to 1", async () => {
             const response = await agent.post("/api/cart/items").send({
                 foodItemId: testFoodItem._id.toString(),

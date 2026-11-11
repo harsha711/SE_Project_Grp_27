@@ -1,7 +1,7 @@
-import mongoose from 'mongoose';
 import Cart from '../models/Cart.js';
 import FastFoodItem from '../models/FastFoodItem.js';
 import { calculatePrice } from '../utils/pricing.js';
+import { parseObjectId } from '../utils/objectId.js';
 
 /**
  * Get or create cart for current session
@@ -64,16 +64,18 @@ export const getCart = async (req, res) => {
  */
 export const addItemToCart = async (req, res) => {
   try {
-    const { foodItemId, quantity = 1 } = req.body;
+    const { quantity = 1 } = req.body;
 
-    if (!foodItemId) {
+    if (!req.body.foodItemId) {
       return res.status(400).json({
         success: false,
         message: 'Food item ID is required'
       });
     }
 
-    if (!mongoose.isValidObjectId(foodItemId)) {
+    const foodItemId = parseObjectId(req.body.foodItemId);
+
+    if (!foodItemId) {
       return res.status(400).json({
         success: false,
         message: 'Invalid food item ID'
@@ -157,13 +159,6 @@ export const updateCartItemQuantity = async (req, res) => {
     const { quantity } = req.body;
     const parsedQuantity = parseInt(quantity, 10);
 
-    if (!mongoose.isValidObjectId(foodItemId)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid food item ID'
-      });
-    }
-
     // 0 is valid here: it removes the item from the cart
     if (Number.isNaN(parsedQuantity) || parsedQuantity < 0) {
       return res.status(400).json({
@@ -224,13 +219,6 @@ export const updateCartItemQuantity = async (req, res) => {
 export const removeItemFromCart = async (req, res) => {
   try {
     const { foodItemId } = req.params;
-
-    if (!mongoose.isValidObjectId(foodItemId)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid food item ID'
-      });
-    }
 
     const sessionId = req.session.id;
     const cart = await Cart.findOne({ sessionId });
