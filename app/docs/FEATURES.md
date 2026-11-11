@@ -187,8 +187,8 @@ POST /api/food/recommend
 - Session encryption with crypto secret
 - Secure cookies:
   - `httpOnly: true`
-  - `secure: true` (production only)
-  - `sameSite: 'none'` (production) or `'lax'` (development)
+  - `secure: 'auto'` (Secure when the request came over HTTPS)
+  - `sameSite: 'lax'`
 - Session max age: 24 hours (configurable)
 - Lazy session updates (24-hour touchAfter)
 - Session persistence across server restarts

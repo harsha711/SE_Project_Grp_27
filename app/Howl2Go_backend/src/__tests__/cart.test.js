@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from "@jest/globals";
 import assert from "node:assert";
 import request from "supertest";
-import app from "../app.js";
+import app, { sessionStore } from "../app.js";
 import Cart from "../models/Cart.js";
 import FastFoodItem from "../models/FastFoodItem.js";
 import connectDB from "../config/database.js";
@@ -43,6 +43,7 @@ describe("Cart API Tests", () => {
         await FastFoodItem.deleteMany({ company: "Test Restaurant" });
         await Cart.deleteMany({});
         await mongoose.connection.close();
+        await sessionStore.close();
     });
 
     beforeEach(() => {
@@ -211,8 +212,60 @@ describe("Cart API Tests", () => {
                 quantity: 1,
             });
 
-            expect(response.status).toBeGreaterThanOrEqual(400);
+            assert.strictEqual(response.status, 400);
             assert.strictEqual(response.body.success, false);
+        });
+
+        test("POST /api/cart/items - should return 400 for an ID that is not a string", async () => {
+            const id = testFoodItem._id.toString();
+            // Numbers and ObjectId-shaped objects pass mongoose.isValidObjectId but fail in the query
+            const badIds = [1, 123456789012, { _bsontype: "ObjectId", id: "aaaaaaaaaaaa" }, [id], {}];
+
+            for (const foodItemId of badIds) {
+                const response = await agent.post("/api/cart/items").send({ foodItemId });
+
+                assert.strictEqual(response.status, 400, `foodItemId ${JSON.stringify(foodItemId)}`);
+                assert.strictEqual(response.body.message, "Invalid food item ID");
+            }
+        });
+
+        test("POST /api/cart/items - should return 400 for an object ID sent as a form field", async () => {
+            const response = await agent
+                .post("/api/cart/items")
+                .type("form")
+                .send("foodItemId[_bsontype]=ObjectId&foodItemId[id]=aaaaaaaaaaaa");
+
+            assert.strictEqual(response.status, 400);
+            assert.strictEqual(response.body.message, "Invalid food item ID");
+        });
+
+        test("POST /api/cart/items - should accept an uppercase item ID", async () => {
+            const response = await agent.post("/api/cart/items").send({
+                foodItemId: testFoodItem._id.toString().toUpperCase(),
+            });
+
+            assert.strictEqual(response.status, 200);
+            assert.strictEqual(response.body.data.cart.items[0].foodItem._id, testFoodItem._id.toString());
+        });
+
+        test("PATCH /api/cart/items/:id - should update an item given its uppercase ID", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
+
+            const response = await agent
+                .patch(`/api/cart/items/${testFoodItem._id.toString().toUpperCase()}`)
+                .send({ quantity: 4 });
+
+            assert.strictEqual(response.status, 200);
+            assert.strictEqual(response.body.data.cart.items[0].quantity, 4);
+        });
+
+        test("DELETE /api/cart/items/:id - should remove an item given its uppercase ID", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
+
+            const response = await agent.delete(`/api/cart/items/${testFoodItem._id.toString().toUpperCase()}`);
+
+            assert.strictEqual(response.status, 200);
+            assert.strictEqual(response.body.data.cart.items.length, 0);
         });
 
         test("POST /api/cart/items - should default missing quantity to 1", async () => {
@@ -246,23 +299,30 @@ describe("Cart API Tests", () => {
             assert.strictEqual(response.body.success, false);
         });
 
-        test("PATCH /api/cart/items/:id - should handle invalid item ID", async () => {
+        test("PATCH /api/cart/items/:id - should return 400 for an invalid item ID", async () => {
+            // A cart must exist, or the request stops at "Cart not found"
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
+
             const response = await agent
                 .patch("/api/cart/items/invalid-id")
                 .send({ quantity: 5 });
 
-            expect(response.status).toBeGreaterThanOrEqual(400);
+            expect(response.status).toBe(400);
             assert.strictEqual(response.body.success, false);
+            assert.strictEqual(response.body.message, "Invalid food item ID");
         });
 
-        test("PATCH /api/cart/items/:id - should handle non-existent item", async () => {
+        test("PATCH /api/cart/items/:id - should return 404 for an item not in the cart", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
+
             const fakeId = new mongoose.Types.ObjectId();
             const response = await agent
                 .patch(`/api/cart/items/${fakeId}`)
                 .send({ quantity: 5 });
 
-            expect(response.status).toBeGreaterThanOrEqual(400);
+            expect(response.status).toBe(404);
             assert.strictEqual(response.body.success, false);
+            assert.strictEqual(response.body.message, "Item not in cart");
         });
 
         test("PATCH /api/cart/items/:id - should handle negative quantity update", async () => {
@@ -280,19 +340,90 @@ describe("Cart API Tests", () => {
             assert.strictEqual(response.body.success, false);
         });
 
-        test("DELETE /api/cart/items/:id - should handle invalid item ID", async () => {
+        test("DELETE /api/cart/items/:id - should return 400 for an invalid item ID", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
+
             const response = await agent.delete("/api/cart/items/invalid-id");
 
-            expect(response.status).toBeGreaterThanOrEqual(400);
+            expect(response.status).toBe(400);
             assert.strictEqual(response.body.success, false);
+            assert.strictEqual(response.body.message, "Invalid food item ID");
         });
 
-        test("DELETE /api/cart/items/:id - should handle non-existent item", async () => {
+        test("DELETE /api/cart/items/:id - should return 404 for an item not in the cart", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
+
             const fakeId = new mongoose.Types.ObjectId();
             const response = await agent.delete(`/api/cart/items/${fakeId}`);
 
-            expect(response.status).toBeGreaterThanOrEqual(400);
+            expect(response.status).toBe(404);
             assert.strictEqual(response.body.success, false);
+            assert.strictEqual(response.body.message, "Item not in cart");
+        });
+    });
+
+    describe("Menu item deleted after it was added", () => {
+        // Reloading the menu deletes every item and inserts new ones with new IDs
+        let removedItem;
+
+        beforeEach(async () => {
+            removedItem = await FastFoodItem.create({
+                company: "Test Restaurant",
+                item: "Removed Burger",
+                calories: 300,
+            });
+            await agent.post("/api/cart/items").send({ foodItemId: removedItem._id.toString() });
+            await FastFoodItem.deleteOne({ _id: removedItem._id });
+        });
+
+        test("should still add other items", async () => {
+            const response = await agent.post("/api/cart/items").send({
+                foodItemId: testFoodItem._id.toString(),
+            });
+
+            assert.strictEqual(response.status, 200);
+            assert.strictEqual(response.body.data.cart.items.length, 2);
+        });
+
+        test("should still return the cart with the item's saved details", async () => {
+            const response = await agent.get("/api/cart");
+
+            assert.strictEqual(response.status, 200);
+            assert.strictEqual(response.body.data.cart.items.length, 1);
+            assert.strictEqual(response.body.data.cart.items[0].item, "Removed Burger");
+        });
+
+        test("should still link the cart to a user who signs in", async () => {
+            const User = (await import("../models/User.js")).default;
+            const { generateAccessToken } = await import("../utils/jwt.util.js");
+            const user = await User.create({
+                name: "Deleted Item User",
+                email: "deleted-item@example.com",
+                password: "Password123!",
+            });
+
+            try {
+                const response = await agent
+                    .get("/api/cart")
+                    .set("Authorization", `Bearer ${generateAccessToken(user._id, user.email, user.role)}`);
+
+                assert.strictEqual(response.status, 200);
+                assert.strictEqual(response.body.data.cart.userId, user._id.toString());
+            } finally {
+                await User.deleteOne({ _id: user._id });
+            }
+        });
+
+        test("should still update and remove the deleted item", async () => {
+            const update = await agent
+                .patch(`/api/cart/items/${removedItem._id}`)
+                .send({ quantity: 2 });
+            assert.strictEqual(update.status, 200);
+            assert.strictEqual(update.body.data.cart.totalItems, 2);
+
+            const remove = await agent.delete(`/api/cart/items/${removedItem._id}`);
+            assert.strictEqual(remove.status, 200);
+            assert.strictEqual(remove.body.data.cart.items.length, 0);
         });
     });
 
@@ -484,11 +615,56 @@ describe("Cart API Tests", () => {
             assert.strictEqual(response.body.data.cart.items[0].quantity, 5);
         });
 
-        test("should handle float quantity by converting to integer", async () => {
+        test("should return 400 for a fractional quantity instead of rounding it down", async () => {
             const response = await agent.post("/api/cart/items").send({
                 foodItemId: testFoodItem._id.toString(),
                 quantity: 3.7,
             });
+
+            assert.strictEqual(response.status, 400);
+            assert.strictEqual(response.body.message, "Quantity must be a positive integer");
+        });
+
+        // parseInt read only the leading digits, so these were accepted as other numbers
+        const notWholeNumbers = [1.5, "1.5", "2abc", " 2", "-1", [2], true, null, 1e21, "999999999999999999999"];
+
+        test("POST /api/cart/items - should return 400 for quantities that are not whole numbers", async () => {
+            for (const quantity of notWholeNumbers) {
+                const response = await agent.post("/api/cart/items").send({
+                    foodItemId: testFoodItem._id.toString(),
+                    quantity,
+                });
+
+                assert.strictEqual(response.status, 400, `quantity ${JSON.stringify(quantity)}`);
+                assert.strictEqual(response.body.message, "Quantity must be a positive integer");
+            }
+
+            const cart = await agent.get("/api/cart");
+            assert.strictEqual(cart.body.data.cart.items.length, 0);
+        });
+
+        test("PATCH /api/cart/items/:id - should return 400 for quantities that are not whole numbers", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString(), quantity: 2 });
+
+            for (const quantity of notWholeNumbers) {
+                const response = await agent
+                    .patch(`/api/cart/items/${testFoodItem._id}`)
+                    .send({ quantity });
+
+                assert.strictEqual(response.status, 400, `quantity ${JSON.stringify(quantity)}`);
+                assert.strictEqual(response.body.message, "Valid quantity is required");
+            }
+
+            const cart = await agent.get("/api/cart");
+            assert.strictEqual(cart.body.data.cart.items[0].quantity, 2);
+        });
+
+        test("PATCH /api/cart/items/:id - should accept a quantity sent as a string of digits", async () => {
+            await agent.post("/api/cart/items").send({ foodItemId: testFoodItem._id.toString() });
+
+            const response = await agent
+                .patch(`/api/cart/items/${testFoodItem._id}`)
+                .send({ quantity: "3" });
 
             assert.strictEqual(response.status, 200);
             assert.strictEqual(response.body.data.cart.items[0].quantity, 3);

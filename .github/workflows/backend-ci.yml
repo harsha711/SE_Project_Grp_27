@@ -1,12 +1,12 @@
 name: Backend CI
 
-# Run on every push and PR into main or dev. No path filters: branch protection
+# Run on pushes and PRs targeting main, dev, release-*, or release/**. No path filters: branch protection
 # requires this check, and a skipped workflow never reports a status.
 on:
     push:
-        branches: [main, dev]
+        branches: [main, dev, 'release-*', 'release/**']
     pull_request:
-        branches: [main, dev]
+        branches: [main, dev, 'release-*', 'release/**']
 
 concurrency:
     group: backend-ci-${{ github.ref }}-${{ github.event.pull_request.number || github.run_id }}
@@ -19,7 +19,7 @@ jobs:
     backend-test:
         # GitHub-hosted runners are disabled for this repo by the enterprise admin
         runs-on: self-hosted
-
+        timeout-minutes: 30
         steps:
             - name: Checkout
               uses: actions/checkout@v4
@@ -56,40 +56,33 @@ jobs:
                   port="$(docker port "$name" 27017 | head -1 | cut -d: -f2)"
                   echo "MONGODB_URI=mongodb://127.0.0.1:$port/howl2go-test" >> "$GITHUB_ENV"
 
-            # Create .env for tests. Tests run deleteMany({}) on users/carts, so only ever the throwaway database above.
-            # CI-only fallbacks are used if JWT/session secrets are unset.
-            - name: Create .env from example + GitHub Secrets
-              env:
-                  JWT_SECRET: ${{ secrets.JWT_SECRET || 'ci-only-jwt-secret-not-for-production-use' }}
-                  JWT_REFRESH_SECRET: ${{ secrets.JWT_REFRESH_SECRET || 'ci-only-jwt-refresh-secret-not-for-production' }}
-                  SESSION_SECRET: ${{ secrets.SESSION_SECRET || 'ci-only-session-secret-not-for-production-use' }}
-                  GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-              run: |
-                  {
-                    echo "PORT=4000"
-                    echo "NODE_ENV=test"
-                    echo "MONGODB_URI=$MONGODB_URI"
-
-                    echo "JWT_SECRET=$JWT_SECRET"
-                    echo "JWT_EXPIRES_IN=7d"
-                    echo "JWT_REFRESH_SECRET=$JWT_REFRESH_SECRET"
-                    echo "JWT_REFRESH_EXPIRES_IN=30d"
-
-                    echo "SESSION_SECRET=$SESSION_SECRET"
-                    echo "SESSION_NAME=howl2go.sid"
-                    echo "SESSION_MAX_AGE=86400000"
-
-                    # LLM tests that call Groq need a real key (add the GROQ_API_KEY repo secret)
-                    if [ -n "$GROQ_API_KEY" ]; then echo "GROQ_API_KEY=$GROQ_API_KEY"; fi
-                  } > .env
-
-                  echo ".env created with $(grep -c '=' .env) entries"
-              working-directory: "app/Howl2Go_backend"
-
+            # Inherit MONGODB_URI from Start MongoDB through GITHUB_ENV.
+            # Keep test credentials in the step environment, not a .env file.
             - name: Run backend tests
               env:
                   CI: "true"
-              run: npm test
+                  NODE_ENV: test
+                  PORT: "4000"
+                  JWT_SECRET: ${{ secrets.JWT_SECRET || 'ci-only-jwt-secret-not-for-production-use' }}
+                  JWT_EXPIRES_IN: 7d
+                  JWT_REFRESH_SECRET: ${{ secrets.JWT_REFRESH_SECRET || 'ci-only-jwt-refresh-secret-not-for-production' }}
+                  JWT_REFRESH_EXPIRES_IN: 30d
+                  SESSION_SECRET: ${{ secrets.SESSION_SECRET || 'ci-only-session-secret-not-for-production-use' }}
+                  SESSION_NAME: howl2go.sid
+                  SESSION_MAX_AGE: "86400000"
+              run: |
+                  node --input-type=module <<'NODE'
+                  try {
+                    const uri = new URL(process.env.MONGODB_URI);
+                    if (!['mongodb:', 'mongodb+srv:'].includes(uri.protocol) || uri.pathname !== '/howl2go-test') {
+                      throw new Error('invalid test database');
+                    }
+                  } catch {
+                    console.error('::error::MONGODB_URI must target database /howl2go-test. Check the Start MongoDB step. Tests delete data; other databases are rejected.');
+                    process.exit(1);
+                  }
+                  NODE
+                  npm test -- --ci
               working-directory: "app/Howl2Go_backend"
 
             - name: Stop MongoDB

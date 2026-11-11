@@ -1,57 +1,64 @@
-// import test from 'node:test';
-import { test } from "@jest/globals";
-import assert from "node:assert/strict";
+import { test, expect, jest, beforeEach } from "@jest/globals";
 import request from "supertest";
-import app from "../app.js";
+import session from "express-session";
 
-/**
- * Integration tests for Food API endpoints
- * These tests require the Groq API to be configured
- * Skip these tests if GROQ_API_KEY is not set
- */
+// These validation/error paths never query application data. Use an in-memory
+// session store so importing the app cannot open a MongoDB connection either.
+// Real session persistence remains covered by cart/food integration suites.
+jest.unstable_mockModule("connect-mongo", () => ({
+    default: { create: () => new session.MemoryStore() },
+}));
 
-const hasGroqApiKey = process.env.GROQ_API_KEY !== undefined;
+const { default: app } = await import("../app.js");
+const { llmService } = await import("../services/llm.service.js");
 
-test("POST /api/food/recommend - returns 400 when query is missing", async () => {
+// A real-provider smoke test is available through npm run test:live:groq.
+let parseQuery;
+
+beforeEach(() => {
+    parseQuery = jest.spyOn(llmService, "parseQuery").mockResolvedValue({
+        success: true,
+        criteria: {},
+        rawResponse: "{}",
+    });
+});
+
+test.each([
+    ["missing query", {}],
+    ["empty query", { query: "" }],
+    ["null query", { query: null }],
+    ["non-string query", { query: 123 }],
+])("POST /api/food/recommend rejects %s before calling the LLM", async (_name, body) => {
     const response = await request(app)
         .post("/api/food/recommend")
-        .send({})
+        .send(body)
         .expect(400);
 
-    assert.equal(response.body.success, false);
+    expect(response.body.success).toBe(false);
+    expect(parseQuery).not.toHaveBeenCalled();
 });
 
-if (hasGroqApiKey) {
-    test("POST /api/food/recommend - returns 400 when query yields no criteria", async () => {
-        const response = await request(app)
-            .post("/api/food/recommend")
-            .send({ query: "Random text" })
-            .expect(400);
-
-        assert.equal(response.body.success, false);
-    }, 30000); // Groq's free tier can delay responses when rate limited
-}
-
-test("POST /api/food/recommend - handles limit parameter", async () => {
-    const testData = {
-        query: "low calorie",
-        limit: 3,
-    };
-
-    assert.equal(testData.limit, 3);
-});
-
-test("POST /api/food/recommend endpoint exists", async () => {
+test("POST /api/food/recommend returns 400 when the LLM yields no criteria", async () => {
     const response = await request(app)
         .post("/api/food/recommend")
-        .send({ query: "" });
+        .send({ query: "Random text" })
+        .expect(400);
 
-    // Should not return 404
-    assert.notEqual(response.status, 404);
+    expect(response.body.success).toBe(false);
+    expect(response.body.error).toBe("No nutritional criteria found");
+    expect(parseQuery).toHaveBeenCalledTimes(1);
+    expect(parseQuery).toHaveBeenCalledWith("Random text");
 });
 
-if (!hasGroqApiKey) {
-    console.log(
-        "\n⚠️  Warning: GROQ_API_KEY not set. Skipping integration tests that require LLM API.\n"
-    );
-}
+test("POST /api/food/recommend returns a JSON error when the LLM fails", async () => {
+    parseQuery.mockRejectedValue(new Error("Provider unavailable"));
+
+    const response = await request(app)
+        .post("/api/food/recommend")
+        .send({ query: "low calorie" })
+        .expect(500);
+
+    expect(response.body.success).toBe(false);
+    expect(response.body.error).toBe("Failed to parse query");
+    expect(parseQuery).toHaveBeenCalledWith("low calorie");
+});
