@@ -173,6 +173,7 @@ graph LR
 |----------|-------------|
 | [Getting Started](app/docs/GETTING_STARTED.md) | Complete user guide with search examples |
 | [Developer Setup](app/docs/DEVELOPER_SETUP.md) | Development environment setup |
+| [Continuous Integration](app/docs/CI.md) | Branch triggers, quality gates, runner requirements, and local checks |
 | [API Documentation](app/docs/API_DOCUMENTATION.md) | REST API reference |
 | [Features](app/docs/FEATURES.md) | Complete feature catalog |
 
