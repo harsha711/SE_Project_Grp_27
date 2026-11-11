@@ -8,6 +8,8 @@ after the required check names have been verified on GitHub.
 
 The linked workflow files below are the source of truth for push and pull-request
 branch filters. Keep those filters consistent across the quality workflows.
+All three check `main`, `dev`, `release-*` (for example `release-v0.1.0`),
+and `release/**` (for example `release/v0.1.0`) on pushes and PR targets.
 
 For pull requests, the filter matches the **target** branch, not the feature
 branch. Pushing a feature branch alone does not run CI; open a PR targeting
