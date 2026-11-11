@@ -4,15 +4,17 @@ This document explains the shopping cart functionality with session management i
 
 ## Overview
 
-The cart system uses **express-session** with MongoDB storage to provide persistent shopping carts for both authenticated and guest users. Sessions are stored in MongoDB and automatically expire after 7 days.
+The cart system uses **express-session** with MongoDB storage to provide persistent shopping carts for both authenticated and guest users. Sessions are stored in MongoDB and expire after 24 hours (`SESSION_MAX_AGE`). Carts are deleted 7 days after they are created.
+
+The website keeps its own cart in the browser and doesn't call these endpoints. They are used by API clients that talk to the backend directly, such as the release test traffic inside the cluster.
 
 ## Features
 
-- **Session-based cart management** - Cart persists across browser sessions using cookies
+- **Session-based cart management** - The cart persists across requests through the session cookie
 - **Guest cart support** - Users can add items to cart without logging in
 - **User cart association** - When users log in, their session cart can be merged with their user cart
 - **Automatic cart persistence** - Cart data is stored in MongoDB
-- **Cart expiration** - Carts automatically expire after 7 days of inactivity
+- **Cart expiration** - Carts are deleted 7 days after they are created
 - **Secure cookies** - HTTPOnly cookies prevent XSS attacks
 
 ## Configuration
@@ -62,12 +64,12 @@ GET /api/cart
           "totalFat": 30,
           "protein": 25,
           "carbohydrates": 45,
-          "price": 0,
+          "price": 5.5,
           "quantity": 2
         }
       ],
       "totalItems": 2,
-      "totalPrice": 0,
+      "totalPrice": 11,
       "userId": "user_id_or_null"
     }
   }
@@ -210,116 +212,19 @@ POST /api/cart/merge
 - If user has no existing cart, associates session cart with user
 - Deletes session cart after merging
 
-## Frontend Integration
+## Using the Cart API
 
-### Setting Up Credentials
+The cart is tied to the session cookie (`howl2go.sid`). A client gets it on its first `/api/cart` request and has to send it back on later requests, or each request starts a new session and an empty cart. Browsers don't reach the backend: the ingress only routes to the frontend.
 
-When making requests from the frontend, you must include credentials to send cookies:
+Example with curl, keeping the cookie in a cookie jar:
 
-```typescript
-// Using fetch
-fetch('http://localhost:4000/api/cart', {
-  credentials: 'include',  // Important: allows cookies to be sent
-  headers: {
-    'Content-Type': 'application/json',
-    // Add Authorization header if user is authenticated
-    'Authorization': `Bearer ${token}`
-  }
-})
-
-// Using axios
-import axios from 'axios';
-
-const api = axios.create({
-  baseURL: 'http://localhost:4000/api',
-  withCredentials: true,  // Important: allows cookies to be sent
-});
+```bash
+curl -c jar -b jar http://localhost:4000/api/cart
+curl -c jar -b jar -H 'Content-Type: application/json'   -d '{"foodItemId": "<food item id>", "quantity": 2}' http://localhost:4000/api/cart/items
+curl -c jar -b jar -X PATCH -H 'Content-Type: application/json'   -d '{"quantity": 3}' http://localhost:4000/api/cart/items/<food item id>
 ```
 
-### Example: Adding Items to Cart
-
-```typescript
-const addToCart = async (foodItemId: string, quantity: number = 1) => {
-  try {
-    const response = await fetch('http://localhost:4000/api/cart/items', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ foodItemId, quantity })
-    });
-
-    const data = await response.json();
-
-    if (data.success) {
-      console.log('Cart updated:', data.data.cart);
-      return data.data.cart;
-    }
-  } catch (error) {
-    console.error('Failed to add item to cart:', error);
-  }
-};
-```
-
-### Example: Getting Cart on Page Load
-
-```typescript
-const getCart = async () => {
-  try {
-    const response = await fetch('http://localhost:4000/api/cart', {
-      credentials: 'include'
-    });
-
-    const data = await response.json();
-
-    if (data.success) {
-      return data.data.cart;
-    }
-  } catch (error) {
-    console.error('Failed to get cart:', error);
-  }
-};
-```
-
-### Example: Merging Cart After Login
-
-```typescript
-const handleLogin = async (email: string, password: string) => {
-  try {
-    // Login user
-    const loginResponse = await fetch('http://localhost:4000/api/users/login', {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ email, password })
-    });
-
-    const loginData = await loginResponse.json();
-
-    if (loginData.success) {
-      // Store token
-      localStorage.setItem('token', loginData.data.token);
-
-      // Merge cart
-      const mergeResponse = await fetch('http://localhost:4000/api/cart/merge', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Authorization': `Bearer ${loginData.data.token}`
-        }
-      });
-
-      const mergeData = await mergeResponse.json();
-      console.log('Cart merged:', mergeData.data.cart);
-    }
-  } catch (error) {
-    console.error('Login failed:', error);
-  }
-};
-```
+To link the cart to a user, send the access token from `POST /api/users/login` (`data.accessToken`) as `Authorization: Bearer <token>`. `POST /api/cart/merge` needs that token and the same session cookie.
 
 ## Data Models
 
@@ -349,7 +254,7 @@ const handleLogin = async (email: string, password: string) => {
   totalFat: Number,         // Total fat (g)
   protein: Number,          // Protein (g)
   carbohydrates: Number,    // Carbohydrates (g)
-  price: Number,            // Price (currently 0, can be added later)
+  price: Number,            // Price per item, from its calories (same as search results)
   quantity: Number          // Quantity in cart
 }
 ```
@@ -385,20 +290,19 @@ To test the cart functionality:
 npm test src/__tests__/cart.test.js
 ```
 
-**Note:** Session persistence tests may fail with supertest due to cookie handling limitations. The functionality works correctly in a real browser environment.
+`src/__tests__/session.test.js` covers the session cookie: its flags, keeping one session across requests, and which routes create a session.
 
 ## Common Issues and Solutions
 
 ### Issue: Cart not persisting across requests
 
-**Solution:** Ensure your frontend is sending `credentials: 'include'` with all requests and that CORS is properly configured.
+**Solution:** Make sure the client keeps the `howl2go.sid` cookie and sends it back on every request, for example with a cookie jar.
 
 ### Issue: Session cookie not being set
 
 **Solution:**
-- Check that `FRONTEND_URL` in .env matches your frontend origin
-- Ensure `credentials: true` is set in CORS configuration
-- In production, ensure you're using HTTPS
+- The cookie is only set on `/api/cart` requests
+- For a browser calling the backend directly during local development, check that `FRONTEND_URL` matches the page's origin
 
 ### Issue: Cart not merging after login
 

@@ -62,7 +62,7 @@ app.use('/api/cart', session({
     // No proxy is trusted, so X-Forwarded-Proto is ignored. A proxy that ends HTTPS in front of the
     // backend would have to be trusted with app.set('trust proxy') before this marks cookies Secure.
     secure: 'auto',
-    // Clients reach the backend directly or through the frontend's server, never cross-site
+    // In-cluster clients and the frontend's server call the backend directly, never cross-site
     sameSite: 'lax',
   }
 }));
