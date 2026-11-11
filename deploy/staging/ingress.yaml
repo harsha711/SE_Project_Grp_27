@@ -1,0 +1,19 @@
+# Host-based so it doesn't clash with production's catch-all ingress on the same cluster
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: howl2go
+  labels:
+    app.kubernetes.io/name: howl2go
+spec:
+  rules:
+    - host: staging.howl2go.test
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 3000
