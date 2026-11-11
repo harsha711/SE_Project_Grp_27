@@ -1,5 +1,6 @@
 import { describe, test, afterEach, jest } from "@jest/globals";
 import assert from "node:assert/strict";
+import http from "node:http";
 import request from "supertest";
 
 // app.js reads its settings on import, so each case loads a fresh copy
@@ -23,38 +24,54 @@ const cartRequest = (app) => request(app).patch("/api/cart/items/x").send({ quan
 
 const originalNodeEnv = process.env.NODE_ENV;
 
+// supertest connects over plain HTTP, so this marks the socket the way an HTTPS server would.
+// Express and express-session both read socket.encrypted to tell an HTTPS request apart.
+const overHttps = (app) =>
+    http.createServer((req, res) => {
+        req.socket.encrypted = true;
+        app(req, res);
+    });
+
 afterEach(async () => {
     process.env.NODE_ENV = originalNodeEnv;
-    delete process.env.SESSION_COOKIE_SECURE;
     // Each copy of the app opens its own session store connection
     await Promise.all(openStores.splice(0).map((store) => store.close()));
 });
 
 describe("Session cookie in production", () => {
-    test("is secure by default, so it is not sent over plain HTTP", async () => {
+    test("is sent without Secure over plain HTTP, so the session keeps working", async () => {
         const app = await loadApp({ NODE_ENV: "production" });
         const response = await cartRequest(app);
 
         assert.equal(response.status, 400);
-        assert.equal(sessionCookie(response), undefined);
+        const cookie = sessionCookie(response);
+        assert.ok(cookie, "expected a session cookie");
+        assert.doesNotMatch(cookie, /; Secure/);
+        assert.match(cookie, /; HttpOnly/);
+        assert.match(cookie, /; SameSite=Lax/);
+    });
+
+    test("keeps one session across plain HTTP requests", async () => {
+        const app = await loadApp({ NODE_ENV: "production" });
+        const agent = request.agent(app);
+
+        assert.ok(sessionCookie(await agent.patch("/api/cart/items/x").send({ quantity: 1 })));
+        // The cookie was sent back and its session found, so no new one is issued
+        assert.equal(sessionCookie(await agent.patch("/api/cart/items/x").send({ quantity: 1 })), undefined);
+    });
+
+    test("is marked Secure when the request came over HTTPS", async () => {
+        const app = await loadApp({ NODE_ENV: "production" });
+        const response = await cartRequest(overHttps(app));
+
+        assert.match(sessionCookie(response), /; Secure/);
     });
 
     test("ignores X-Forwarded-Proto, since no proxy in front of the backend is trusted", async () => {
         const app = await loadApp({ NODE_ENV: "production" });
         const response = await cartRequest(app).set("X-Forwarded-Proto", "https");
 
-        assert.equal(response.status, 400);
-        assert.equal(sessionCookie(response), undefined);
-    });
-
-    test("works over plain HTTP when SESSION_COOKIE_SECURE=false", async () => {
-        const app = await loadApp({ NODE_ENV: "production", SESSION_COOKIE_SECURE: "false" });
-        const response = await cartRequest(app);
-
-        const cookie = sessionCookie(response);
-        assert.ok(cookie, "expected a session cookie");
-        assert.doesNotMatch(cookie, /; Secure/);
-        assert.match(cookie, /SameSite=Lax/);
+        assert.doesNotMatch(sessionCookie(response), /; Secure/);
     });
 });
 

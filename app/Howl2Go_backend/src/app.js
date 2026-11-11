@@ -57,8 +57,13 @@ app.use('/api/cart', session({
   cookie: {
     maxAge: env.session.maxAge,
     httpOnly: true,
-    secure: env.session.cookieSecure,
-    sameSite: env.session.cookieSecure ? 'none' : 'lax',
+    // Secure only when the request itself came over HTTPS. Over plain HTTP the cookie has already
+    // crossed the network unencrypted, and a Secure cookie would just never be sent back.
+    // No proxy is trusted, so X-Forwarded-Proto is ignored. A proxy that ends HTTPS in front of the
+    // backend would have to be trusted with app.set('trust proxy') before this marks cookies Secure.
+    secure: 'auto',
+    // Clients reach the backend directly or through the frontend's server, never cross-site
+    sameSite: 'lax',
   }
 }));
 

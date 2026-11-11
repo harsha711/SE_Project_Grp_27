@@ -363,15 +363,15 @@ The session is configured with the following settings:
 - **Cookie Name:** `howl2go.sid` (configurable via SESSION_NAME)
 - **Cookie Max Age:** 24 hours (configurable via SESSION_MAX_AGE)
 - **Cookie HTTPOnly:** true (prevents JavaScript access)
-- **Cookie Secure:** true in production unless SESSION_COOKIE_SECURE=false. The production manifests set it to false, because the backend is only reached over plain HTTP inside the cluster
-- **Cookie SameSite:** 'none' when the cookie is secure, 'lax' otherwise
+- **Cookie Secure:** set when the request came over HTTPS (`secure: 'auto'`). The backend is only reached over plain HTTP inside the cluster, so there the cookie isn't marked Secure. No proxy is trusted, so `X-Forwarded-Proto` doesn't change this
+- **Cookie SameSite:** 'lax'
 - **Session Resave:** false (don't save unchanged sessions)
 - **Session Save Uninitialized:** true (a session is created on the first request, which the cart needs)
 
 ## Security Features
 
 1. **HTTPOnly Cookies:** Prevent XSS attacks by making cookies inaccessible to JavaScript
-2. **Secure Cookies:** In production, cookies are only sent over HTTPS
+2. **Secure Cookies:** A cookie set over HTTPS is marked Secure, so it is never sent back over plain HTTP
 3. **SameSite Cookie Attribute:** Helps prevent CSRF attacks
 4. **Session Secret:** Cryptographically signs session cookies
 5. **CORS Configuration:** Only allows requests from configured frontend URL

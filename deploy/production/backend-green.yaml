@@ -32,9 +32,6 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.labels['version']
-            # The backend is only reached over plain HTTP inside the cluster, so a secure cookie would never be sent back
-            - name: SESSION_COOKIE_SECURE
-              value: "false"
           envFrom:
             - secretRef:
                 name: backend-secrets
