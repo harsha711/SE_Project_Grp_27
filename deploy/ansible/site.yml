@@ -75,7 +75,14 @@
           ansible.builtin.unarchive:
             src: "{{ source_archive.path }}"
             dest: "{{ remote_root }}/{{ source_revision.stdout }}"
-            creates: "{{ remote_root }}/{{ source_revision.stdout }}/deploy/staging/deploy.sh"
+            # Any single file can survive an interrupted extraction; only the marker proves it finished.
+            creates: "{{ remote_root }}/{{ source_revision.stdout }}/.extracted"
+
+        - name: Mark the revision extraction as complete
+          ansible.builtin.copy:
+            content: ''
+            dest: "{{ remote_root }}/{{ source_revision.stdout }}/.extracted"
+            mode: '0600'
 
         - name: Build and import images when the revision changes
           ansible.builtin.script:
