@@ -55,7 +55,7 @@ Liveness check for Kubernetes startup and liveness probes. Returns 200 while the
 
 **`GET /api/health/ready`**
 
-Readiness check for Kubernetes readiness probes. Returns 200 when MongoDB is connected and 503 when it is not. Groq is not checked.
+Readiness check for Kubernetes readiness probes. Returns 200 when the app's MongoDB connection is up and the session store answers a ping within 500 ms, and 503 otherwise. Groq is not checked.
 
 **Response (200):**
 ```json
@@ -71,6 +71,8 @@ Readiness check for Kubernetes readiness probes. Returns 200 when MongoDB is con
   "reason": "mongodb_not_connected"
 }
 ```
+
+`reason` is `mongodb_not_connected` when the app's MongoDB connection is down, or `session_store_unavailable` when the session store's own connection doesn't answer.
 
 These endpoints do not create a session.
 
