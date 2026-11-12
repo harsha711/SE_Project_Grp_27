@@ -1,0 +1,52 @@
+# Production blue/green
+
+Each component runs in two slots, blue and green. Both stay running. Users go to the live slot, and a new version gets tested in the other one first.
+
+## Services
+
+| Service            | Purpose                 | Starts on |
+| ------------------ | ----------------------- | --------- |
+| `backend`          | Live backend            | blue      |
+| `backend-preview`  | Inactive backend        | green     |
+| `frontend`         | Live frontend           | blue      |
+| `frontend-preview` | Inactive frontend       | green     |
+
+The ingress sends users to `frontend`. Requests for the host `preview.howl2go.test` go to `frontend-preview`, so a candidate frontend can be tested and measured through Traefik. This route is for testing only.
+
+Both frontend slots call the live `backend` Service, so a preview frontend is tested against the live backend, and a candidate backend can't be tried through the UI. For a release that changes both, release and switch the backend first, then the frontend.
+
+The ingress has no route to the backend. The frontend's `/api/proxy?path=` route does forward GET requests to it, though, so backend GET endpoints, `/metrics` included, can still be reached through the frontend.
+
+## What needs to exist first
+
+These aren't in this folder:
+
+- A `production` namespace
+- A `backend-secrets` Secret with `MONGODB_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET` and `SESSION_SECRET`
+- The images `howl2go-backend:dev` and `howl2go-frontend:dev` for the first setup. Releases use a new tag each time (see Versions)
+
+## Deploy
+
+    scripts/release/setup-production.sh production
+
+This creates anything that's missing and leaves the rest alone, so it's safe to re-run.
+
+Don't use `kubectl apply` on this folder on a live cluster. It resets the Services to blue and the slots to the versions in these files, which can move users to the wrong slot. To change a setting such as a probe on a live cluster, apply that one Deployment file only, and make sure its version label and image match what's running.
+
+## Switch traffic by hand
+
+Changing the slot in a Service selector moves traffic straight away, with no restart. The old slot keeps running, so switching back is the rollback.
+
+    kubectl patch service backend -n production -p '{"spec":{"selector":{"slot":"green"}}}'
+
+Check the live slot:
+
+    kubectl get service backend -n production -o jsonpath='{.spec.selector.slot}'
+
+On PowerShell, escape the quotes in the patch: `'{\"spec\":{\"selector\":{\"slot\":\"green\"}}}'`.
+
+## Versions
+
+The `version` label on a pod is copied into `APP_VERSION`, so the backend reports it at `/api/health` and in `app_info` at `/metrics`. It stays out of the Deployment selector, because a selector can't change after creation.
+
+Use a new image tag for every release, such as `howl2go-backend:1.1.0`. A node reuses an image it already has, so deploying a reused tag like `:dev` can run old code under a new version label, and a restarted old slot can pick up the new code, which breaks rollback.

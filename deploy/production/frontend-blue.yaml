@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend-blue
+  labels:
+    app.kubernetes.io/name: howl2go
+    app.kubernetes.io/component: frontend
+    slot: blue
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: howl2go
+      app.kubernetes.io/component: frontend
+      slot: blue
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: howl2go
+        app.kubernetes.io/component: frontend
+        slot: blue
+        version: dev
+    spec:
+      containers:
+        - name: frontend
+          image: howl2go-frontend:dev
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: BACKEND_URL
+              value: http://backend:4000
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi

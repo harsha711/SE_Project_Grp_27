@@ -1,12 +1,12 @@
 name: Static Analysis
 
-# Run on every push and PR into main or dev. No path filters: branch protection
+# Run on pushes and PRs targeting main, dev, release-*, or release/**. No path filters: branch protection
 # requires this check, and a skipped workflow never reports a status.
 on:
     push:
-        branches: [main, dev]
+        branches: [main, dev, 'release-*', 'release/**']
     pull_request:
-        branches: [main, dev]
+        branches: [main, dev, 'release-*', 'release/**']
 
 concurrency:
     group: static-analysis-${{ github.ref }}-${{ github.event.pull_request.number || github.run_id }}
@@ -19,6 +19,7 @@ jobs:
     semgrep:
         # GitHub-hosted runners are disabled for this repo by the enterprise admin
         runs-on: self-hosted
+        timeout-minutes: 30
 
         steps:
             - name: Checkout

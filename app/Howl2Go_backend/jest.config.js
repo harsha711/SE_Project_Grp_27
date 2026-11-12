@@ -4,6 +4,8 @@ export default {
 
   // Test match patterns
   testMatch: ['**/__tests__/**/*.test.js'],
+  // Real-provider checks are opt-in and use Node's test runner, not Jest.
+  testPathIgnorePatterns: ['/node_modules/', '\\.live\\.test\\.js$'],
 
   // Global setup and teardown
   globalSetup: './src/__tests__/setup.js',

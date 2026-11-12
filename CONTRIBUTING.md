@@ -143,6 +143,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 - `style` - Formatting
 - `refactor` - Code refactoring
 - `test` - Adding tests
+- `ci` - CI workflows and quality gates
 - `chore` - Maintenance
 
 **Examples:**
@@ -247,6 +248,11 @@ Closes #123
 ```
 
 ### CI/CD Requirements
+For the CSC 519 project, create feature branches from `dev` and target PRs at
+`dev`; this takes precedence over the generic `main` examples above. See the
+[CI guide](app/docs/CI.md) for release branch naming, required checks, runner
+requirements, secrets, and local verification commands.
+
 Pass CI (lint, tests) before review:
 
 **Automated checks:**

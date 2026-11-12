@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend-green
+  labels:
+    app.kubernetes.io/name: howl2go
+    app.kubernetes.io/component: backend
+    slot: green
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: howl2go
+      app.kubernetes.io/component: backend
+      slot: green
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: howl2go
+        app.kubernetes.io/component: backend
+        slot: green
+        version: dev
+    spec:
+      containers:
+        - name: backend
+          image: howl2go-backend:dev
+          ports:
+            - name: http
+              containerPort: 4000
+          env:
+            - name: APP_VERSION
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['version']
+          envFrom:
+            - secretRef:
+                name: backend-secrets
+          startupProbe:
+            httpGet:
+              path: /api/health/live
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /api/health/live
+              port: http
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /api/health/ready
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
