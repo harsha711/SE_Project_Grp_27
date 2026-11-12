@@ -46,14 +46,14 @@ set -o pipefail
   deploy/ansible/site.yml 2>&1 | tee /tmp/howl2go-provision-first.log
 ```
 
-The trailing comma makes the host an inline Ansible inventory. The playbook accepts exactly one host. It waits for node readiness, staging rollouts and the seed Job, checks the frontend through ingress and backend readiness inside its pod, and verifies that MongoDB contains menu items. A failed check stops the run.
+The trailing comma makes the host an inline Ansible inventory. The playbook accepts exactly one host. It waits for node readiness, staging rollouts and the seed Job, checks the frontend through ingress and backend readiness from a frontend pod through `BACKEND_URL` (the backend Service), and verifies that MongoDB contains menu items. A failed check stops the run.
 
 Open `http://<vm-ip>/` with the host header `staging.howl2go.test`, or add `<vm-ip> staging.howl2go.test` to the controller's hosts file:
 
 ```bash
 curl --fail -H 'Host: staging.howl2go.test' "http://$VCL_HOST/"
 ssh "$VCL_USER@$VCL_HOST" \
-  "sudo k3s kubectl exec deployment/backend -n staging -- node -e \"fetch('http://127.0.0.1:4000/api/health/ready').then(async r => { console.log(await r.text()); process.exit(r.status === 200 ? 0 : 1); })\""
+  "sudo k3s kubectl exec deployment/frontend -n staging -- node -e \"fetch(process.env.BACKEND_URL + '/api/health/ready').then(async r => { console.log(await r.text()); process.exit(r.status === 200 ? 0 : 1); })\""
 ```
 
 Use the actual IP in these curl commands if the SSH alias only resolves through SSH configuration.

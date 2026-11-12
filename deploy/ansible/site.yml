@@ -143,13 +143,14 @@
           delay: 5
           until: ingress.status | default(0) == 200
 
-        - name: Verify backend readiness inside the backend pod
+        # Probing from the frontend through BACKEND_URL also catches a wrong Service selector or port.
+        - name: Verify backend readiness from the frontend pod
           ansible.builtin.command:
             argv:
               - /usr/local/bin/k3s
               - kubectl
               - exec
-              - deployment/backend
+              - deployment/frontend
               - '-n'
               - staging
               - '--'
@@ -157,7 +158,8 @@
               - '--input-type=module'
               - '-e'
               - |
-                const response = await fetch('http://127.0.0.1:4000/api/health/ready', {
+                if (!process.env.BACKEND_URL) process.exit(1);
+                const response = await fetch(`${process.env.BACKEND_URL}/api/health/ready`, {
                   signal: AbortSignal.timeout(10000)
                 });
                 const health = await response.json();
