@@ -20,6 +20,8 @@ out_dir="${OUT_DIR:-out}"
 job="k6-$component-$target"
 
 require_component "$component"
+# Remove the last result before anything else is checked, so a refused or failed run can't leave an old "passed":true behind
+rm -f -- "$out_dir/traffic-$component.json"
 [[ "$namespace" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || fail "namespace required, got '$namespace'"
 [ "$target" = live ] || [ "$target" = preview ] || fail "target must be live or preview, got '$target'"
 [[ "$seconds" =~ ^[1-9][0-9]*$ ]] && [ "$seconds" -le 3600 ] || fail "seconds must be a whole number from 1 to 3600, got '$seconds'"
@@ -35,9 +37,7 @@ kubectl get namespace "$namespace" >/dev/null || fail "namespace $namespace not 
 # route whatever the namespace, so without this check another namespace would quietly test production.
 kubectl get service "$component-preview" -n "$namespace" >/dev/null 2>&1   || fail "$namespace has no $component-preview Service. Test traffic is for the blue/green slots in deploy/production"
 
-# Remove the last result first, so a run that fails below can't leave an old "passed":true behind
 mkdir -p -- "$out_dir"
-rm -f -- "$out_dir/traffic-$component.json"
 
 host_header=""
 if [ "$component" = backend ]; then
@@ -68,6 +68,9 @@ kubectl create configmap k6-release-traffic -n "$namespace" --from-file=release-
 
 # A finished Job can't be changed, so remove the last run's first
 kubectl delete job "$job" -n "$namespace" --ignore-not-found --wait=true >/dev/null
+
+# A cancelled workflow or Ctrl-C would otherwise leave k6 sending traffic for the rest of the run
+trap 'kubectl delete job "$job" -n "$namespace" --wait=false >/dev/null 2>&1; fail "interrupted, stopped $job"' INT TERM
 
 kubectl apply -f - >/dev/null <<EOF
 apiVersion: batch/v1
@@ -116,13 +119,14 @@ log "sending $rate requests a second to $component $target for ${seconds}s"
 # The run plus time to pull the image and start
 deadline=$((SECONDS + seconds + 180))
 while :; do
-  succeeded="$(kubectl get job "$job" -n "$namespace" -o jsonpath='{.status.succeeded}')"
-  failed="$(kubectl get job "$job" -n "$namespace" -o jsonpath='{.status.failed}')"
+  # A failed read is retried on the next round instead of ending the script; the deadline below still stops it
+  succeeded="$(kubectl get job "$job" -n "$namespace" -o jsonpath='{.status.succeeded}')" || true
+  failed="$(kubectl get job "$job" -n "$namespace" -o jsonpath='{.status.failed}')" || true
   if [ -n "$succeeded" ] || [ -n "$failed" ]; then
     break
   fi
   # A pod that can't start would otherwise only be noticed at the deadline
-  waiting="$(kubectl get pods -n "$namespace" -l job-name="$job" -o jsonpath='{..state.waiting.reason}')"
+  waiting="$(kubectl get pods -n "$namespace" -l job-name="$job" -o jsonpath='{..state.waiting.reason}')" || true
   case "$waiting" in
     *ImagePullBackOff*|*InvalidImageName*|*CreateContainerConfigError*)
       kubectl delete job "$job" -n "$namespace" --wait=false >/dev/null
