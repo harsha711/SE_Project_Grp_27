@@ -58,6 +58,17 @@ class ImageImportTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("IMAGES_IMPORTED", result.stdout)
 
+    def test_returning_to_last_good_revision_rebuilds(self):
+        # A succeeded; B imported then failed its checks; a rerun of A must not trust the old marker.
+        good = self.source.parent / "good"
+        (good / "deploy/staging").mkdir(parents=True)
+        (good / "deploy/staging/deploy.sh").touch()
+        (self.source.parent / "deployed-revision").write_text("good\n")
+        self.assertEqual(self.run_import().returncode, 0)
+        result = self.run_import(good)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("IMAGES_IMPORTED", result.stdout)
+
     def test_failures_never_report_success(self):
         for failure in ("docker:build", "docker:save", "k3s:ctr"):
             with self.subTest(failure=failure):

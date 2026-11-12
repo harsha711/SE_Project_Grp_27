@@ -10,6 +10,8 @@ if [[ -f "$state_dir/deployed-revision" ]] &&
   exit 0
 fi
 
+# The store is about to hold other images; a stale marker would let a later rerun skip rebuilding.
+rm -f "$state_dir/deployed-revision"
 docker build -t howl2go-backend:dev "$source_dir/app/Howl2Go_backend"
 docker build -t howl2go-frontend:dev "$source_dir/app/Howl2Go_frontend"
 # pipefail keeps a failed export from being mistaken for a successful import.
