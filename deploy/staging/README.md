@@ -41,7 +41,9 @@ This entry point currently deploys the local `:dev` images and `version: dev` la
 | `app.kubernetes.io/component` | `backend`, `frontend`, `database` or `seed` |
 | `version` pod label | Copied into the backend's `APP_VERSION` |
 
-The labels match production's, minus `slot`, so the monitoring PodMonitor already picks up staging backends.
+The labels match production's, minus `slot`, so the monitoring PodMonitor already picks up staging backends. `kubectl get all,configmap,secret,pvc -n staging -l app.kubernetes.io/name=howl2go` lists every object staging owns, including the `backend-secrets` Secret and `fastfood-data` ConfigMap that `deploy.sh` generates.
+
+Annotations aren't part of this interface. Monitoring, the release scripts and the load tests select by label, and the PodMonitor ignores `prometheus.io/*` annotations. A `kubernetes.io/change-cause` revision annotation belongs with [#52](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/52): while every commit deploys the same `:dev` tag, it would credit the running pods to a commit they weren't built from.
 
 ## Reload the menu data
 
