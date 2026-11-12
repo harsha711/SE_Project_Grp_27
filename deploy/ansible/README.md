@@ -142,3 +142,17 @@ Raw controller logs are `/tmp/howl-vcl-152-7-179-29-first.log`, `/tmp/howl-vcl-1
 A successful fresh-VM run of the final corrected role remains unverified. Do not report the recovery time as a blank-VM provisioning time. Groq-backed search, monitoring installation, load/capacity testing and release gating were not validated in this trial. Existing cart issues #63–#65 remain outside these sequential smoke checks.
 
 After the provisioning trial, the existing local Groq credential was explicitly authorized for staging and copied into the existing Secret without changing the other fields. The backend was restarted. The reported `100 calorie burger` query then returned HTTP 200 with `success: true` and `relaxed: true`: no exact match satisfied the calorie limit, so the response offered alternatives. This manual configuration and single-query check are separate from the provisioning timings above.
+
+### VCL results, 2026-11-12
+
+These runs checked the review fixes on a blank Ubuntu 24.04 amd64 reservation with 4 CPUs, 7 GiB RAM and passwordless sudo. Revision A was `324219f` plus the review fixes. Revision B was a throwaway local commit that set the backend Service `targetPort` to `4001`; it was never pushed.
+
+| Run | Elapsed | Recap | Interpretation |
+| --- | --- | --- | --- |
+| Blank VM, revision A | 481.40 s | `ok=38 changed=16 failed=0` | Fresh provisioning, including the frontend-to-Service readiness check |
+| Same revision, repeated | 141.75 s | `ok=36 changed=0 failed=0` | Idempotency confirmed |
+| `.extracted` and `frontend.yaml` deleted | 55.69 s | `ok=37 changed=2 failed=0` | The missing marker forced re-extraction and restored the file |
+| Revision B | 69.40 s | `ok=36 changed=6 failed=1` | Rollouts and ingress passed; the frontend-pod probe failed with `ECONNREFUSED` on the Service IP. `deployed-revision` was removed |
+| Back to revision A | 71.52 s | `ok=38 changed=4 failed=0` | Images were rebuilt instead of trusting the earlier marker; Service `targetPort` returned to `http` |
+
+The partial extraction was simulated by deleting files, not by interrupting a transfer. The frontend ingress check alone did not detect revision B's unreachable backend.
