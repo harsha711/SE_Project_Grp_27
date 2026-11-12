@@ -172,3 +172,29 @@ These runs checked the review fixes on a blank Ubuntu 24.04 amd64 reservation wi
 | Back to revision A | 71.52 s | `ok=38 changed=4 failed=0` | Images were rebuilt instead of trusting the earlier marker; Service `targetPort` returned to `http` |
 
 The partial extraction was simulated by deleting files, not by interrupting a transfer. The frontend ingress check alone did not detect revision B's unreachable backend.
+
+### VCL results, 2026-11-12, two nodes
+
+Two Ubuntu 24.04.5 reservations on the shared private subnet, one in `server` and one in `agents`, ran revision `f76f11c` with K3s `v1.37.2+k3s1`.
+
+| Run | Elapsed | Recap (server / agent) | Interpretation |
+| --- | --- | --- | --- |
+| First run | 683.83 s | `ok=42 changed=18 failed=0` / `ok=27 changed=18 failed=0` | Both nodes Ready; the agent joined over the private interface |
+| Same revision, repeated | 158.17 s | `ok=40 changed=0 failed=0` / `ok=26 changed=0 failed=0` | Idempotency confirmed on both nodes |
+
+Staging returned HTTP 200 through ingress after both runs, with pods placed on both nodes.
+
+**Losing the agent node.** K3s was stopped on the agent with `k3s-killall.sh` while a probe on the server requested the frontend through ingress and backend readiness through its Service twice a second.
+
+| Time after the kill | Frontend | Backend | Cause |
+| --- | --- | --- | --- |
+| 6 s | down | down | Traefik's only replica and MongoDB were on the agent |
+| about 40 s | down | down | The agent was marked NotReady |
+| 372 s | 200 | down | After the default 300 s toleration, Traefik and the frontend were rescheduled on the server |
+| end of probe, 459 s | 200 | down | MongoDB stayed Pending: its local-path volume is tied to the agent |
+
+Out of 342 probes, 138 frontend and 302 backend requests failed. The backend recovered only after the agent was restarted. Pods that moved to the server stayed there.
+
+The same test was repeated against production. It was deployed by hand with `scripts/release/setup-production.sh`, with its database on a third reservation outside the cluster, and all four slot pods were on the agent. Traefik was on the server. Requests failed from the kill until 351 s (backend) and 353 s (frontend). Both slots then came back on the server without manual steps. The database host and production Secret were set up manually and are not part of this playbook.
+
+A second node does not make the app more available yet. The outage is mostly the 300 s eviction wait, plus single replicas of Traefik and the production slots and replicas that are not spread across nodes; #90 tracks those. Staging's backend also depends on the node holding MongoDB's volume; #91 tracks a database host outside the cluster. Losing the server, the only control-plane node, was not tested.
