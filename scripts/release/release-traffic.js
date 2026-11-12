@@ -41,12 +41,12 @@ export const options = {
 // Per virtual user
 let token = '';
 
-function send(name, method, path, body, extraHeaders, expected) {
+function send(name, method, path, body, extraHeaders, expected, timeout = '5s') {
   const headers = { 'Content-Type': 'application/json', ...extraHeaders };
   if (HOST) headers.Host = HOST;
   const res = http.request(method, `${BASE_URL}${path}`, body ? JSON.stringify(body) : null, {
     headers,
-    timeout: '5s',
+    timeout,
     tags: { name },
     responseCallback: http.expectedStatuses(...expected),
   });
@@ -66,20 +66,27 @@ function backend(name, method, path, body) {
 }
 
 // The test user is registered once. 409 means it already exists, so check the saved password still works.
+// Setup runs once, so it waits longer than the traffic does: a slow first register on a busy cluster isn't a failed release.
 export function setup() {
   const user = { name: 'Release Test', email: EMAIL, password: PASSWORD };
-  if (COMPONENT === 'frontend') {
-    send('register', 'POST', '/api/auth/register', user, {}, [200, 409]);
-  } else {
-    if (!FOOD_ITEM_ID) throw new Error('FOOD_ITEM_ID is required for backend traffic');
-    send('register', 'POST', '/api/users/register', user, {}, [201, 409]);
+  if (COMPONENT !== 'frontend' && !FOOD_ITEM_ID) throw new Error('FOOD_ITEM_ID is required for backend traffic');
+  const registerPath = COMPONENT === 'frontend' ? '/api/auth/register' : '/api/users/register';
+  const registerOk = COMPONENT === 'frontend' ? [200, 409] : [201, 409];
+  const registered = send('register', 'POST', registerPath, user, {}, registerOk, '30s');
+  // Without this, a failed register would reach the login below and look like a wrong password
+  if (!registerOk.includes(registered.status)) {
+    throw new Error(`could not register ${EMAIL}: got ${registered.status}`);
   }
   const loginPath = COMPONENT === 'frontend' ? '/api/auth/login' : '/api/users/login';
   const headers = { 'Content-Type': 'application/json' };
   if (HOST) headers.Host = HOST;
-  const res = http.post(`${BASE_URL}${loginPath}`, JSON.stringify({ email: EMAIL, password: PASSWORD }), { headers, timeout: '5s' });
+  // 30 s for register plus 25 s here stays under k6's 60 s limit for all of setup, so the messages below are the ones shown
+  const res = http.post(`${BASE_URL}${loginPath}`, JSON.stringify({ email: EMAIL, password: PASSWORD }), { headers, timeout: '25s' });
   if (res.status === 401) {
     throw new Error(`${EMAIL} already exists with a different password: restore the k6-test-user secret or delete that user`);
+  }
+  if (res.status !== 200) {
+    throw new Error(`could not log in as ${EMAIL}: got ${res.status}`);
   }
 }
 
