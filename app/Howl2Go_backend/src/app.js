@@ -45,6 +45,8 @@ export const sessionStore = MongoStore.create({
     secret: env.session.secret
   }
 });
+// The store opens its own MongoClient, so readiness checks it separately from mongoose
+app.locals.sessionStore = sessionStore;
 
 // Only the cart reads the session. Elsewhere a session would just be an unused document per request,
 // for example on every login the frontend makes from its server.
