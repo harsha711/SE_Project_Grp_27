@@ -1,6 +1,6 @@
 # VCL staging with Ansible
 
-This playbook installs K3s on one or more blank Ubuntu 24.04 amd64 VMs, builds the two application images there, imports them into K3s and runs `deploy/staging/deploy.sh`. It uses K3s's Traefik ingress and local-path storage. The CI runner stays on its dedicated VM.
+This playbook installs K3s on one or more blank Ubuntu 24.04 amd64 VMs, builds the two application images there, imports them into K3s and runs `deploy/staging/deploy.sh`. With a `db` host in the inventory it also sets up production against a MongoDB host outside the cluster. It uses K3s's Traefik ingress and local-path storage. The CI runner stays on its dedicated VM.
 
 This uses the staging files merged in PR #42. The playbook checks for the committed staging script before installing anything.
 
@@ -82,6 +82,30 @@ Then pass `-i <inventory-file>` instead of the inline host. Exactly one host goe
 
 Every node builds and imports the `:dev` images itself, since there is no registry, so pods can run on any node. The deploy and checks run on the server. A failure on any node stops the run on all of them before the deployed revision is recorded.
 
+## Production with a database host
+
+Add a third reservation in a `db` group. It stays out of the cluster:
+
+```ini
+[server]
+<server-vm-ip>
+
+[agents]
+<agent-vm-ip>
+
+[db]
+<db-vm-ip>
+```
+
+After the cluster play, two more plays run:
+
+- **On the `db` host:** Docker runs `mongo:4.4` with authentication, listening only on the private IP and localhost. The root password is generated once into `/opt/howl2go-db/mongo.env` (root-only) and kept on later runs. One nftables rule, tagged `howl2go-mongo` with the node list, lets only the cluster nodes reach port 27017, and a startup service restores it after reboot.
+- **On the server:** `backend-secrets` is created in `production` once, with the database URI and generated JWT and session secrets, sent through stdin so no value appears in process arguments or logs. If the database host's address changes, only `MONGODB_URI` is updated and the backend slots restart. `scripts/release/setup-production.sh` creates any missing slots, Services and ingress. The menu is seeded with the staging seed Job only while production has no menu items. The run then checks backend readiness through the live `backend` Service and the frontend through the catch-all ingress.
+
+MongoDB uses host networking rather than a published port. Docker accepts a published port in its own forwarding rules before the INPUT chain is checked, so a port published that way is reachable from any VCL address even with a scoped INPUT rule. With host networking, the scoped rule and VCL's final reject are what decide.
+
+Without a `db` group these plays do nothing. Production runs the `:dev` images built for staging and is not restarted when they change; per-release image tags are tracked in #80.
+
 ## Repeat and record idempotency
 
 Run the same command with the same commit and VM, saving the output to `/tmp/howl2go-provision-second.log`. Compare the recap and record the two `real` times. The second run should report `changed=0` and `failed=0`; do not call it idempotent until the actual VM output confirms this. Temporary controller archive creation/removal and read-only checks do not count as target changes.
@@ -105,10 +129,12 @@ ANSIBLE_LOCAL_TEMP=/tmp/howl2go-ansible-local \
   ansible-playbook -i localhost, deploy/ansible/site.yml --syntax-check
 bash -n deploy/ansible/files/images.sh
 bash -n deploy/ansible/roles/k3s/files/firewall.sh
+bash -n deploy/ansible/roles/mongo/files/firewall.sh
+bash -n deploy/ansible/roles/mongo/files/mongo.sh
 python3 -m unittest discover -s deploy/ansible/tests -v
 ```
 
-The local tests cover image build/export/import failures, repeat runs, missing source, scoped firewall transactions and backend readiness responses without using Docker or changing a cluster. Readiness tests use Node.js when installed and are skipped otherwise. These checks do not prove VCL provisioning works. Record the VM image, CPU/RAM/disk, Git commit, K3s version, both play recaps, timing and HTTP results when testing on VCL.
+The local tests cover image build/export/import failures, repeat runs, missing source, scoped firewall transactions, the database container and firewall scripts, and backend readiness responses without using Docker or changing a cluster. Readiness tests use Node.js when installed and are skipped otherwise. These checks do not prove VCL provisioning works. Record the VM image, CPU/RAM/disk, Git commit, K3s version, both play recaps, timing and HTTP results when testing on VCL.
 
 ### VCL results, 2026-11-10
 
@@ -198,3 +224,22 @@ Out of 342 probes, 138 frontend and 302 backend requests failed. The backend rec
 The same test was repeated against production. It was deployed by hand with `scripts/release/setup-production.sh`, with its database on a third reservation outside the cluster, and all four slot pods were on the agent. Traefik was on the server. Requests failed from the kill until 351 s (backend) and 353 s (frontend). Both slots then came back on the server without manual steps. The database host and production Secret were set up manually and are not part of this playbook.
 
 A second node does not make the app more available yet. The outage is mostly the 300 s eviction wait, plus single replicas of Traefik and the production slots and replicas that are not spread across nodes; #90 tracks those. Staging's backend also depends on the node holding MongoDB's volume; #91 tracks a database host outside the cluster. Losing the server, the only control-plane node, was not tested.
+
+### VCL results, 2026-11-12, database host
+
+The two nodes above plus a third Ubuntu 24.04.5 reservation in `db` ran revision `d14a096`. The `db` host already had MongoDB in a container with a published port and a hand-added INPUT rule, from the production test above.
+
+| Run | Elapsed | Recap (db / server / agent) | Interpretation |
+| --- | --- | --- | --- |
+| First run | 328.30 s | `changed=7` / `changed=8` / `changed=5`, all `failed=0` | New revision rebuilt the images; MongoDB moved to host networking, the firewall rule was replaced, and production was seeded |
+| Same revision, repeated | 74.51 s | `changed=0` on all three, `failed=0` | Idempotency confirmed |
+
+Checked after the first run:
+
+- The container has no published ports, `mongod` listens only on the private IP and 127.0.0.1, and Docker has no NAT rule for 27017.
+- Only the tagged rule remains in INPUT; the hand-added one was removed.
+- A query without credentials is refused.
+- The seed Job ran on the agent, so both nodes reach the database through the rule; production and staging returned HTTP 200.
+- The password and URI do not appear in either run's output.
+
+Not tested: a connection from a VCL address outside the node list, since no such host was available, and a run against a blank `db` reservation.
