@@ -72,7 +72,9 @@
               - app/Howl2Go_frontend
               - app/data/fast-food/FastFoodNutritionMenuV3.csv
               - deploy/staging
+              - deploy/production
               - deploy/namespaces.yaml
+              - scripts/release
           run_once: true
           delegate_to: localhost
           become: false
@@ -241,3 +243,17 @@
   roles:
     - mongo
 
+- name: Deploy production against the database host
+  hosts: server
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    db_host: "{{ groups['db'][0] }}"
+    revision_dir: "/opt/howl2go/{{ source_revision.stdout }}"
+  pre_tasks:
+    - name: Skip production when the inventory has no database host
+      ansible.builtin.meta: end_play
+      when: groups['db'] | default([]) | length == 0
+  roles:
+    - production

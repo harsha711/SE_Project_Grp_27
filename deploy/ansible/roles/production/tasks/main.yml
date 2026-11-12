@@ -1,0 +1,131 @@
+---
+- name: Build the production database URI
+  ansible.builtin.set_fact:
+    production_mongo_uri: >-
+      mongodb://{{ hostvars[db_host].mongo_user }}:{{ hostvars[db_host].mongo_password }}@{{
+      hostvars[db_host].mongo_bind_ip }}:27017/howl2go?authSource=admin
+  no_log: true
+
+- name: Read the database URI in the production Secret
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, get, secret, backend-secrets, '-n', production, '--ignore-not-found', '-o', 'jsonpath={.data.MONGODB_URI}']
+  register: production_secret
+  changed_when: false
+  no_log: true
+
+# Generated once, then left alone so re-runs don't log everyone out. stdin keeps every value out of process arguments.
+- name: Create the production Secret
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, create, '-n', production, '-f', '-']
+    stdin: "{{ secret | to_json }}"
+  vars:
+    secret:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: backend-secrets
+      type: Opaque
+      stringData:
+        MONGODB_URI: "{{ production_mongo_uri }}"
+        JWT_SECRET: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['hexdigits'], length=64) }}"
+        JWT_REFRESH_SECRET: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['hexdigits'], length=64) }}"
+        SESSION_SECRET: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['hexdigits'], length=64) }}"
+        GROQ_API_KEY: "{{ lookup('ansible.builtin.env', 'GROQ_API_KEY') }}"
+  when: production_secret.stdout == ''
+  no_log: true
+
+# A replacement database reservation gets a new address; the other secrets stay.
+- name: Point an existing Secret at this database host
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, patch, secret, backend-secrets, '-n', production, '--type', merge, '--patch-file', /dev/stdin]
+    stdin: "{{ {'stringData': {'MONGODB_URI': production_mongo_uri}} | to_json }}"
+  when: production_secret.stdout != '' and production_secret.stdout | b64decode != production_mongo_uri
+  register: production_uri
+  no_log: true
+
+- name: Create any missing production slots, Services and ingress
+  ansible.builtin.command:
+    argv: [bash, "{{ revision_dir }}/scripts/release/setup-production.sh", production]
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+    PATH: "/usr/local/bin:/usr/bin:/bin"
+  register: production_setup
+  changed_when: production_setup.stdout is search('\] [1-9][0-9]* created')
+
+- name: Restart the backend slots so they read the new database URI
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, rollout, restart, deployment/backend-blue, deployment/backend-green, '-n', production]
+  when: production_uri is changed
+
+- name: Wait for both production slots
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, rollout, status, "deployment/{{ item }}", '-n', production, '--timeout=180s']
+  loop: [backend-blue, backend-green, frontend-blue, frontend-green]
+  changed_when: false
+
+- name: Check whether production has menu data
+  ansible.builtin.include_tasks: count.yml
+
+# The seed replaces the menu collection only; users and carts are untouched.
+- name: Seed the empty production database once
+  when: menu_items | int == 0
+  block:
+    - name: Remove an earlier seed Job and menu ConfigMap
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, delete, job/seed-fastfood, configmap/fastfood-data, '-n', production, '--ignore-not-found']
+      register: seed_cleanup
+      changed_when: "'deleted' in seed_cleanup.stdout"
+
+    - name: Load the menu CSV
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/k3s
+          - kubectl
+          - create
+          - configmap
+          - fastfood-data
+          - '-n'
+          - production
+          - "--from-file={{ revision_dir }}/app/data/fast-food/FastFoodNutritionMenuV3.csv"
+
+    - name: Run the staging seed Job against production
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, create, '-n', production, '-f', "{{ revision_dir }}/deploy/staging/seed/seed-job.yaml"]
+
+    - name: Wait for the seed to finish
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, wait, '--for=condition=complete', job/seed-fastfood, '-n', production, '--timeout=300s']
+      changed_when: false
+
+    - name: Count the seeded menu items
+      ansible.builtin.include_tasks: count.yml
+
+    - name: Require seeded menu data
+      ansible.builtin.assert:
+        that: menu_items | int > 0
+        fail_msg: The seed Job finished but production has no menu items.
+
+- name: Find the live backend Service address
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, get, service, backend, '-n', production, '-o', 'jsonpath={.spec.clusterIP}']
+  register: backend_service
+  changed_when: false
+
+# Readiness checks the database, so this also proves the Secret, firewall and bind address agree.
+- name: Verify backend readiness through the live Service
+  ansible.builtin.uri:
+    url: "http://{{ backend_service.stdout }}:4000/api/health/ready"
+    status_code: 200
+  register: production_ready
+  retries: 12
+  delay: 5
+  until: production_ready.status | default(0) == 200 and production_ready.json.status | default('') == 'ready'
+
+- name: Verify the production frontend through the catch-all ingress
+  ansible.builtin.uri:
+    url: http://127.0.0.1/
+    status_code: 200
+  register: production_ingress
+  retries: 12
+  delay: 5
+  until: production_ingress.status | default(0) == 200
