@@ -1,0 +1,101 @@
+"""Check the database host scripts against fake nft and docker commands."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+FILES = Path(__file__).resolve().parents[1] / "roles/mongo/files"
+
+
+class MongoScriptTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.rules = self.root / "rules"
+        self.calls = self.root / "calls"
+        self.env_file = self.root / "mongo.env"
+        self.env_file.write_text("MONGO_INITDB_ROOT_USERNAME=howl2go\n")
+        (self.root / "nft").write_text(
+            '#!/bin/bash\n'
+            'if [[ "$1" == -a ]]; then cat "$RULES" 2>/dev/null; exit 0; fi\n'
+            'if [[ "$1" == --check ]]; then cat >/dev/null; exit 0; fi\n'
+            'cat > "$RULES.applied"\n'
+        )
+        (self.root / "docker").write_text(
+            '#!/bin/bash\n'
+            'echo "$*" >> "$CALLS"\n'
+            'if [[ "$1" == inspect ]]; then [[ -n "$HAVE" ]] || exit 1; echo "$HAVE"; fi\n'
+        )
+        for tool in ("nft", "docker"):
+            (self.root / tool).chmod(0o700)
+        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", RULES=str(self.rules),
+                        CALLS=str(self.calls), HAVE="", MONGO_PEERS="10.40.131.29,10.40.131.81")
+
+    def run_script(self, name, *args):
+        return subprocess.run(["bash", str(FILES / name), *args], env=self.env, capture_output=True, text=True)
+
+    def applied(self):
+        path = Path(f"{self.rules}.applied")
+        return path.read_text().splitlines() if path.exists() else []
+
+    def test_firewall_adds_one_scoped_rule_then_does_nothing(self):
+        result = self.run_script("firewall.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("FIREWALL_UPDATED", result.stdout)
+        self.assertEqual(self.applied(), [
+            'insert rule ip filter INPUT ip saddr { 10.40.131.29,10.40.131.81 } tcp dport 27017 '
+            'accept comment "howl2go-mongo 10.40.131.29,10.40.131.81"'])
+        self.rules.write_text('... accept comment "howl2go-mongo 10.40.131.29,10.40.131.81" # handle 9\n')
+        result = self.run_script("firewall.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("FIREWALL_UPDATED", result.stdout)
+
+    def test_firewall_replaces_older_rules_including_an_unlisted_one(self):
+        self.rules.write_text('... accept comment "howl2go-mongo" # handle 44\n'
+                              '... accept comment "howl2go-mongo 10.40.131.15" # handle 45\n'
+                              '... accept comment "howl2go-peers 10.40.131.29" # handle 46\n')
+        result = self.run_script("firewall.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.applied()[:2], ["delete rule ip filter INPUT handle 44",
+                                              "delete rule ip filter INPUT handle 45"])
+        self.assertEqual(len(self.applied()), 3)
+
+    def test_firewall_rejects_invalid_peers(self):
+        for peers in ("", "10.40.131.29 } accept", "10.40.131.29,"):
+            with self.subTest(peers=peers):
+                self.env["MONGO_PEERS"] = peers
+                self.assertNotEqual(self.run_script("firewall.sh").returncode, 0)
+                self.assertEqual(self.applied(), [])
+
+    def test_container_is_left_alone_when_it_matches(self):
+        self.env["HAVE"] = 'true mongo:4.4 host ["--bind_ip","127.0.0.1,10.40.128.220"]'
+        result = self.run_script("mongo.sh", "10.40.128.220", "mongo:4.4", str(self.env_file))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("MONGO_STARTED", result.stdout)
+        self.assertEqual(len(self.calls.read_text().splitlines()), 1)
+
+    def test_published_port_container_is_replaced_with_host_networking(self):
+        self.env["HAVE"] = 'true mongo:4.4 bridge ["mongod"]'
+        result = self.run_script("mongo.sh", "10.40.128.220", "mongo:4.4", str(self.env_file))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("MONGO_STARTED", result.stdout)
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual(calls[1], "rm -f howl2go-mongo")
+        self.assertIn("--network host", calls[2])
+        self.assertIn("-v howl2go-mongo:/data/db", calls[2])
+        self.assertNotIn(" -p ", calls[2])
+        self.assertTrue(calls[2].endswith("mongo:4.4 --bind_ip 127.0.0.1,10.40.128.220"))
+
+    def test_bad_inputs_touch_no_container(self):
+        cases = [("10.40.128.220; rm", str(self.env_file)), ("10.40.128.220", str(self.root / "missing"))]
+        for bind_ip, env_file in cases:
+            with self.subTest(bind_ip=bind_ip, env_file=env_file):
+                self.assertNotEqual(self.run_script("mongo.sh", bind_ip, "mongo:4.4", env_file).returncode, 0)
+                self.assertFalse(self.calls.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
