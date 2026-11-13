@@ -80,7 +80,7 @@ Reserve the VMs, connect to each once, and list them in an inventory file outsid
 
 Then pass `-i <inventory-file>` instead of the inline host. Exactly one host goes in `server`; every other host joins it as an agent. Nodes talk over their private interface, `eth0` by default (set `k3s_node_iface` if it differs), because VCL's default route uses the public one.
 
-Every node builds and imports the `:dev` images itself, since there is no registry, so pods can run on any node. The deploy and checks run on the server. A failure on any node stops the run on all of them before the deployed revision is recorded.
+Every node builds and imports the images itself, tagged with the deployed commit and `:dev`, since there is no registry, so pods can run on any node. Staging runs the commit tag. The deploy and checks run on the server. A failure on any node stops the run on all of them before the deployed revision is recorded.
 
 ## Production with a database host
 
@@ -104,13 +104,13 @@ After the cluster play, two more plays run:
 
 MongoDB uses host networking rather than a published port. Docker accepts a published port in its own forwarding rules before the INPUT chain is checked, so a port published that way is reachable from any VCL address even with a scoped INPUT rule. With host networking, the scoped rule and VCL's final reject are what decide.
 
-Without a `db` group these plays do nothing. Production runs the `:dev` images built for staging and is not restarted when they change; per-release image tags are tracked in #80.
+Without a `db` group these plays do nothing. Production's slots are created with the `:dev` tag the playbook also builds, and are not restarted when it changes; per-release image tags are tracked in #80.
 
 ## Repeat and record idempotency
 
 Run the same command with the same commit and VM, saving the output to `/tmp/howl2go-provision-second.log`. Compare the recap and record the two `real` times. The second run should report `changed=0` and `failed=0`; do not call it idempotent until the actual VM output confirms this. Temporary controller archive creation/removal and read-only checks do not count as target changes.
 
-Images are rebuilt when the deployed commit changes. After import, the application pods restart so the existing `:dev` tags take effect. The successful revision is written to `/opt/howl2go/deployed-revision` only after the application checks pass. After manually resetting Docker or K3s's image store, remove that marker before rerunning. Check mode is unsupported because it cannot validate a cluster that has not been provisioned.
+Images are rebuilt when the deployed commit changes. `deploy.sh` runs with `IMAGE_TAG` set to that commit, so staging rolls to the new images, and a rerun of the same commit leaves the pods alone instead of reverting to `:dev`. The run fails if either staging Deployment names any other image. The successful revision is written to `/opt/howl2go/deployed-revision` only after the application checks pass. After manually resetting Docker or K3s's image store, remove that marker before rerunning. Check mode is unsupported because it cannot validate a cluster that has not been provisioned.
 
 The kubeconfig remains root-readable on the VM. To inspect a failure:
 
