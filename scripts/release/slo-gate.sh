@@ -95,6 +95,8 @@ read_value() {
   [ -n "$answer" ] || { check_failed "unexpected answer from Prometheus for $label"; printf -v "$name" ''; return 1; }
   now="${answer%% *}"
   printf -v "$name" '%s' "${answer#* }"
+  # histogram_quantile answers +Inf when requests are slower than the largest bucket
+  [ "${!name}" != "+Inf" ] || { check_failed "$label is slower than the largest histogram bucket"; return 1; }
   is_number "${!name}" || { check_failed "no data for $label (got ${!name})"; return 1; }
 }
 
