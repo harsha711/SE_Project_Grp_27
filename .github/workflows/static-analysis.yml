@@ -23,7 +23,7 @@ jobs:
 
         steps:
             - name: Checkout
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             # Semgrep CE: no account or token. Code scanning (SARIF upload) is off on this private repo,
             # so findings are printed as ::error annotations instead, which GitHub shows inline on the PR.
