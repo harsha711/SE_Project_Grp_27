@@ -18,6 +18,29 @@ spec:
         app.kubernetes.io/component: frontend
         version: SET-BY-DEPLOY
     spec:
+      # Replace pods on a lost node after 30 s instead of the default 300 s.
+      tolerations:
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+      # Keep the replicas on different nodes. A tainted node (lost or cordoned) doesn't count, so a single
+      # node or the survivors of a lost node can still take every replica.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          # Count only the current revision's pods during a rolling update.
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: howl2go
+              app.kubernetes.io/component: frontend
       containers:
         - name: frontend
           # The deploy scripts set this tag; applied as-is, the image doesn't exist and the pod fails to start.
