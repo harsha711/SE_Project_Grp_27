@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
 # Deploys staging to the cluster kubectl points at. Safe to re-run.
 # Optional: GROQ_API_KEY in the environment is stored in backend-secrets on the first run.
+# Optional: IMAGE_TAG picks the image tag and version label for the app and seed (default dev).
 set -euo pipefail
 cd "$(dirname "$0")"
 ns=staging
+tag="${IMAGE_TAG:-dev}"
+# Also a valid label value, and leaves nothing for sed to interpret. Quoted below so 1234567 stays a string.
+if [[ ! "$tag" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$ ]]; then
+  echo "IMAGE_TAG must be 1-63 letters, digits, '.', '_' or '-', starting and ending alphanumeric" >&2
+  exit 2
+fi
+# The manifests name the :dev images; rewriting them on every run keeps a re-run from reverting to dev.
+render() {
+  sed -e "s/^\( *image: howl2go-[a-z]*\):dev\$/\1:$tag/" -e "s/^\( *version:\) dev\$/\1 \"$tag\"/" "$1"
+}
 repo="$(git rev-parse --show-toplevel 2>/dev/null || (cd ../.. && pwd))"
 
 kubectl apply -f ../namespaces.yaml
@@ -36,13 +47,13 @@ kubectl create configmap fastfood-data -n "$ns" \
   --from-file="$repo/app/data/fast-food/FastFoodNutritionMenuV3.csv" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-kubectl apply -n "$ns" -f .
+for manifest in *.yaml; do render "$manifest"; echo ---; done | kubectl apply -n "$ns" -f -
 kubectl rollout status deployment/mongo -n "$ns" --timeout=180s
 
 # Seed once. Delete the Job to reload the menu.
 seed_job="$(kubectl get job seed-fastfood -n "$ns" --ignore-not-found -o name)"
 if [[ -z "$seed_job" ]]; then
-  kubectl create -n "$ns" -f seed/seed-job.yaml
+  render seed/seed-job.yaml | kubectl create -n "$ns" -f -
 fi
 seed_failed="$(kubectl get job seed-fastfood -n "$ns" -o 'jsonpath={.status.conditions[?(@.type=="Failed")].status}')"
 if [[ "$seed_failed" == True ]]; then

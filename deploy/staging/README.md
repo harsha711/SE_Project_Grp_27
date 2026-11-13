@@ -8,13 +8,17 @@ Needs Docker, `k3d` and `kubectl`.
 
     deploy/local/k3d-up.sh
 
-This creates a cluster named `howl2go` (or `$CLUSTER`), builds both images as `:dev`, loads them into the cluster and runs `deploy.sh`. Open the app with:
+This creates a cluster named `howl2go` (or `$CLUSTER`), builds both images as `:dev` (or `$IMAGE_TAG`), loads them into the cluster and runs `deploy.sh` with the same tag. Open the app with:
 
     curl -H 'Host: staging.howl2go.test' http://localhost:8080/
 
 or add `127.0.0.1 staging.howl2go.test` to `/etc/hosts` and browse to `http://staging.howl2go.test:8080`.
 
-Re-running `k3d-up.sh` rebuilds and re-imports the images, but pods already running keep the old `:dev` image. Restart them to pick up new code:
+Re-running `k3d-up.sh` with the same tag rebuilds and re-imports the images, but pods already running keep the old image. Use a new tag, such as the commit, to roll them to the new build:
+
+    IMAGE_TAG="$(git rev-parse --short HEAD)" deploy/local/k3d-up.sh
+
+or restart them to pick up a rebuilt `:dev`:
 
     kubectl rollout restart deployment/backend deployment/frontend -n staging
 
@@ -28,7 +32,11 @@ Uses whatever cluster `kubectl` points at. It creates the `staging` and `product
 
 Secret values are encoded into a manifest sent on standard input, so they do not appear in `kubectl` process arguments. Existing Secrets are left unchanged.
 
-This entry point currently deploys the local `:dev` images and `version: dev` labels. Re-running it replaces image overrides made with `kubectl set image`. SHA-tagged release inputs must be added across the application manifests, seed Job and image builder before using it for release deployment; tracked in [#52](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/52).
+`IMAGE_TAG` selects the image tag for the backend, frontend and seed Job, and the `version` label the backend reports. It defaults to `dev`. The images must already be on the cluster's nodes; `deploy.sh` doesn't build them. Re-running with the same tag leaves the running revision in place, and a bad tag stops the script before it changes anything:
+
+    IMAGE_TAG=0f3c9a1 deploy/staging/deploy.sh
+
+Re-running it still replaces image overrides made with `kubectl set image`, so select a revision through `IMAGE_TAG` instead. The seed Job keeps the image it was created with until it is deleted (see below).
 
 ## What other areas can rely on
 
