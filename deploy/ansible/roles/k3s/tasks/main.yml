@@ -157,16 +157,19 @@
 
 - name: Check the cluster from the server
   when: k3s_is_server
+  vars:
+    k3s_inventory_nodes: "{{ ansible_play_hosts | map('extract', hostvars, 'ansible_nodename') | map('regex_replace', '^', 'node/') | list }}"
   block:
-    - name: Wait for every node to become ready
-      ansible.builtin.command: /usr/local/bin/k3s kubectl wait --for=condition=Ready node --all --timeout=180s
+    # Named nodes only: a replaced reservation leaves its old node NotReady, which must not block the run.
+    - name: Wait for every inventory host to join
+      ansible.builtin.command:
+        argv: "{{ ['/usr/local/bin/k3s', 'kubectl', 'wait', '--for=create', '--timeout=180s'] + k3s_inventory_nodes }}"
       changed_when: false
 
-    - name: Require every inventory host to have joined
-      ansible.builtin.command: /usr/local/bin/k3s kubectl get nodes -o name
-      register: k3s_nodes
+    - name: Wait for every inventory host to become ready
+      ansible.builtin.command:
+        argv: "{{ ['/usr/local/bin/k3s', 'kubectl', 'wait', '--for=condition=Ready', '--timeout=180s'] + k3s_inventory_nodes }}"
       changed_when: false
-      failed_when: k3s_nodes.stdout_lines | length != ansible_play_hosts | length
 
     - name: Wait for DNS and storage deployments to be created
       ansible.builtin.command:

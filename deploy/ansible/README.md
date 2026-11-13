@@ -78,7 +78,9 @@ Reserve the VMs, connect to each once, and list them in an inventory file outsid
 <agent-vm-ip>
 ```
 
-Then pass `-i <inventory-file>` instead of the inline host. Exactly one host goes in `server`; every other host joins it as an agent. Nodes talk over their private interface, `eth0` by default (set `k3s_node_iface` if it differs), because VCL's default route uses the public one.
+Then pass `-i <inventory-file>` instead of the inline host. Exactly one host goes in `server`; every other host joins it as an agent. Nodes talk over their private interface, `eth0` by default (set `k3s_node_iface` if it differs), because VCL's default route uses the public one. On a VM provisioned before nodes were pinned to that interface, the next run restarts K3s once and the node's IP changes to the private address.
+
+If you replace an agent reservation, the old node stays in the cluster as NotReady. The playbook waits only for the nodes in the inventory, so the run still passes, but delete the old node with `sudo k3s kubectl delete node <old-node-name>` on the server so pods still bound to it are cleaned up instead of waiting out the eviction timeout.
 
 Every node builds and imports the images itself, tagged with the deployed commit and `:dev`, since there is no registry, so pods can run on any node. Staging runs the commit tag. The deploy and checks run on the server. A failure on any node stops the run on all of them before the deployed revision is recorded.
 
@@ -99,7 +101,7 @@ Add a third reservation in a `db` group. It stays out of the cluster:
 
 After the cluster play, two more plays run:
 
-- **On the `db` host:** Docker runs `mongo:4.4` with authentication, listening only on the private IP and localhost. The root password is generated once into `/opt/howl2go-db/mongo.env` (root-only) and kept on later runs. One nftables rule, tagged `howl2go-mongo` with the node list, lets only the cluster nodes reach port 27017, and a startup service restores it after reboot.
+- **On the `db` host:** Docker runs `mongo:4.4` with authentication, listening only on the private IP and localhost. The root password is generated once into `/opt/howl2go-db/mongo.env` (root-only) and kept on later runs. One nftables rule, tagged `howl2go-mongo` with the node list, lets only the cluster nodes reach port 27017, and a startup service restores it after reboot. Only rules with that tag are replaced; an untagged rule for 27017 added by hand stays until you delete it.
 - **On the server:** `backend-secrets` is created in `production` once, with the database URI and generated JWT and session secrets, sent through stdin so no value appears in process arguments or logs. If the database host's address changes, only `MONGODB_URI` is updated and the backend slots restart. `scripts/release/setup-production.sh` creates any missing slots, Services and ingress. The menu is seeded with the staging seed Job only while production has no menu items. The run then checks backend readiness through the live `backend` Service and the frontend through the catch-all ingress.
 
 MongoDB uses host networking rather than a published port. Docker accepts a published port in its own forwarding rules before the INPUT chain is checked, so a port published that way is reachable from any VCL address even with a scoped INPUT rule. With host networking, the scoped rule and VCL's final reject are what decide.
@@ -227,7 +229,7 @@ A second node does not make the app more available yet. The outage is mostly the
 
 ### VCL results, 2026-11-12, database host
 
-The two nodes above plus a third Ubuntu 24.04.5 reservation in `db` ran revision `d14a096`. The `db` host already had MongoDB in a container with a published port and a hand-added INPUT rule, from the production test above.
+The two nodes above plus a third Ubuntu 24.04.5 reservation in `db` ran revision `d14a096`. The `db` host already had MongoDB in a container with a published port and a hand-added INPUT rule tagged `howl2go-mongo` without a node list, from the production test above.
 
 | Run | Elapsed | Recap (db / server / agent) | Interpretation |
 | --- | --- | --- | --- |
@@ -237,7 +239,7 @@ The two nodes above plus a third Ubuntu 24.04.5 reservation in `db` ran revision
 Checked after the first run:
 
 - The container has no published ports, `mongod` listens only on the private IP and 127.0.0.1, and Docker has no NAT rule for 27017.
-- Only the tagged rule remains in INPUT; the hand-added one was removed.
+- Only the new rule remains in INPUT; the hand-added one was removed because it carried the `howl2go-mongo` tag.
 - A query without credentials is refused.
 - The seed Job ran on the agent, so both nodes reach the database through the rule; production and staging returned HTTP 200.
 - The password and URI do not appear in either run's output.

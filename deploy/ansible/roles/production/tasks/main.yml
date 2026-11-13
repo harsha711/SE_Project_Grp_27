@@ -6,9 +6,10 @@
       hostvars[db_host].mongo_bind_ip }}:27017/howl2go?authSource=admin
   no_log: true
 
+# The name tells an existing Secret apart from one without MONGODB_URI, which must be patched, not created.
 - name: Read the database URI in the production Secret
   ansible.builtin.command:
-    argv: [/usr/local/bin/k3s, kubectl, get, secret, backend-secrets, '-n', production, '--ignore-not-found', '-o', 'jsonpath={.data.MONGODB_URI}']
+    argv: [/usr/local/bin/k3s, kubectl, get, secret, backend-secrets, '-n', production, '--ignore-not-found', '-o', 'jsonpath={.metadata.name} {.data.MONGODB_URI}']
   register: production_secret
   changed_when: false
   no_log: true
@@ -39,7 +40,7 @@
   ansible.builtin.command:
     argv: [/usr/local/bin/k3s, kubectl, patch, secret, backend-secrets, '-n', production, '--type', merge, '--patch-file', /dev/stdin]
     stdin: "{{ {'stringData': {'MONGODB_URI': production_mongo_uri}} | to_json }}"
-  when: production_secret.stdout != '' and production_secret.stdout | b64decode != production_mongo_uri
+  when: production_secret.stdout != '' and (production_secret.stdout.split(' ') + [''])[1] | b64decode != production_mongo_uri
   register: production_uri
   no_log: true
 
@@ -57,10 +58,20 @@
     argv: [/usr/local/bin/k3s, kubectl, rollout, restart, deployment/backend-blue, deployment/backend-green, '-n', production]
   when: production_uri is changed
 
-- name: Wait for both production slots
+- name: Find the live slots
   ansible.builtin.command:
-    argv: [/usr/local/bin/k3s, kubectl, rollout, status, "deployment/{{ item }}", '-n', production, '--timeout=180s']
-  loop: [backend-blue, backend-green, frontend-blue, frontend-green]
+    argv: [/usr/local/bin/k3s, kubectl, get, service, "{{ item }}", '-n', production, '-o', 'jsonpath={.spec.selector.slot}']
+  loop: [backend, frontend]
+  register: live_slots
+  changed_when: false
+
+# The idle slot may hold a candidate deploy-candidate.sh rejected; it serves no one, so it must not fail the run.
+- name: Wait for the live production slots
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, rollout, status, "deployment/{{ item.item }}-{{ item.stdout }}", '-n', production, '--timeout=180s']
+  loop: "{{ live_slots.results }}"
+  loop_control:
+    label: "{{ item.item }}-{{ item.stdout }}"
   changed_when: false
 
 - name: Check whether production has menu data

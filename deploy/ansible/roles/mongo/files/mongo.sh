@@ -12,6 +12,8 @@ want="true $image host [\"--bind_ip\",\"127.0.0.1,$bind_ip\"]"
 have="$(docker inspect -f '{{.State.Running}} {{.Config.Image}} {{.HostConfig.NetworkMode}} {{json .Args}}' "$name" 2>/dev/null || true)"
 [[ "$have" == "$want" ]] && exit 0
 
+# Pull before removing, so a failed pull leaves the running database in place.
+docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image" >/dev/null
 # The data lives in the named volume, so replacing the container keeps it.
 docker rm -f "$name" >/dev/null 2>&1 || true
 docker run -d --name "$name" --restart unless-stopped --network host \
