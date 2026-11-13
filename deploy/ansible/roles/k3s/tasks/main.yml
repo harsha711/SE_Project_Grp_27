@@ -113,9 +113,10 @@
         state: directory
         mode: '0700'
 
+    # The cluster's only Traefik config, shared with monitoring/install.sh, read from the deployed commit.
     - name: Run two Traefik replicas on different nodes
       ansible.builtin.copy:
-        src: traefik-config.yaml
+        content: "{{ lookup('ansible.builtin.pipe', 'git -C ' ~ (source_root | quote) ~ ' show HEAD:monitoring/traefik-metrics.yaml') ~ '\n' }}"
         dest: /var/lib/rancher/k3s/server/manifests/traefik-config.yaml
         mode: '0600'
 
