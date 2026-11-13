@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -36,13 +37,20 @@ elif args[:3] == ['get', 'job', 'seed-fastfood']:
     elif os.environ['FAILED_JOB'] == 'true':
         print('True')
 elif args[:1] == ['create'] and args[-2:] == ['-f', '-']:
-    pathlib.Path(os.environ['MANIFEST']).write_text(sys.stdin.read())
+    body = sys.stdin.read()
+    if '"kind": "Secret"' in body:
+        pathlib.Path(os.environ['MANIFEST']).write_text(body)
+    else:
+        with open(os.environ['CREATED'], 'a') as out:
+            out.write(body)
 elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
-    sys.stdin.read()
+    with open(os.environ['APPLIED'], 'a') as out:
+        out.write(sys.stdin.read())
 ''')
         kubectl.chmod(0o700)
         self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
                         CALLS=str(self.calls), MANIFEST=str(self.manifest),
+                        APPLIED=str(self.root / "applied"), CREATED=str(self.root / "created"),
                         EXISTING_SECRET="false", EXISTING_JOB="false",
                         FAILED_JOB="false", SECRET_ERROR="false", GROQ_API_KEY="")
 
@@ -86,6 +94,35 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
         self.assertEqual(result.returncode, 1)
         self.assertIn('kubectl delete job/seed-fastfood -n staging', result.stderr)
         self.assertFalse(any(cmd[0] in ('wait', 'delete') for cmd in self.commands()))
+
+    def images_and_versions(self, name):
+        text = (self.root / name).read_text()
+        return re.findall(r'image: (howl2go-\S+)', text), re.findall(r'version: (\S+)', text)
+
+    def test_image_tag_reaches_the_app_and_seed_and_defaults_to_dev(self):
+        for tag, version in ((None, '"dev"'), ('1234567', '"1234567"'), ('0f3c9a1', '"0f3c9a1"')):
+            with self.subTest(tag=tag):
+                for name in ('applied', 'created', 'calls'):
+                    (self.root / name).unlink(missing_ok=True)
+                self.env.pop('IMAGE_TAG', None)
+                if tag:
+                    self.env['IMAGE_TAG'] = tag
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                images, versions = self.images_and_versions('applied')
+                expected = tag or 'dev'
+                self.assertEqual(images, [f'howl2go-backend:{expected}', f'howl2go-frontend:{expected}'])
+                self.assertEqual(versions, [version, version])
+                self.assertIn('image: mongo:4.4', (self.root / 'applied').read_text())
+                self.assertEqual(self.images_and_versions('created')[0], [f'howl2go-backend:{expected}'])
+
+    def test_invalid_image_tag_changes_nothing(self):
+        for tag in ('a/b', 'v1;rm', '-dev', 'x' * 64, 'dev\nimage: evil'):
+            with self.subTest(tag=tag):
+                self.env['IMAGE_TAG'] = tag
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse(self.calls.exists())
 
     def test_secret_lookup_error_does_not_attempt_creation(self):
         self.env['SECRET_ERROR'] = 'true'
