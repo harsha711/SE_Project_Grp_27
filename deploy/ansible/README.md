@@ -250,6 +250,25 @@ Checked after the first run:
 
 Not tested: a connection from a VCL address outside the node list, since no such host was available, and a run against a blank `db` reservation.
 
+### VCL results, 2026-11-12, replicas spread across nodes
+
+The same three reservations ran revision `d660b8b`. Traefik runs 2 replicas, the frontend, backend and each production slot run 2 replicas required on different nodes, and pods on a lost node are replaced after 30 s. The playbook created the Traefik change and updated staging. The four production slot Deployments were then applied by hand with `kubectl apply`, since `setup-production.sh` leaves existing slots alone; their image and version label matched the running pods.
+
+Before the test, every component had one replica on each node. One production frontend request returned 504 straight after the production rollout; the next ten returned 200.
+
+**Losing the agent node, repeated.** K3s was stopped on the agent with `k3s-killall.sh` while a probe on the server checked the staging and production frontends through ingress and both backends' readiness through their Services, about once a second. Each failed request is a 2 s timeout.
+
+| | Failed after the kill | Failures between | Before #90 |
+| --- | --- | --- | --- |
+| Staging frontend | 8 of 410 | 7 s and 53 s | down until 372 s |
+| Production frontend | 6 of 410 | 7 s and 50 s | down until 353 s |
+| Production backend | 3 of 410 | 20 s and 50 s | down until 351 s |
+| Staging backend | 409 of 410 | throughout | down throughout |
+
+The remaining failures fall inside the window before the agent was marked NotReady, when the Services still sent some requests to its pods. Replacement pods started on the server after the 30 s toleration. The staging backend stays down because staging's MongoDB volume is on the agent; production uses the database host.
+
+After the agent was restarted it became Ready and the staging backend recovered, but every application and Traefik pod stayed on the server. Kubernetes does not move running pods back, so the cluster has no spread again until pods are recreated, for example by the next rollout. Losing the server, the only control-plane node, was not tested.
+
 ### VCL results, 2026-11-13, joining and losing an agent
 
 Revision `a3c0270` ran against a server provisioned earlier that day and a second Ubuntu 24.04.5 reservation joining as an agent.
