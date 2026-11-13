@@ -18,6 +18,12 @@ export const config = {
   groq: {
     apiKey: process.env.GROQ_API_KEY,
   },
+  // Test-only faults for release checks, read by middleware/fault.middleware.js
+  fault: {
+    errorRate: process.env.FAULT_ERROR_RATE,
+    latencyMs: process.env.FAULT_LATENCY_MS,
+    delayStartS: process.env.FAULT_DELAY_START_S,
+  },
 };
 
 /**
