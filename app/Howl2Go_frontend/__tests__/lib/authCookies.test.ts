@@ -16,6 +16,12 @@ describe('authCookieOptions', () => {
     expect(authCookieOptions(req('https://howl2go.test/x'), 60).secure).toBe(true)
   })
 
+  test('reads the header case-insensitively and ignores an empty one', () => {
+    expect(authCookieOptions(req('http://frontend:3000/x', { 'x-forwarded-proto': 'HTTPS' }), 60).secure).toBe(true)
+    expect(authCookieOptions(req('https://howl2go.test/x', { 'x-forwarded-proto': '' }), 60).secure).toBe(true)
+    expect(authCookieOptions(req('http://frontend:3000/x', { 'x-forwarded-proto': '' }), 60).secure).toBe(false)
+  })
+
   test('keeps the other flags', () => {
     expect(authCookieOptions(req('http://a/x'), 60)).toEqual({ httpOnly: true, secure: false, sameSite: 'lax', path: '/', maxAge: 60 })
   })

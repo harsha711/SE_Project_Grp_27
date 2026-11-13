@@ -2,7 +2,8 @@
 // HTTP, which is how the K3s ingress serves the app today. Traefik sets X-Forwarded-Proto; a client
 // spoofing it only changes the flag on its own cookie.
 export function authCookieOptions(req: Request, maxAge: number) {
-  const proto = req.headers.get("x-forwarded-proto")?.split(",")[0].trim() ?? new URL(req.url).protocol.replace(":", "");
+  // || so an empty header falls back to the URL; schemes are case-insensitive
+  const proto = (req.headers.get("x-forwarded-proto")?.split(",")[0].trim() || new URL(req.url).protocol.replace(":", "")).toLowerCase();
   return { httpOnly: true, secure: proto === "https", sameSite: "lax" as const, path: "/", maxAge };
 }
 
