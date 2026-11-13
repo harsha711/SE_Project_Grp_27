@@ -51,6 +51,7 @@ spec:
               port: http
             periodSeconds: 5
             # A slow shared database shouldn't pull every pod at once; a real outage still does within 30 s
+            # Keep above the 2 s session-store ping limit in health.controller.js, so a slow store gets its 503 before the probe gives up
             timeoutSeconds: 3
             failureThreshold: 6
           resources:
