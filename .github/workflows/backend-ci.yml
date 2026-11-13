@@ -1,15 +1,16 @@
 name: Backend CI
 
-# Run on pushes and PRs targeting main, dev, release-*, or release/**. No path filters: branch protection
-# requires this check, and a skipped workflow never reports a status.
+# Run on pushes to main and dev, and on every PR whatever its base, so stacked PRs get checks and a
+# release branch with an open PR isn't checked twice. No path filters: branch protection requires
+# this check, and a skipped workflow never reports a status.
 on:
     push:
-        branches: [main, dev, 'release-*', 'release/**']
+        branches: [main, dev]
     pull_request:
-        branches: [main, dev, 'release-*', 'release/**']
 
 concurrency:
-    group: backend-ci-${{ github.ref }}-${{ github.event.pull_request.number || github.run_id }}
+    # One group per PR, or per branch for pushes, so a new commit cancels the run on the previous one
+    group: backend-ci-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: true
 
 permissions:
