@@ -49,7 +49,7 @@ kubectl patch service "$component" -n "$namespace" \
   -p "{\"metadata\":{\"annotations\":{\"$CANDIDATE_SLOT_ANNOTATION\":null,\"$PREVIOUS_SLOT_ANNOTATION\":null}}}" >/dev/null
 
 kubectl patch deployment "$component-$candidate" -n "$namespace" \
-  -p "{\"spec\":{\"template\":{\"metadata\":{\"labels\":{\"version\":\"$version\"}},\"spec\":{\"containers\":[{\"name\":\"$component\",\"image\":\"$image\"}]}}}}" >/dev/null
+  -p "{\"spec\":{\"template\":{\"metadata\":{\"labels\":{\"version\":\"$version\"}},\"spec\":{\"imagePullSecrets\":[{\"name\":\"$PULL_SECRET\"}],\"containers\":[{\"name\":\"$component\",\"image\":\"$image\"}]}}}}" >/dev/null
 
 if ! kubectl rollout status deployment "$component-$candidate" -n "$namespace" --timeout="$ROLLOUT_TIMEOUT"; then
   fail "$component-$candidate did not become ready. Users are still on $live"

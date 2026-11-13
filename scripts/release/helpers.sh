@@ -3,6 +3,8 @@
 PREVIOUS_SLOT_ANNOTATION="howl2go/previous-slot"
 CANDIDATE_SLOT_ANNOTATION="howl2go/candidate-slot"
 ROLLOUT_TIMEOUT="${ROLLOUT_TIMEOUT:-180s}"
+# Image pull Secret the slots use for the private registry
+PULL_SECRET="ghcr-pull"
 
 log() {
   echo "[$(basename "$0")] $*"
