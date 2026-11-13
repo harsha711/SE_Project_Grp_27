@@ -15,7 +15,8 @@
     that:
       - k3s_version is match('^v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+$')
       - not k3s_binary.stat.exists or k3s_version in installed_k3s.stdout.split()
-    fail_msg: Use a blank VM or explicitly match k3s_version to the installed version.
+      - k3s_node_ip | length > 0
+    fail_msg: Use a blank VM or explicitly match k3s_version, and set k3s_node_iface to the private interface.
 
 - name: Install provisioning and image build tools
   ansible.builtin.apt:
@@ -37,14 +38,28 @@
   register: iptables_backend
   changed_when: "'using ' in iptables_backend.stdout"
 
-- name: Install the scoped pod firewall rules
+- name: Create the firewall configuration directory
+  ansible.builtin.file:
+    path: /etc/howl2go
+    state: directory
+    mode: '0755'
+
+- name: Record the cluster nodes allowed through the firewall
+  ansible.builtin.copy:
+    content: "K3S_PEERS={{ k3s_peers }}\n"
+    dest: /etc/howl2go/k3s-peers
+    mode: '0644'
+
+- name: Install the scoped pod and node firewall rules
   ansible.builtin.copy:
     src: firewall.sh
     dest: /usr/local/sbin/howl2go-firewall
     mode: '0700'
 
-- name: Apply missing pod firewall rules
+- name: Apply missing pod and node firewall rules
   ansible.builtin.command: /usr/local/sbin/howl2go-firewall
+  environment:
+    K3S_PEERS: "{{ k3s_peers }}"
   register: pod_firewall
   changed_when: "'FIREWALL_UPDATED' in pod_firewall.stdout"
 
@@ -67,9 +82,12 @@
     state: directory
     mode: '0700'
 
-- name: Use the selected host tools instead of bundled nftables tools
+- name: Use host tools and the private interface
   ansible.builtin.copy:
-    content: "prefer-bundled-bin: false\n"
+    content: |
+      prefer-bundled-bin: false
+      node-ip: {{ k3s_node_ip }}
+      flannel-iface: {{ k3s_node_iface }}
     dest: /etc/rancher/k3s/config.yaml.d/10-howl2go.yaml
     mode: '0600'
   register: k3s_config
@@ -81,40 +99,94 @@
     mode: '0700'
   when: not k3s_binary.stat.exists
 
-- name: Install K3s with Traefik and local storage
-  ansible.builtin.command: /bin/sh /var/tmp/howl2go-k3s-install.sh
-  environment:
-    INSTALL_K3S_VERSION: "{{ k3s_version }}"
-    INSTALL_K3S_EXEC: server --write-kubeconfig-mode 600
-  args:
-    creates: /etc/systemd/system/k3s.service
+- name: Set up the K3s server
+  when: k3s_is_server
+  block:
+    - name: Install the K3s server with Traefik and local storage
+      ansible.builtin.command: /bin/sh /var/tmp/howl2go-k3s-install.sh
+      environment:
+        INSTALL_K3S_VERSION: "{{ k3s_version }}"
+        INSTALL_K3S_EXEC: server --write-kubeconfig-mode 600
+      args:
+        creates: /etc/systemd/system/k3s.service
 
-- name: Start K3s
-  ansible.builtin.systemd_service:
-    name: k3s
-    enabled: true
-    state: "{{ 'restarted' if (k3s_config.changed or iptables_backend.changed) and k3s_binary.stat.exists else 'started' }}"
+    - name: Start the K3s server
+      ansible.builtin.systemd_service:
+        name: k3s
+        enabled: true
+        state: "{{ 'restarted' if (k3s_config.changed or iptables_backend.changed) and k3s_binary.stat.exists else 'started' }}"
 
-- name: Wait for the node to become ready
-  ansible.builtin.command: /usr/local/bin/k3s kubectl wait --for=condition=Ready node --all --timeout=180s
-  changed_when: false
+    - name: Wait for the server node to become ready
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, wait, '--for=condition=Ready', "node/{{ ansible_nodename }}", '--timeout=180s']
+      changed_when: false
 
-- name: Wait for DNS and storage deployments to be created
-  ansible.builtin.command:
-    argv: [/usr/local/bin/k3s, kubectl, wait, '--for=create', "deployment/{{ item }}", '-n', kube-system, '--timeout=180s']
-  loop: [coredns, local-path-provisioner]
-  changed_when: false
+- name: Join the agents to the server
+  when: not k3s_is_server
+  block:
+    - name: Read the server's join token
+      ansible.builtin.slurp:
+        src: /var/lib/rancher/k3s/server/node-token
+      delegate_to: "{{ k3s_server_host }}"
+      register: k3s_token
+      no_log: true
 
-- name: Verify DNS and storage before building application images
-  ansible.builtin.command:
-    argv: [/usr/local/bin/k3s, kubectl, rollout, status, "deployment/{{ item }}", '-n', kube-system, '--timeout=180s']
-  loop: [coredns, local-path-provisioner]
-  changed_when: false
+    - name: Point the agent at the server
+      ansible.builtin.copy:
+        content: |
+          server: https://{{ k3s_server_ip }}:6443
+          token: {{ k3s_token.content | b64decode | trim }}
+        dest: /etc/rancher/k3s/config.yaml.d/20-join.yaml
+        mode: '0600'
+      register: k3s_join
+      no_log: true
 
-- name: Wait for the bundled ingress controller to be installed
-  ansible.builtin.command: /usr/local/bin/k3s kubectl wait --for=create deployment/traefik -n kube-system --timeout=300s
-  changed_when: false
+    - name: Install the K3s agent
+      ansible.builtin.command: /bin/sh /var/tmp/howl2go-k3s-install.sh
+      environment:
+        INSTALL_K3S_VERSION: "{{ k3s_version }}"
+        INSTALL_K3S_EXEC: agent
+      args:
+        creates: /etc/systemd/system/k3s-agent.service
 
-- name: Verify ingress readiness before deploying the application
-  ansible.builtin.command: /usr/local/bin/k3s kubectl rollout status deployment/traefik -n kube-system --timeout=180s
-  changed_when: false
+    - name: Start the K3s agent
+      ansible.builtin.systemd_service:
+        name: k3s-agent
+        enabled: true
+        state: "{{ 'restarted' if (k3s_config.changed or k3s_join.changed or iptables_backend.changed) and k3s_binary.stat.exists else 'started' }}"
+
+- name: Check the cluster from the server
+  when: k3s_is_server
+  vars:
+    k3s_inventory_nodes: "{{ ansible_play_hosts | map('extract', hostvars, 'ansible_nodename') | map('regex_replace', '^', 'node/') | list }}"
+  block:
+    # Named nodes only: a replaced reservation leaves its old node NotReady, which must not block the run.
+    - name: Wait for every inventory host to join
+      ansible.builtin.command:
+        argv: "{{ ['/usr/local/bin/k3s', 'kubectl', 'wait', '--for=create', '--timeout=180s'] + k3s_inventory_nodes }}"
+      changed_when: false
+
+    - name: Wait for every inventory host to become ready
+      ansible.builtin.command:
+        argv: "{{ ['/usr/local/bin/k3s', 'kubectl', 'wait', '--for=condition=Ready', '--timeout=180s'] + k3s_inventory_nodes }}"
+      changed_when: false
+
+    - name: Wait for DNS and storage deployments to be created
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, wait, '--for=create', "deployment/{{ item }}", '-n', kube-system, '--timeout=180s']
+      loop: [coredns, local-path-provisioner]
+      changed_when: false
+
+    - name: Verify DNS and storage before building application images
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, rollout, status, "deployment/{{ item }}", '-n', kube-system, '--timeout=180s']
+      loop: [coredns, local-path-provisioner]
+      changed_when: false
+
+    - name: Wait for the bundled ingress controller to be installed
+      ansible.builtin.command: /usr/local/bin/k3s kubectl wait --for=create deployment/traefik -n kube-system --timeout=300s
+      changed_when: false
+
+    - name: Verify ingress readiness before deploying the application
+      ansible.builtin.command: /usr/local/bin/k3s kubectl rollout status deployment/traefik -n kube-system --timeout=180s
+      changed_when: false

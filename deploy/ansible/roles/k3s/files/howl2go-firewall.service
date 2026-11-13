@@ -1,11 +1,12 @@
 [Unit]
-Description=Allow K3s pod traffic through the VCL host firewall
+Description=Allow K3s pod and node traffic through the VCL host firewall
 Requires=docker.service
 After=docker.service network-online.target
-Before=k3s.service
+Before=k3s.service k3s-agent.service
 
 [Service]
 Type=oneshot
+EnvironmentFile=/etc/howl2go/k3s-peers
 ExecStart=/usr/local/sbin/howl2go-firewall
 RemainAfterExit=yes
 
