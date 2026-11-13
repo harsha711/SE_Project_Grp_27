@@ -8,6 +8,7 @@ import routes from './routes/index.js';
 import healthRouter from './routes/health.routes.js';
 import { register } from './config/metrics.js';
 import { recordRequestDuration } from './middleware/metrics.middleware.js';
+import { createFaultInjection } from './middleware/fault.middleware.js';
 
 const app = express();
 
@@ -36,6 +37,13 @@ app.get('/metrics', async (req, res) => {
 
 // Below health and /metrics so the numbers only reflect real user traffic
 app.use(recordRequestDuration);
+
+// Test-only faults, off unless FAULT_* is set. After the metrics so they are recorded,
+// before the routes so an injected 500 is still recorded under the route it hit.
+const faultInjection = createFaultInjection(env.fault);
+if (faultInjection) {
+  app.use('/api', faultInjection);
+}
 
 // Exported so tests can close its database connection
 export const sessionStore = MongoStore.create({
