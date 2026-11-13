@@ -1,6 +1,6 @@
 # VCL staging with Ansible
 
-This playbook installs a single-node K3s cluster on a blank Ubuntu 24.04 amd64 VM, builds the two application images there, imports them into K3s and runs `deploy/staging/deploy.sh`. It uses K3s's Traefik ingress and local-path storage. The CI runner stays on its dedicated VM.
+This playbook installs K3s on one or more blank Ubuntu 24.04 amd64 VMs, builds the two application images there, imports them into K3s and runs `deploy/staging/deploy.sh`. It uses K3s's Traefik ingress and local-path storage. The CI runner stays on its dedicated VM.
 
 This uses the staging files merged in PR #42. The playbook checks for the committed staging script before installing anything.
 
@@ -13,7 +13,7 @@ This uses the staging files merged in PR #42. The playbook checks for the commit
 
 The role pins K3s to `v1.37.2+k3s1`. The release's installer verifies the downloaded binary against the release checksums. A different existing K3s version is rejected instead of upgraded. See [K3s configuration](https://docs.k3s.io/installation/configuration).
 
-VCL's native nftables rules cannot be parsed by the iptables backend used by K3s. The role selects host legacy iptables, as described in [K3s known issues](https://docs.k3s.io/known-issues), and preserves the existing VCL nftables rules. It adds three native rules: API/kubelet access on ports 6443/10250 from `cni0` pods in `10.42.0.0/16`, and forwarding to/from that pod bridge. A startup service restores these scoped rules after reboot. It does not open external ports. Review and authorize these persistent firewall changes before running the playbook.
+VCL's native nftables rules cannot be parsed by the iptables backend used by K3s. The role selects host legacy iptables, as described in [K3s known issues](https://docs.k3s.io/known-issues), and preserves the existing VCL nftables rules. It adds four native rules: API/kubelet access on ports 6443/10250 from `cni0` pods in `10.42.0.0/16`, forwarding to/from that pod bridge, and ports 6443/tcp, 10250/tcp and 8472/udp (flannel VXLAN) from the cluster nodes' private IPs. The node list is stored in `/etc/howl2go/k3s-peers` and in the rule's comment, so a changed list replaces the old rule. A startup service restores these scoped rules after reboot. It does not open external ports. Review and authorize these persistent firewall changes before running the playbook.
 
 ## Provision a new reservation
 
@@ -46,7 +46,7 @@ set -o pipefail
   deploy/ansible/site.yml 2>&1 | tee /tmp/howl2go-provision-first.log
 ```
 
-The trailing comma makes the host an inline Ansible inventory. The playbook accepts exactly one host. It waits for node readiness, staging rollouts and the seed Job, checks the frontend through ingress and backend readiness from a frontend pod through `BACKEND_URL` (the backend Service), and verifies that MongoDB contains menu items. A failed check stops the run.
+The trailing comma makes the host an inline Ansible inventory. With a single host, that host is the K3s server; for more nodes see below. It waits for node readiness, staging rollouts and the seed Job, checks the frontend through ingress and backend readiness from a frontend pod through `BACKEND_URL` (the backend Service), and verifies that MongoDB contains menu items. A failed check stops the run.
 
 Open `http://<vm-ip>/` with the host header `staging.howl2go.test`, or add `<vm-ip> staging.howl2go.test` to the controller's hosts file:
 
@@ -65,6 +65,24 @@ ssh -N -L 8080:127.0.0.1:80 "$VCL_USER@$VCL_HOST"
 ```
 
 Then use `http://localhost:8080` with the `staging.howl2go.test` host header.
+
+## Provision several reservations
+
+Reserve the VMs, connect to each once, and list them in an inventory file outside the repository:
+
+```ini
+[server]
+<server-vm-ip>
+
+[agents]
+<agent-vm-ip>
+```
+
+Then pass `-i <inventory-file>` instead of the inline host. Exactly one host goes in `server`; every other host joins it as an agent. Nodes talk over their private interface, `eth0` by default (set `k3s_node_iface` if it differs), because VCL's default route uses the public one. On a VM provisioned before nodes were pinned to that interface, the next run restarts K3s once and the node's IP changes to the private address.
+
+If you replace an agent reservation, the old node stays in the cluster as NotReady. The playbook waits only for the nodes in the inventory, so the run still passes, but delete the old node with `sudo k3s kubectl delete node <old-node-name>` on the server so pods still bound to it are cleaned up instead of waiting out the eviction timeout.
+
+Every node builds and imports the `:dev` images itself, since there is no registry, so pods can run on any node. The deploy and checks run on the server. A failure on any node stops the run on all of them before the deployed revision is recorded.
 
 ## Repeat and record idempotency
 
@@ -156,3 +174,40 @@ These runs checked the review fixes on a blank Ubuntu 24.04 amd64 reservation wi
 | Back to revision A | 71.52 s | `ok=38 changed=4 failed=0` | Images were rebuilt instead of trusting the earlier marker; Service `targetPort` returned to `http` |
 
 The partial extraction was simulated by deleting files, not by interrupting a transfer. The frontend ingress check alone did not detect revision B's unreachable backend.
+
+### VCL results, 2026-11-12, two nodes
+
+Two Ubuntu 24.04.5 reservations on the shared private subnet, one in `server` and one in `agents`, ran revision `f76f11c` with K3s `v1.37.2+k3s1`.
+
+| Run | Elapsed | Recap (server / agent) | Interpretation |
+| --- | --- | --- | --- |
+| First run | 683.83 s | `ok=42 changed=18 failed=0` / `ok=27 changed=18 failed=0` | Both nodes Ready; the agent joined over the private interface |
+| Same revision, repeated | 158.17 s | `ok=40 changed=0 failed=0` / `ok=26 changed=0 failed=0` | Idempotency confirmed on both nodes |
+
+Staging returned HTTP 200 through ingress after both runs, with pods placed on both nodes.
+
+**Losing the agent node.** K3s was stopped on the agent with `k3s-killall.sh` while a probe on the server requested the frontend through ingress and backend readiness through its Service twice a second.
+
+| Time after the kill | Frontend | Backend | Cause |
+| --- | --- | --- | --- |
+| 6 s | down | down | Traefik's only replica and MongoDB were on the agent |
+| about 40 s | down | down | The agent was marked NotReady |
+| 372 s | 200 | down | After the default 300 s toleration, Traefik and the frontend were rescheduled on the server |
+| end of probe, 459 s | 200 | down | MongoDB stayed Pending: its local-path volume is tied to the agent |
+
+Out of 342 probes, 138 frontend and 302 backend requests failed. The backend recovered only after the agent was restarted. Pods that moved to the server stayed there.
+
+The same test was repeated against production. It was deployed by hand with `scripts/release/setup-production.sh`, with its database on a third reservation outside the cluster, and all four slot pods were on the agent. Traefik was on the server. Requests failed from the kill until 351 s (backend) and 353 s (frontend). Both slots then came back on the server without manual steps. The database host and production Secret were set up manually and are not part of this playbook.
+
+A second node does not make the app more available yet. The outage is mostly the 300 s eviction wait, plus single replicas of Traefik and the production slots and replicas that are not spread across nodes; #90 tracks those. Staging's backend also depends on the node holding MongoDB's volume; #91 tracks a database host outside the cluster. Losing the server, the only control-plane node, was not tested.
+
+### VCL results, 2026-11-13, joining and losing an agent
+
+Revision `a3c0270` ran against a server provisioned earlier that day and a second Ubuntu 24.04.5 reservation joining as an agent.
+
+| Run | Elapsed | Recap (server / agent) | Interpretation |
+| --- | --- | --- | --- |
+| Agent joins | 424.46 s | `changed=8` / `changed=16`, both `failed=0` | The agent joined on its private IP and the run waited for both inventory nodes by name; both staging pods were scheduled on the agent |
+| Agent stopped, server-only inventory | 300.81 s | `changed=2`, `failed=0` | The run passed with the old agent NotReady; the firewall node list dropped the agent. `deploy.sh` waited until the pods on the lost node were evicted and replaced on the server |
+
+Deleting the stale node afterwards with `sudo k3s kubectl delete node` removed its two Terminating pods within a minute.
