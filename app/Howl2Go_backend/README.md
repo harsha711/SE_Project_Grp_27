@@ -91,9 +91,13 @@ This guide explains how to build and run the Howl2Go Express API (`app/Howl2Go_b
 | `JWT_REFRESH_EXPIRES_IN` | ⛔                | `30d`                                       | Refresh token lifetime                                                                   |
 | `FRONTEND_URL`           | ⛔                | `http://localhost:3000`                     | CORS origin for browser requests                                                         |
 | `DOORDASH_*`             | Optional          | –                                           | DoorDash integration credentials if used                                                 |
+| `FAULT_ERROR_RATE`       | ⛔ (test only)     | off                                         | Share of API requests, 0 to 1, that answer 500 instead of succeeding. Test only          |
+| `FAULT_LATENCY_MS`       | ⛔ (test only)     | off                                         | Delay added to each API request, up to 60000. For release-check tests only               |
+| `FAULT_DELAY_START_S`    | ⛔ (test only)     | `0`                                         | Seconds after startup before the faults above begin                                      |
 
 > ✅ = Required for production use. \
-> ⚠️ = Application runs with a weak default, but you should override it.
+> ⚠️ = Application runs with a weak default, but you should override it. \
+> `FAULT_*` = Makes a test candidate fail on purpose, to show that the release checks reject it. Only answers that would have succeeded become 500; a client's own mistake (4xx) keeps its status. Health checks and `/metrics` are never affected, invalid values stop the backend at startup, and a warning is logged when a fault is on. Never set them in `deploy/`.
 
 You can supply these variables in an env file or directly in `docker run`.
 
