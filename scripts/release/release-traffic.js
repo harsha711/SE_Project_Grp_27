@@ -4,6 +4,7 @@ import { check } from 'k6';
 import { Counter, Rate } from 'k6/metrics';
 
 const COMPONENT = __ENV.COMPONENT;
+const NAMESPACE = __ENV.NAMESPACE;
 const BASE_URL = __ENV.BASE_URL;
 const HOST = __ENV.HOST_HEADER || '';
 const RATE = Number(__ENV.RATE || 5);
@@ -124,8 +125,12 @@ export function handleSummary(summary) {
   const m = summary.metrics;
   const value = (name, field) => (m[name] ? m[name].values[field] || 0 : 0);
   const requests = value('http_reqs', 'count');
+  // Lets the gate check the run covered its whole Prometheus window. The pod clock is the cluster's, like Prometheus's.
+  const endedAt = Math.floor(Date.now() / 1000);
+  const seconds = Math.round(summary.state.testRunDurationMs / 1000);
   const result = {
     component: COMPONENT,
+    namespace: NAMESPACE,
     target: HOST || BASE_URL,
     requests,
     failed: value('release_request_failed', 'passes'),
@@ -134,6 +139,9 @@ export function handleSummary(summary) {
     // Journeys k6 couldn't start because every virtual user was busy, so the target was too slow
     dropped_iterations: value('dropped_iterations', 'count'),
     p95_ms: value('http_req_duration', 'p(95)'),
+    seconds,
+    started_at: endedAt - seconds,
+    ended_at: endedAt,
     passed: requests > 0 && !Object.values((m.release_request_failed || {}).thresholds || {}).some((t) => !t.ok),
   };
   return { stdout: `K6_RESULT ${JSON.stringify(result)}\n` };
