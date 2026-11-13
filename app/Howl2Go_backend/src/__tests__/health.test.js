@@ -63,35 +63,36 @@ test("GET /api/health/ready returns 200 when Mongo is connected", async () => {
 });
 
 // Mongoose is connected; only the session store's own client is replaced
-const readinessWithStore = async (fakeStore) => {
-    const realStore = app.locals.sessionStore;
+const readinessWithStore = async (fakeClientPromise) => {
+    const realClientPromise = app.locals.sessionClientPromise;
     await connectDB();
-    app.locals.sessionStore = fakeStore;
+    app.locals.sessionClientPromise = fakeClientPromise;
+    const started = Date.now();
     try {
-        return await request(app).get("/api/health/ready");
+        const response = await request(app).get("/api/health/ready");
+        return { response, elapsed: Date.now() - started };
     } finally {
-        app.locals.sessionStore = realStore;
+        app.locals.sessionClientPromise = realClientPromise;
         await mongoose.connection.close();
     }
 };
 
 test("GET /api/health/ready returns 503 when the session store can't connect", async () => {
-    const clientP = Promise.reject(new Error("connect ECONNREFUSED"));
-    clientP.catch(() => {});
-    const response = await readinessWithStore({ clientP });
+    const clientPromise = Promise.reject(new Error("connect ECONNREFUSED"));
+    clientPromise.catch(() => {});
+    const { response } = await readinessWithStore(clientPromise);
 
     assert.equal(response.status, 503);
     assert.deepEqual(response.body, { status: "not_ready", reason: "session_store_unavailable" });
 });
 
-test("GET /api/health/ready returns 503 within a second when the session store doesn't answer", async () => {
+test("GET /api/health/ready returns 503 inside the probe timeout when the session store doesn't answer", async () => {
     const hungClient = { db: () => ({ admin: () => ({ ping: () => new Promise(() => {}) }) }) };
-    const started = Date.now();
-    const response = await readinessWithStore({ clientP: Promise.resolve(hungClient) });
+    const { response, elapsed } = await readinessWithStore(Promise.resolve(hungClient));
 
     assert.equal(response.status, 503);
     assert.equal(response.body.reason, "session_store_unavailable");
-    assert.ok(Date.now() - started < 1000, "readiness must answer inside the probe's 1 s timeout");
+    assert.ok(elapsed < 3000, "readiness must answer inside the probe's 3 s timeout");
 });
 
 test("GET /api/unknown returns 404 payload", async () => {

@@ -3,6 +3,7 @@ import express from 'express';
 import morgan from 'morgan';
 import session from 'express-session';
 import MongoStore from 'connect-mongo';
+import mongoose from 'mongoose';
 import env from './config/env.js';
 import routes from './routes/index.js';
 import healthRouter from './routes/health.routes.js';
@@ -38,15 +39,17 @@ app.get('/metrics', async (req, res) => {
 app.use(recordRequestDuration);
 
 // Exported so tests can close its database connection
+// Our own client, so readiness can ping it without reading connect-mongo's private fields
+const sessionClientPromise = new mongoose.mongo.MongoClient(env.mongodbUri).connect();
 export const sessionStore = MongoStore.create({
-  mongoUrl: env.mongodbUri,
+  clientPromise: sessionClientPromise,
   touchAfter: 24 * 3600, // lazy session update (in seconds)
   crypto: {
     secret: env.session.secret
   }
 });
-// The store opens its own MongoClient, so readiness checks it separately from mongoose
-app.locals.sessionStore = sessionStore;
+// Separate from mongoose's connection, so readiness checks it too
+app.locals.sessionClientPromise = sessionClientPromise;
 
 // Only the cart reads the session. Elsewhere a session would just be an unused document per request,
 // for example on every login the frontend makes from its server.
