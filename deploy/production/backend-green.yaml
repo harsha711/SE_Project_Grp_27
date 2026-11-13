@@ -51,6 +51,9 @@ spec:
               path: /api/health/ready
               port: http
             periodSeconds: 5
+            # A slow shared database shouldn't pull every pod at once; a real outage still does within 30 s
+            timeoutSeconds: 3
+            failureThreshold: 6
           resources:
             requests:
               cpu: 100m
