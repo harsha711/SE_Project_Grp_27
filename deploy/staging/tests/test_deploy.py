@@ -4,6 +4,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -54,8 +55,8 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
                         EXISTING_SECRET="false", EXISTING_JOB="false",
                         FAILED_JOB="false", SECRET_ERROR="false", GROQ_API_KEY="")
 
-    def run_deploy(self):
-        return subprocess.run(["bash", str(SCRIPT)], env=self.env,
+    def run_deploy(self, script=SCRIPT):
+        return subprocess.run(["bash", str(script)], env=self.env,
                               capture_output=True, text=True)
 
     def commands(self):
@@ -123,6 +124,24 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
                 result = self.run_deploy()
                 self.assertEqual(result.returncode, 2)
                 self.assertFalse(self.calls.exists())
+
+    def test_image_line_the_pattern_misses_changes_nothing(self):
+        self.env['IMAGE_TAG'] = '0f3c9a1'
+        lines = {'CRLF': 'image: howl2go-backend:dev\r', 'quoted': 'image: "howl2go-backend:dev"',
+                 'registry': 'image: ghcr.io/org/howl2go-backend:dev'}
+        for manifest in ('backend.yaml', 'seed/seed-job.yaml'):
+            for case, line in lines.items():
+                with self.subTest(manifest=manifest, case=case):
+                    copy = self.root / 'staging'
+                    shutil.rmtree(copy, ignore_errors=True)
+                    shutil.copytree(SCRIPT.parent, copy, ignore=shutil.ignore_patterns('tests'))
+                    path = copy / manifest
+                    path.write_text(path.read_text().replace('image: howl2go-backend:dev', line))
+                    self.calls.unlink(missing_ok=True)
+                    result = self.run_deploy(copy / 'deploy.sh')
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("wasn't rewritten to :0f3c9a1", result.stderr)
+                    self.assertFalse(self.calls.exists())
 
     def test_secret_lookup_error_does_not_attempt_creation(self):
         self.env['SECRET_ERROR'] = 'true'
