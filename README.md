@@ -176,6 +176,7 @@ graph LR
 | [Continuous Integration](app/docs/CI.md) | Branch triggers, quality gates, runner requirements, and local checks |
 | [API Documentation](app/docs/API_DOCUMENTATION.md) | REST API reference |
 | [Features](app/docs/FEATURES.md) | Complete feature catalog |
+| [VCL staging](deploy/ansible/README.md) | Ansible provisioning, repeat runs and validation |
 
 ## 🧪 Testing
 
