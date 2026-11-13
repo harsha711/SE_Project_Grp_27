@@ -13,8 +13,18 @@ if [[ ! "$tag" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$ ]]; then
 fi
 # The manifests name the :dev images; rewriting them on every run keeps a re-run from reverting to dev.
 render() {
-  sed -e "s/^\( *image: howl2go-[a-z]*\):dev\$/\1:$tag/" -e "s/^\( *version:\) dev\$/\1 \"$tag\"/" "$1"
+  local out
+  out="$(sed -e "s/^\( *image: howl2go-[a-z]*\):dev\$/\1:$tag/" -e "s/^\( *version:\) dev\$/\1 \"$tag\"/" "$1")"
+  # CRLF, a quoted image or a registry prefix slips past the pattern and would quietly keep :dev.
+  if [[ "$tag" != dev ]] && grep 'image:.*howl2go-' <<<"$out" | grep -qv ":${tag//./\\.}\$"; then
+    echo "$1: an image line wasn't rewritten to :$tag" >&2
+    return 1
+  fi
+  printf '%s\n' "$out"
 }
+# Rendered before any kubectl call, so a manifest the pattern misses changes nothing.
+app_manifests="$(for manifest in *.yaml; do render "$manifest" || exit 1; echo ---; done)"
+seed_manifest="$(render seed/seed-job.yaml)"
 repo="$(git rev-parse --show-toplevel 2>/dev/null || (cd ../.. && pwd))"
 
 kubectl apply -f ../namespaces.yaml
@@ -47,13 +57,13 @@ kubectl create configmap fastfood-data -n "$ns" \
   --from-file="$repo/app/data/fast-food/FastFoodNutritionMenuV3.csv" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-for manifest in *.yaml; do render "$manifest"; echo ---; done | kubectl apply -n "$ns" -f -
+printf '%s\n' "$app_manifests" | kubectl apply -n "$ns" -f -
 kubectl rollout status deployment/mongo -n "$ns" --timeout=180s
 
 # Seed once. Delete the Job to reload the menu.
 seed_job="$(kubectl get job seed-fastfood -n "$ns" --ignore-not-found -o name)"
 if [[ -z "$seed_job" ]]; then
-  render seed/seed-job.yaml | kubectl create -n "$ns" -f -
+  printf '%s\n' "$seed_manifest" | kubectl create -n "$ns" -f -
 fi
 seed_failed="$(kubectl get job seed-fastfood -n "$ns" -o 'jsonpath={.status.conditions[?(@.type=="Failed")].status}')"
 if [[ "$seed_failed" == True ]]; then
