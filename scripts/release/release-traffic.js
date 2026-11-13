@@ -89,6 +89,8 @@ export function setup() {
   if (res.status !== 200) {
     throw new Error(`could not log in as ${EMAIL}: got ${res.status}`);
   }
+  // The test traffic starts now. handleSummary gets this back as setup_data.
+  return { trafficStartedAt: Math.floor(Date.now() / 1000) };
 }
 
 // One user's cart journey. Logging in on about half the journeys keeps login near 10% of requests.
@@ -125,9 +127,10 @@ export function handleSummary(summary) {
   const m = summary.metrics;
   const value = (name, field) => (m[name] ? m[name].values[field] || 0 : 0);
   const requests = value('http_reqs', 'count');
-  // Lets the gate check the run covered its whole Prometheus window. The pod clock is the cluster's, like Prometheus's.
+  // Lets the gate check the traffic covered its whole Prometheus window. The pod clock is the cluster's, like
+  // Prometheus's. The start comes from setup, because k6's own run time also counts setup (up to 55 s of login).
   const endedAt = Math.floor(Date.now() / 1000);
-  const seconds = Math.round(summary.state.testRunDurationMs / 1000);
+  const startedAt = (summary.setup_data || {}).trafficStartedAt || null;
   const result = {
     component: COMPONENT,
     namespace: NAMESPACE,
@@ -139,8 +142,8 @@ export function handleSummary(summary) {
     // Journeys k6 couldn't start because every virtual user was busy, so the target was too slow
     dropped_iterations: value('dropped_iterations', 'count'),
     p95_ms: value('http_req_duration', 'p(95)'),
-    seconds,
-    started_at: endedAt - seconds,
+    seconds: startedAt ? endedAt - startedAt : null,
+    started_at: startedAt,
     ended_at: endedAt,
     passed: requests > 0 && !Object.values((m.release_request_failed || {}).thresholds || {}).some((t) => !t.ok),
   };
