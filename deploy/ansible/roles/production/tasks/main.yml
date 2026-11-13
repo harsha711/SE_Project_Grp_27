@@ -6,9 +6,10 @@
       hostvars[db_host].mongo_bind_ip }}:27017/howl2go?authSource=admin
   no_log: true
 
+# The name tells an existing Secret apart from one without MONGODB_URI, which must be patched, not created.
 - name: Read the database URI in the production Secret
   ansible.builtin.command:
-    argv: [/usr/local/bin/k3s, kubectl, get, secret, backend-secrets, '-n', production, '--ignore-not-found', '-o', 'jsonpath={.data.MONGODB_URI}']
+    argv: [/usr/local/bin/k3s, kubectl, get, secret, backend-secrets, '-n', production, '--ignore-not-found', '-o', 'jsonpath={.metadata.name} {.data.MONGODB_URI}']
   register: production_secret
   changed_when: false
   no_log: true
@@ -39,7 +40,7 @@
   ansible.builtin.command:
     argv: [/usr/local/bin/k3s, kubectl, patch, secret, backend-secrets, '-n', production, '--type', merge, '--patch-file', /dev/stdin]
     stdin: "{{ {'stringData': {'MONGODB_URI': production_mongo_uri}} | to_json }}"
-  when: production_secret.stdout != '' and production_secret.stdout | b64decode != production_mongo_uri
+  when: production_secret.stdout != '' and (production_secret.stdout.split(' ') + [''])[1] | b64decode != production_mongo_uri
   register: production_uri
   no_log: true
 
