@@ -245,3 +245,32 @@ Checked after the first run:
 - The password and URI do not appear in either run's output.
 
 Not tested: a connection from a VCL address outside the node list, since no such host was available, and a run against a blank `db` reservation.
+
+### VCL results, 2026-11-13, joining and losing an agent
+
+Revision `a3c0270` ran against a server provisioned earlier that day and a second Ubuntu 24.04.5 reservation joining as an agent.
+
+| Run | Elapsed | Recap (server / agent) | Interpretation |
+| --- | --- | --- | --- |
+| Agent joins | 424.46 s | `changed=8` / `changed=16`, both `failed=0` | The agent joined on its private IP and the run waited for both inventory nodes by name; both staging pods were scheduled on the agent |
+| Agent stopped, server-only inventory | 300.81 s | `changed=2`, `failed=0` | The run passed with the old agent NotReady; the firewall node list dropped the agent. `deploy.sh` waited until the pods on the lost node were evicted and replaced on the server |
+
+Deleting the stale node afterwards with `sudo k3s kubectl delete node` removed its two Terminating pods within a minute.
+
+### VCL results, 2026-11-13, blank database host
+
+Two blank Ubuntu 24.04.5 reservations ran revision `f390278`, and the last three runs a docs-only commit after it: one in `server` and one in `db`, with no agent.
+
+| Run | Elapsed | Recap (db / server) | Interpretation |
+| --- | --- | --- | --- |
+| First run | 1148.56 s | `changed=10` / `changed=22`, both `failed=0` | K3s installed, images built, `mongo:4.4` pulled on a host without it, production created on the blue slots and seeded |
+| Same revision, repeated | 194.98 s | `changed=0` on both, `failed=0` | Idempotency confirmed |
+| `MONGODB_URI` removed from the production Secret | 107.89 s | `changed=0` / `changed=2`, both `failed=0` | The Secret was patched, not created, and the backend slots restarted; the key is back |
+| Idle `backend-green` set to a missing image | 104.52 s | `changed=0` on both, `failed=0` | The run waited only for the live blue slots while green was in `ImagePullBackOff`; green was rolled back afterwards |
+| `mongo:4.4` removed from the `db` host and Docker Hub blocked in its `/etc/hosts` | 333.49 s | `changed=0` / `changed=6`, both `failed=0` | The running container already matched, so nothing was pulled; the server rebuilt its images for a docs-only commit |
+| Same, with `-e mongo_image=mongo:4.4.29` | 87.46 s | `failed=1` on `db` | The pull failed in "Start MongoDB" and the run stopped before production; the container kept its ID, start time and `mongo:4.4` image |
+| Docker Hub unblocked, container stopped | 110.75 s | `changed=1` / `changed=0`, both `failed=0` | `mongo:4.4` was pulled and the container replaced; production's seed was skipped because the volume still held the menu |
+
+The node wait found the single server node by name, and the database password appears in none of these runs' output.
+
+Not tested: an agent node together with a `db` host; the agent runs are recorded above.
