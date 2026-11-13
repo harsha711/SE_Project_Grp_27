@@ -54,7 +54,7 @@ If a previous seed Job has failed, deployment stops immediately with recovery in
 
 ## Recovery and readiness checks
 
-Two checks show that Kubernetes keeps staging serving when a pod disappears or a new pod never becomes ready. Run each one with traffic going: on the node, request the backend's `/api/health/ready` through the `backend` Service's cluster IP and the frontend through the ingress (`-H 'Host: staging.howl2go.test'`) every 0.2 s, and count responses that aren't 200.
+Two checks show that Kubernetes keeps staging serving when a pod disappears or a new pod never becomes ready. Run each one with traffic going: on the node, run test rounds in a loop. Each round requests the backend's `/api/health/ready` through the `backend` Service's cluster IP, then the frontend through the ingress (`-H 'Host: staging.howl2go.test'`), then sleeps 0.2 s. Count responses that aren't 200. Request time adds to the sleep, so a round takes longer than 0.2 s.
 
 **Pod deletion.** Delete one backend and one frontend pod, then wait for both Deployments to return to 2/2 ready:
 
@@ -76,12 +76,12 @@ The default rolling update adds one new pod and removes no old pod until the new
 
 Single-node K3s `v1.37.2+k3s1` on Ubuntu 24.04 (4 CPUs, 8 GB), provisioned by the Ansible playbook at `324219f`, 2 backend and 2 frontend replicas.
 
-| Check | Result | Probes | Non-200 |
+| Check | Result | Test rounds | Non-200 responses |
 | --- | --- | --- | --- |
 | Pod deletion | Both replacement pods ready, Deployments back to 2/2 in 6 s | 249 over 60 s | 0 |
 | Failed readiness | New pod stayed `0/1`, event `Readiness probe failed: HTTP probe failed with statuscode: 404`; Deployment showed 2 available, 1 updated; `rollout status` timed out after 60 s; `rollout undo` removed the pod | 506 over 120 s | 0 |
 
-The probes cover readiness and the home page, not logins or searches. All pods share one node, so these checks don't cover losing a node.
+The test requests cover readiness and the home page, not logins or searches. All pods share one node, so these checks don't cover losing a node.
 
 ## Local script checks
 
