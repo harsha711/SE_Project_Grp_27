@@ -245,3 +245,14 @@ Checked after the first run:
 - The password and URI do not appear in either run's output.
 
 Not tested: a connection from a VCL address outside the node list, since no such host was available, and a run against a blank `db` reservation.
+
+### VCL results, 2026-11-13, joining and losing an agent
+
+Revision `a3c0270` ran against a server provisioned earlier that day and a second Ubuntu 24.04.5 reservation joining as an agent.
+
+| Run | Elapsed | Recap (server / agent) | Interpretation |
+| --- | --- | --- | --- |
+| Agent joins | 424.46 s | `changed=8` / `changed=16`, both `failed=0` | The agent joined on its private IP and the run waited for both inventory nodes by name; both staging pods were scheduled on the agent |
+| Agent stopped, server-only inventory | 300.81 s | `changed=2`, `failed=0` | The run passed with the old agent NotReady; the firewall node list dropped the agent. `deploy.sh` waited until the pods on the lost node were evicted and replaced on the server |
+
+Deleting the stale node afterwards with `sudo k3s kubectl delete node` removed its two Terminating pods within a minute.
