@@ -14,9 +14,9 @@ This creates a cluster named `howl2go` (or `$CLUSTER`), builds both images as `:
 
 or add `127.0.0.1 staging.howl2go.test` to `/etc/hosts` and browse to `http://staging.howl2go.test:8080`.
 
-Re-running `k3d-up.sh` with the same tag rebuilds and re-imports the images, but pods already running keep the old image. Use a new tag, such as the commit, to roll them to the new build:
+Re-running `k3d-up.sh` with the same tag rebuilds and re-imports the images, but pods already running keep the old image. Use a new tag, such as the full commit SHA that the Ansible playbook also uses, to roll them to the new build:
 
-    IMAGE_TAG="$(git rev-parse --short HEAD)" deploy/local/k3d-up.sh
+    IMAGE_TAG="$(git rev-parse HEAD)" deploy/local/k3d-up.sh
 
 or restart them to pick up a rebuilt `:dev`:
 
