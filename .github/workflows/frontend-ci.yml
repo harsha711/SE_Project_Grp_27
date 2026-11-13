@@ -33,7 +33,7 @@ jobs:
         steps:
             # 1. Get the code from your repository
             - name: Check out code
-              uses: actions/checkout@v4
+              uses: actions/checkout@v7
 
             # 2. Set up the Node.js environment
             - name: Set up Node.js

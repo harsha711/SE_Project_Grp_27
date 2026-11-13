@@ -9,7 +9,7 @@ Each one is judged over a 5 minute window. VCL environments are short-lived, so 
 | Component | What's measured | SLI | SLO | Baseline |
 | --------- | --------------- | --- | --- | -------- |
 | Backend, core routes | `/api/users/*`, `/api/cart/*` | Availability | At least 99% | 100% |
-| Backend, core routes | `/api/users/*`, `/api/cart/*` | p95 latency | Under 300 ms | 180 ms |
+| Backend, core routes | `/api/users/*`, `/api/cart/*` | p95 latency | Under 300 ms | 169 ms |
 | Frontend | Traefik, per Service | Availability | At least 99% | 100% |
 | Frontend | Traefik, per Service | p95 latency | Under 500 ms | Under 50 ms |
 
@@ -45,30 +45,30 @@ The rules look back 5 minutes. Running test traffic for at least that long befor
 
 ## Baselines
 
-Measured on a local k3d cluster with one replica per slot, over 5 minutes of steady traffic and no failures.
+Measured on a local k3d cluster with one replica per slot, on the live slot. `scripts/release/synthetic-traffic.sh` sent 330 seconds of backend traffic, and the SLIs were read straight after, so the 5 minute window only held those requests. Frontend traffic was then sent and read the same way. The two ran one after the other because the frontend's login flow also reaches the backend. No requests failed.
 
-| Measured | Backend blue | Backend green | Frontend live | Frontend preview |
-| -------- | ------------ | ------------- | ------------- | ---------------- |
-| Requests per second | 4.5 | 4.5 | 3.3 | 3.3 |
-| Requests in 5 minutes | 1357 | 1356 | 990 | 990 |
-| Error ratio | 0 | 0 | 0 | 0 |
-| p95 | 180 ms | 180 ms | Under 50 ms | Under 50 ms |
+| Measured | Backend | Frontend |
+| -------- | ------- | -------- |
+| Requests per second | 4.6 | 4.3 |
+| Requests in 5 minutes | 1380 | 1299 |
+| Error ratio | 0 | 0 |
+| p95 | 169 ms | Under 50 ms |
 
-Backend p95 per route:
+Backend latency per route:
 
 | Route | p50 | p95 |
 | ----- | --- | --- |
-| `/api/users/login` | 180 ms | 267 ms |
+| `/api/users/login` | 175 ms | 243 ms |
 | `/api/users/profile` | Under 50 ms | Under 50 ms |
-| `/api/cart` | Under 50 ms | Under 50 ms |
+| `/api/cart`, `/api/cart/items`, `/api/cart/items/:foodItemId` | Under 50 ms | Under 50 ms |
 
-Traffic was 80% cart, 10% login and 10% profile. Frontend traffic only requested the home page.
+Backend traffic was a cart journey per test user (view, add, update, remove, profile), with login about 9% of requests. Frontend traffic requested six pages and a small login flow, which also sent about 0.1 logins a second to the live backend.
 
 ## Limits
 
 - **Latency is estimated from buckets.** "Under 50 ms" is as precise as it gets, because the smallest bucket is 50 ms. Prometheus reports about 47.5 ms when every request lands in that bucket.
-- **Core p95 depends on the traffic mix.** Login is the slow route because of password hashing, so more logins push core p95 towards login's 267 ms, close to the 300 ms SLO.
-- **Frontend latency includes the backend** for routes the frontend forwards, and Traefik can't separate them by path. Test traffic should stick to pages, or LLM calls would break the 500 ms SLO.
+- **Core p95 depends on the traffic mix.** Login is the slow route because of password hashing, so more logins push core p95 towards login's 243 ms, close to the 300 ms SLO.
+- **Frontend latency includes the backend** for routes the frontend forwards, and Traefik can't separate them by path. Test traffic sticks to pages and a small login flow. LLM routes are left out, or their calls would break the 500 ms SLO.
 - **Traefik doesn't count its own 503s** when a Service has no pods, so the frontend SLI can't catch that alone.
 - **A local cluster isn't VCL.** These baselines have to be measured again there, and the SLOs reviewed against the new numbers.
 
