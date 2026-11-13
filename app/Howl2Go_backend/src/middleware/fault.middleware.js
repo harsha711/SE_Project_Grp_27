@@ -24,6 +24,7 @@ const isWholeNumber = (n) => Number.isInteger(n) && n >= 0;
 export const createFaultInjection = (settings, { random = Math.random, now = Date.now } = {}) => {
   const errorRate = parseSetting('FAULT_ERROR_RATE', settings.errorRate, (n) => n >= 0 && n <= 1, 'a number from 0 to 1');
   // Capped at a minute: longer than any check needs, and far below setTimeout's limit
+  // nosemgrep: eval_nodejs -- settings come from FAULT_LATENCY_MS in env.js, not from a request
   const latencyMs = parseSetting(
     'FAULT_LATENCY_MS',
     settings.latencyMs,
