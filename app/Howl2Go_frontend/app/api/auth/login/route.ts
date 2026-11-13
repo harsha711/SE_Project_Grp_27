@@ -1,5 +1,6 @@
 
 import { cookies } from "next/headers";
+import { authCookieOptions, ACCESS_TOKEN_MAX_AGE, REFRESH_TOKEN_MAX_AGE } from "@/lib/authCookies";
 
 export async function POST(req: Request) {
   const { email, password } = await req.json();
@@ -19,20 +20,8 @@ export async function POST(req: Request) {
 
   // Store tokens in httpOnly cookies
   const cookieStore = await cookies();
-  cookieStore.set("accessToken", accessToken, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 7 // 7 days
-  });
-  cookieStore.set("refreshToken", refreshToken, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 30 // 30 days
-  });
+  cookieStore.set("accessToken", accessToken, authCookieOptions(req, ACCESS_TOKEN_MAX_AGE));
+  cookieStore.set("refreshToken", refreshToken, authCookieOptions(req, REFRESH_TOKEN_MAX_AGE));
 
   return Response.json({ success: true });
 }
