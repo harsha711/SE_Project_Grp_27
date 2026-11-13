@@ -37,12 +37,17 @@ elif args[:3] == ['get', 'job', 'seed-fastfood']:
         print('True')
 elif args[:1] == ['create'] and args[-2:] == ['-f', '-']:
     pathlib.Path(os.environ['MANIFEST']).write_text(sys.stdin.read())
+elif args[:2] == ['label', '--local']:
+    # Pass the YAML through with the requested labels so the test can see what reaches apply.
+    sys.stdout.write(sys.stdin.read() + '# labels: ' + ' '.join(args[6:]) + '\\n')
 elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
-    sys.stdin.read()
+    with open(os.environ['APPLIED'], 'a') as applied:
+        applied.write(sys.stdin.read())
 ''')
         kubectl.chmod(0o700)
         self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
                         CALLS=str(self.calls), MANIFEST=str(self.manifest),
+                        APPLIED=str(self.root / "applied"),
                         EXISTING_SECRET="false", EXISTING_JOB="false",
                         FAILED_JOB="false", SECRET_ERROR="false", GROQ_API_KEY="")
 
@@ -84,6 +89,7 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
         for existing in ('false', 'true'):
             with self.subTest(existing_secret=existing):
                 self.calls.unlink(missing_ok=True)
+                (self.root / 'applied').unlink(missing_ok=True)
                 self.env['EXISTING_SECRET'] = existing
                 result = self.run_deploy()
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -94,6 +100,8 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
                 self.assertIn(['label', '--local', '-f', '-', '-o', 'yaml',
                                'app.kubernetes.io/name=howl2go', 'app.kubernetes.io/component=seed'],
                               labels)
+                self.assertIn('# labels: app.kubernetes.io/name=howl2go app.kubernetes.io/component=seed',
+                              (self.root / 'applied').read_text())
 
     def test_failed_job_exits_before_waiting_and_preserves_diagnostics(self):
         self.env.update(EXISTING_SECRET='true', EXISTING_JOB='true', FAILED_JOB='true')
