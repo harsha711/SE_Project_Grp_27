@@ -105,11 +105,25 @@
   register: mongo_container
   changed_when: "'MONGO_STARTED' in mongo_container.stdout"
 
-- name: Wait for MongoDB to accept connections
+# The data volume keeps the password it was created with. Logging in, not just pinging, catches a lost or edited
+# mongo.env here, before the production play copies that password over the working one in backend-secrets.
+- name: Wait for MongoDB to accept the root credentials
   ansible.builtin.command:
-    argv: [docker, exec, howl2go-mongo, mongo, '--quiet', '--norc', '--eval', 'db.adminCommand({ping: 1}).ok']
-  register: mongo_ping
+    argv: [docker, exec, '-i', howl2go-mongo, mongo, '--quiet', '--norc']
+    stdin: |
+      if (!db.getSiblingDB('admin').auth({{ mongo_user | to_json }}, {{ mongo_password | to_json }})) quit(3);
+      print('AUTH_OK');
+  register: mongo_auth
   changed_when: false
+  failed_when: false
   retries: 24
   delay: 5
-  until: mongo_ping.rc == 0 and mongo_ping.stdout | trim == '1'
+  until: mongo_auth.rc == 0 and 'AUTH_OK' in mongo_auth.stdout
+  no_log: true
+
+- name: Require MongoDB to accept the root credentials
+  ansible.builtin.assert:
+    that: mongo_auth.rc == 0 and 'AUTH_OK' in mongo_auth.stdout
+    fail_msg: >-
+      MongoDB is not up or rejects the password in {{ mongo_dir }}/mongo.env. If the file was lost or edited, restore
+      the password from MONGODB_URI in the production backend-secrets; the data volume still expects it.
