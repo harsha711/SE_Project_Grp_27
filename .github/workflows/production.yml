@@ -1,0 +1,125 @@
+name: Production release
+# Merging a release branch into main deploys it. Each component whose code changed since the version that's
+# live goes through scripts/release/release.sh: blue/green with test traffic, the SLO gate and automatic
+# rollback. CI ran lint and tests on the release PR, and runs them again on this push.
+on:
+    push:
+        branches: [main]
+    # Runs the same release again, for example after a rollback once the cause is fixed elsewhere
+    workflow_dispatch:
+concurrency:
+    # One release at a time. A release is never cancelled by a newer push, which waits instead. GitHub keeps one
+    # waiting run, so with several pushes only the newest waits, and it holds the changes of the ones before it.
+    group: production-release
+    cancel-in-progress: false
+permissions:
+    contents: read
+defaults:
+    run:
+        # Sets pipefail, so a script that fails before a pipe stops the step
+        shell: bash
+jobs:
+    plan:
+        # Only main is released, also when the workflow is started by hand. The repository variable
+        # PRODUCTION_RELEASES turns releases on once the deploy runner exists (app/docs/RELEASE.md); until then
+        # the run is skipped instead of waiting for a runner that isn't there.
+        if: github.ref == 'refs/heads/main' && vars.PRODUCTION_RELEASES == 'on'
+        # The cluster's own runner: the only machine that reaches its Kubernetes API. It's registered with
+        # this label alone, so the CI workflows' self-hosted jobs, pull requests included, never land on it.
+        runs-on: deploy
+        timeout-minutes: 10
+        permissions:
+            contents: read
+            # release-version.sh asks which pull request brought the commit in
+            pull-requests: read
+        outputs:
+            version: ${{ steps.plan.outputs.version }}
+            components: ${{ steps.plan.outputs.components }}
+        steps:
+            - name: Check out code
+              uses: actions/checkout@v7
+              with:
+                  # changed-components.sh compares with the commit that's live, which can be any earlier one
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Work out the version and what changed
+              id: plan
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+              run: |
+                  version="$(scripts/release/release-version.sh "$GITHUB_SHA")"
+                  components="$(scripts/release/changed-components.sh production "$GITHUB_SHA" | paste -sd ' ' -)"
+                  echo "version=$version" >> "$GITHUB_OUTPUT"
+                  echo "components=$components" >> "$GITHUB_OUTPUT"
+                  echo "Version $version. To release: ${components:-nothing, no app code changed}" >> "$GITHUB_STEP_SUMMARY"
+
+    build:
+        needs: plan
+        if: needs.plan.outputs.components != ''
+        # The CI runner, which has Docker
+        runs-on: self-hosted
+        timeout-minutes: 30
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - name: Check out code
+              uses: actions/checkout@v7
+              with:
+                  persist-credentials: false
+            - name: Log in to GHCR
+              env:
+                  TOKEN: ${{ github.token }}
+                  ACTOR: ${{ github.actor }}
+              run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+            - name: Build and push images
+              env:
+                  OWNER: ${{ github.repository_owner }}
+              run: scripts/release/build-images.sh "ghcr.io/${OWNER,,}" "$GITHUB_SHA"
+            - name: Log out of GHCR
+              if: always()
+              run: docker logout ghcr.io
+
+    release:
+        needs: [plan, build]
+        if: needs.plan.outputs.components != ''
+        runs-on: deploy
+        # Each component takes about 15 minutes, twice that with a retry
+        timeout-minutes: 90
+        env:
+            OUT_DIR: out
+            FOOD_ITEM_ID: ${{ vars.FOOD_ITEM_ID }}
+        steps:
+            - name: Check out code
+              uses: actions/checkout@v7
+              with:
+                  # release.sh checks that the release doesn't go back to an older commit than the live one
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Refresh the image pull secret
+              env:
+                  REGISTRY_USER: ${{ secrets.GHCR_PULL_USER }}
+                  REGISTRY_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+              run: |
+                  if [ -z "$REGISTRY_USER" ] || [ -z "$REGISTRY_TOKEN" ]; then
+                    echo "::warning::GHCR_PULL_USER or GHCR_PULL_TOKEN isn't set, so slots can only run images already on the node"
+                  else
+                    scripts/release/pull-secret.sh production
+                  fi
+            # Backend first: the frontend calls it. A component that isn't released stops the job.
+            - name: Release
+              env:
+                  VERSION: ${{ needs.plan.outputs.version }}
+                  COMPONENTS: ${{ needs.plan.outputs.components }}
+                  OWNER: ${{ github.repository_owner }}
+              run: |
+                  for component in $COMPONENTS; do
+                    scripts/release/release.sh "$component" "ghcr.io/${OWNER,,}/howl2go-$component:$GITHUB_SHA" "$VERSION" production
+                  done
+            - name: Keep the release results
+              if: always()
+              uses: actions/upload-artifact@v7
+              with:
+                  name: release-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: out/
+                  if-no-files-found: ignore
