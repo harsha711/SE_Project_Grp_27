@@ -65,6 +65,26 @@ class MongoScriptTests(unittest.TestCase):
                                               "delete rule ip filter INPUT handle 45"])
         self.assertEqual(len(self.applied()), 3)
 
+    def test_firewall_removes_a_stale_rule_next_to_the_current_one(self):
+        self.rules.write_text('... accept comment "howl2go-mongo 10.40.131.29,10.40.131.81" # handle 9\n'
+                              '... accept comment "howl2go-mongo 10.40.131.29,10.40.131.15" # handle 10\n'
+                              '... accept comment "vcl-mongo 10.40.131.15" # handle 11\n')
+        result = self.run_script("firewall.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("FIREWALL_UPDATED", result.stdout)
+        self.assertEqual(self.applied(), [
+            "delete rule ip filter INPUT handle 9",
+            "delete rule ip filter INPUT handle 10",
+            'insert rule ip filter INPUT ip saddr { 10.40.131.29,10.40.131.81 } tcp dport 27017 '
+            'accept comment "howl2go-mongo 10.40.131.29,10.40.131.81"'])
+
+    def test_firewall_leaves_other_tags_that_share_the_prefix(self):
+        self.rules.write_text('... accept comment "howl2go-mongo 10.40.131.29,10.40.131.81" # handle 9\n'
+                              '... accept comment "howl2go-mongodb-backup 10.40.131.15" # handle 12\n')
+        result = self.run_script("firewall.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("FIREWALL_UPDATED", result.stdout)
+
     def test_firewall_rejects_invalid_peers(self):
         for peers in ("", "10.40.131.29 } accept", "10.40.131.29,"):
             with self.subTest(peers=peers):
