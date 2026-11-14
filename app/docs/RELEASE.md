@@ -1,0 +1,67 @@
+# Releasing to production
+
+Production runs each component in two slots, blue and green (see `deploy/production/README.md`). A release puts the new version in the idle slot, tests it there with synthetic traffic and the SLO gate, moves users to it, checks it again while it's live and moves users back if that check fails. The scripts are in `scripts/release/`, and their README explains each one.
+
+## From a feature to production
+
+1.  Feature branches go into `dev` through pull requests, where CI runs lint, tests and Semgrep (see [CI.md](CI.md)).
+2.  A release starts as a branch from `dev` named `release/vX.Y.Z`. Fixes found while testing it go onto that branch.
+3.  The release branch goes into `main` through a pull request. CI runs the lint and test gates on that pull request, and again on the push to `main`.
+4.  Merging into `main` starts `.github/workflows/production.yml`, which releases every component whose code changed (below).
+5.  Once the release has gone live (the production run below passed), `main` goes back into `dev` through a pull request and the release is published with `gh release create vX.Y.Z --target main --generate-notes`.
+
+A hotfix branches from `main`, goes into `main` through a pull request, which releases it the same way, and then into `dev`.
+
+Staging is the `staging` namespace on the same cluster, with its own frontend, backend and MongoDB. It's deployed by the Ansible playbook (`deploy/ansible/README.md`) from the commit it's run at, and it's where a release candidate is tested before it goes to `main`.
+
+The preview a release goes through is something else: it's the idle slot in `production`, with production's configuration and database, which only the release's test traffic reaches. Staging shows the code works; the preview shows this deployment works in production before users are moved to it.
+
+## What production.yml does
+
+| Job | Runs on | Does |
+| --- | --- | --- |
+| `plan` | the cluster's runner (`deploy`) | Works out the version with `release-version.sh` and the components to release with `changed-components.sh` |
+| `build` | the CI runner | Builds both images for the commit with `build-images.sh` and pushes them to GHCR. Skipped when nothing needs releasing |
+| `release` | the cluster's runner (`deploy`) | Refreshes the image pull secret, then runs `release.sh` for the backend and then the frontend. It stops after a component that isn't released, and keeps `out/` (results, gate verdicts, logs of a rejected slot) as an artifact |
+
+The version is `X.Y.Z-<short sha>` when the commit came from a merged `release/vX.Y.Z` branch, and the short sha otherwise. Only one release runs at a time. A newer push waits for the running one instead of cancelling it. GitHub keeps one waiting run, so after several pushes only the newest waits, and it holds the changes of the ones before it. A run on `main` can be started again by hand from the Actions tab.
+
+The deploy jobs need a self-hosted runner on the machine that runs K3s: the CI runner can't reach the cluster's API. A runner only connects out to GitHub, so nothing has to be opened on that machine. It runs releases with the cluster's kubeconfig, so it must never run pull-request code. Register it with `--no-default-labels --labels deploy`: without the default `self-hosted` label, the CI workflows' jobs can't land on it, and only this workflow's `runs-on: deploy` jobs do. Until one is registered, leave `PRODUCTION_RELEASES` off (below) and run a release by hand on the cluster's machine with the same scripts:
+
+    git checkout <commit>
+    version="$(scripts/release/release-version.sh)"
+    scripts/release/changed-components.sh production
+    FOOD_ITEM_ID=<id> scripts/release/release.sh backend ghcr.io/<owner>/howl2go-backend:<full sha> "$version" production
+
+The workflow also needs:
+
+| Setting | Kind | Used for |
+| --- | --- | --- |
+| `PRODUCTION_RELEASES` | repository variable | `on` lets a push to `main` release (see below). Anything else, or not set, skips the run |
+| `FOOD_ITEM_ID` | repository variable | The menu item the backend's test traffic puts in its cart. Any item in production's database |
+| `GHCR_PULL_USER`, `GHCR_PULL_TOKEN` | repository secrets | A login with `read:packages`, stored in the `ghcr-pull` Secret so the slots can pull the private images. Without them the workflow warns, and only images already on the node can run |
+
+The gate reads Prometheus, so the monitoring stack (`monitoring/install.sh`) has to be installed on the cluster first.
+
+### Turning releases on and off
+
+`PRODUCTION_RELEASES` is a switch for the whole workflow. While it isn't `on`, a push to `main` shows the release run as skipped, and nothing is built or deployed.
+
+-   Turn it on (Settings, Secrets and variables, Actions, Variables) once the cluster has a runner labelled `deploy`, `FOOD_ITEM_ID` is set and the monitoring stack is installed. From then on every merge into `main` is released.
+-   Turn it off when the cluster is gone, for example when the VCL reservation has expired and the runner with it. Otherwise a merge into `main` waits for a runner that no longer exists, holds the release queue, and fails after a day.
+-   Releases by hand with the scripts work either way.
+
+## Going back
+
+| Situation | What to do |
+| --- | --- |
+| A release is misbehaving after it finished | `scripts/release/rollback.sh <component> production`. The previous slot is still running, so users move back in seconds |
+| A release is still running | Nothing: its live check rolls back on its own. Cancelling the workflow rolls back if users were already switched, and otherwise retires the candidate |
+| A release was rejected or rolled back | Users stay on the previous version, but `main` holds the change that failed, so the next release would carry it too. When the cause is clear and the fix small, fix it forward with a hotfix branch into `main`. When it isn't, revert the merge (`git revert -m 1 <merge commit>`) through a pull request and fix it on a normal branch afterwards. Either one is released through the same checks |
+| A change has to be undone for good | `git revert` it on a hotfix branch and release that. Versions only move forward: `release.sh` refuses a version older than the live one, and every release passes the same checks |
+
+## Limits
+
+-   A component takes about 15 minutes to release, twice that when a check runs again. Releasing both takes up to an hour.
+-   Each release writes to production's database as one test account (`k6-release@example.com`): its sessions, which expire after 24 hours, and its carts, which expire after 7 days. The account itself stays for the next release. See the test traffic section of `scripts/release/README.md`.
+-   The VCL reservations that host the cluster are temporary. When one expires, the playbook and `monitoring/install.sh` set everything up again on a new one, and the runner has to be registered there again.
