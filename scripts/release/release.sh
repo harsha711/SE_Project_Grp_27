@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# Releases one component with blue/green: deploys the new version to the idle slot, tests it with
+# synthetic traffic and the SLO gate, switches users to it, checks it again while it's live and rolls
+# back if that fails. Users always end up on a slot that passed its checks.
+# Usage: release.sh <backend|frontend> <image> <version> <namespace>
+# Backend releases need FOOD_ITEM_ID (see synthetic-traffic.sh). TRAFFIC_SECONDS sets each test run (default 360).
+# A version older than the live one is refused: going back is done with rollback.sh or a revert.
+# Exit 0 if the version is live (or already was), 1 if it was not released.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+source "$here/helpers.sh"
+
+# Everything is checked before the lock or the cluster is touched
+[ "$#" -eq 4 ] || fail "usage: release.sh <backend|frontend> <image> <version> <namespace>"
+component="$1"
+image="$2"
+version="$3"
+namespace="$4"
+require_component "$component"
+[[ "$namespace" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || fail "namespace required, got '$namespace'"
+seconds="${TRAFFIC_SECONDS:-360}"
+# The gate needs the traffic to have covered its 5 minute window plus 30 seconds
+if ! [[ "$seconds" =~ ^[0-9]+$ ]] || (( seconds < 330 || seconds > 3600 )); then
+  fail "TRAFFIC_SECONDS must be a whole number from 330 to 3600, got '$seconds'"
+fi
+if [ "$component" = backend ]; then
+  [[ "${FOOD_ITEM_ID:-}" =~ ^[0-9a-fA-F]{24}$ ]] \
+    || fail "set FOOD_ITEM_ID to the id of an existing food item for the backend's test traffic, got '${FOOD_ITEM_ID:-}'"
+fi
+out_dir="${OUT_DIR:-out}"
+export OUT_DIR="$out_dir"
+summary_file="$out_dir/release-$component.json"
+mkdir -p -- "$out_dir"
+
+started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+stage=start
+result=error
+reason="stopped before the release finished"
+preview_gate=skipped
+live_gate=skipped
+live=""
+live_version=""
+candidate=""
+have_lock=false
+keep_lock=false
+
+# Records the reason, so the result file says why the release stopped
+stop() {
+  reason="$1"
+  fail "$1"
+}
+
+# Writes the outcome as JSON, and as a table in the GitHub job summary when there is one
+write_summary() {
+  local ended_at text
+  ended_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  text="${reason//\\/\\\\}"
+  text="${text//\"/\\\"}"
+  text="${text//$'\n'/ }"
+  printf '{"component":"%s","namespace":"%s","version":"%s","image":"%s","previous_slot":"%s","previous_version":"%s","candidate_slot":"%s","result":"%s","reason":"%s","preview_gate":"%s","live_gate":"%s","started_at":"%s","ended_at":"%s","seconds":%s}\n' \
+    "$component" "$namespace" "$version" "$image" "$live" "$live_version" "$candidate" "$result" "$text" \
+    "$preview_gate" "$live_gate" "$started_at" "$ended_at" "$SECONDS" > "$summary_file"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+      echo "### $component $version: $result"
+      echo
+      echo "| | |"
+      echo "| --- | --- |"
+      echo "| Reason | ${reason//$'\n'/ } |"
+      echo "| Was live | $live ($live_version) |"
+      echo "| Candidate slot | $candidate |"
+      echo "| Preview gate | $preview_gate |"
+      echo "| Live gate | $live_gate |"
+      echo "| Took | ${SECONDS}s |"
+      echo
+    } >> "$GITHUB_STEP_SUMMARY"
+  fi
+}
+
+# Keeps a rejected slot's logs, then frees its resources. It holds the candidate, not the rollback copy.
+retire_candidate() {
+  local logs="$out_dir/logs-$component-$candidate.txt"
+  # The slot was worked out at the start, and switch-slot.sh or rollback.sh could have been run by hand since
+  if [ "$(active_slot "$component" "$namespace" 2>/dev/null)" = "$candidate" ]; then
+    log "users are on $component-$candidate now, so it is left running"
+    return
+  fi
+  { kubectl get pods -n "$namespace" -l "app.kubernetes.io/component=$component,slot=$candidate" -o wide
+    kubectl logs -n "$namespace" -l "app.kubernetes.io/component=$component,slot=$candidate" --all-containers --prefix --tail=-1
+  } > "$logs" 2>&1 || log "could not save every log of $component-$candidate, see $logs"
+  kubectl scale deployment "$component-$candidate" -n "$namespace" --replicas=0 >/dev/null \
+    || log "could not scale $component-$candidate to 0"
+  log "saved $component-$candidate's logs to $logs and scaled it to 0"
+}
+
+# Runs on every exit. Users who were switched to an unconfirmed version go back, and a candidate that
+# didn't finish its checks is retired so nobody switches to it by hand.
+finish() {
+  local code=$?
+  # A second signal (a cancelled workflow sends SIGINT, then SIGTERM) must not cut the rollback short
+  trap '' INT TERM
+  trap - EXIT
+  if [ "$stage" = switching ] && [ "$(active_slot "$component" "$namespace" 2>/dev/null)" = "$candidate" ]; then
+    stage=switched
+  fi
+  if [ "$stage" = switched ]; then
+    log "the new version wasn't confirmed while live, rolling back"
+    if bash "$here/rollback.sh" "$component" "$namespace"; then
+      result=rolled_back
+      retire_candidate
+    else
+      result=error
+      reason="$reason; the rollback failed too, check which slot $component points at"
+      keep_lock=true
+    fi
+    code=1
+  elif [ "$stage" = deploying ] || [ "$stage" = preview ] || [ "$stage" = switching ]; then
+    # Only a slot that already carries the new version is retired; otherwise it still holds the rollback copy
+    if [ "$(slot_version "$component" "$candidate" "$namespace" 2>/dev/null)" = "$version" ]; then
+      retire_candidate
+    fi
+  fi
+  if [ "$have_lock" = true ]; then
+    write_summary || log "could not write $summary_file"
+    if [ "$keep_lock" = true ]; then
+      log "the release lock stays, so no release starts before someone checks $component. Then: kubectl delete configmap release-lock -n $namespace"
+    else
+      kubectl delete configmap release-lock -n "$namespace" --ignore-not-found >/dev/null \
+        || log "could not remove the release lock. Remove it before the next release: kubectl delete configmap release-lock -n $namespace"
+    fi
+  fi
+  exit "$code"
+}
+trap finish EXIT
+trap 'reason="interrupted"; exit 1' INT TERM
+
+# Test traffic then the gate for one target. Exit 2 from either means nothing was measured,
+# so the pair runs once more. Prints passed, failed or inconclusive.
+check() {
+  local target="$1" attempt rc
+  for attempt in 1 2; do
+    rc=0
+    # A verdict from an earlier gate run must never be kept as this target's
+    rm -f -- "$out_dir/gate-$component.json" "$out_dir/gate-$component-$target.json"
+    bash "$here/synthetic-traffic.sh" "$component" "$namespace" "$target" "$seconds" >&2 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      bash "$here/slo-gate.sh" "$component" "$namespace" "$target" >&2 || rc=$?
+      cp -f -- "$out_dir/gate-$component.json" "$out_dir/gate-$component-$target.json" 2>/dev/null || true
+    fi
+    case "$rc" in
+      0) echo passed; return ;;
+      2) [ "$attempt" = 2 ] || log "the $target check couldn't measure anything, running it once more" >&2 ;;
+      *) echo failed; return ;;
+    esac
+  done
+  echo inconclusive
+}
+
+# One release per namespace at a time. kubectl create either makes the ConfigMap or says it already exists.
+lock_owner="${GITHUB_RUN_ID:+GitHub run $GITHUB_RUN_ID}"
+lock_owner="${lock_owner:-${USER:-${USERNAME:-unknown}}@$(hostname)}"
+if ! kubectl create configmap release-lock -n "$namespace" --from-literal=component="$component" \
+  --from-literal=version="$version" --from-literal=owner="$lock_owner" --from-literal=started="$started_at" >/dev/null 2>&1; then
+  holder="$(kubectl get configmap release-lock -n "$namespace" -o jsonpath='{.data.component} {.data.version}, started {.data.started} by {.data.owner}' 2>/dev/null)" \
+    || fail "could not create or read the release lock in $namespace"
+  fail "another release holds the lock in $namespace ($holder). If it isn't running anymore, remove it: kubectl delete configmap release-lock -n $namespace"
+fi
+have_lock=true
+# Cleared only once the lock is held, so a refused run can't remove a running release's results
+rm -f -- "$summary_file" "$out_dir/gate-$component-preview.json" "$out_dir/gate-$component-live.json"
+
+live="$(active_slot "$component" "$namespace")" || stop "could not read the $component Service in $namespace"
+[ "$live" = blue ] || [ "$live" = green ] || stop "$component in $namespace doesn't point at a slot"
+live_version="$(slot_version "$component" "$live" "$namespace")" || stop "could not read $component-$live"
+candidate="$(other_slot "$live")"
+
+if [ "$live_version" = "$version" ] && [ "$(slot_image "$component" "$live" "$namespace")" = "$image" ]; then
+  result=unchanged
+  reason="$version is already live on $live"
+  log "$reason, nothing to release"
+  exit 0
+fi
+
+# Versions only move forward: going back is done with rollback.sh, or by reverting the change and releasing that.
+# Versions end in their commit (1.3.0-495ed83). When a version has no commit, or the commits aren't in this
+# checkout, the order can't be checked and the release goes ahead.
+live_commit="${live_version##*-}"
+new_commit="${version##*-}"
+if [[ "$live_commit" =~ ^[0-9a-f]{7,40}$ && "$new_commit" =~ ^[0-9a-f]{7,40}$ ]]; then
+  ancestor=0
+  if git -C "$here" rev-parse --verify --quiet "$live_commit^{commit}" >/dev/null 2>&1 \
+    && git -C "$here" rev-parse --verify --quiet "$new_commit^{commit}" >/dev/null 2>&1; then
+    git -C "$here" merge-base --is-ancestor "$live_commit" "$new_commit" || ancestor=$?
+  else
+    ancestor=128
+  fi
+  case "$ancestor" in
+    0) ;;
+    1)
+      result=refused
+      stop "$version is older than or not descended from the live $live_version. To go back, use rollback.sh, or revert the change and release that" ;;
+    *) log "can't check that $version comes after the live $live_version: their commits aren't in this checkout" ;;
+  esac
+fi
+
+slot_ready "$component" "$live" "$namespace" \
+  || stop "$component-$live, the live slot, has no ready pod. Fix that before releasing"
+
+log "releasing $component $version: live is $live ($live_version), candidate goes to $candidate"
+
+stage=deploying
+if ! bash "$here/deploy-candidate.sh" "$component" "$image" "$version" "$namespace"; then
+  result=rejected
+  # Refused input leaves the idle slot untouched, and it still holds the rollback copy (finish checks the same)
+  if [ "$(slot_version "$component" "$candidate" "$namespace" 2>/dev/null)" != "$version" ]; then
+    reason="deploy-candidate.sh stopped before changing $candidate, see the error above"
+  else
+    reason="the candidate didn't become ready"
+  fi
+  exit 1
+fi
+
+stage=preview
+preview_gate="$(check preview)"
+if [ "$preview_gate" != passed ]; then
+  result=rejected
+  reason="the preview check $preview_gate, users stayed on $live"
+  log "$reason"
+  exit 1
+fi
+
+# switching until the Service is known to point at the candidate: switch-slot.sh can fail after the patch
+stage=switching
+reason="the switch didn't finish"
+bash "$here/switch-slot.sh" "$component" "$namespace"
+stage=switched
+reason="the live check didn't finish"
+
+live_gate="$(check live)"
+if [ "$live_gate" != passed ]; then
+  reason="the live check $live_gate after the switch"
+  exit 1
+fi
+
+stage=finished
+result=released
+reason="passed before and after the switch; $live keeps $live_version for a rollback"
+log "released $component $version on $candidate. $live keeps $live_version for a rollback"

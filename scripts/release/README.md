@@ -13,16 +13,23 @@ Small scripts for blue/green releases. They're meant to be called by the release
 | `rollback.sh`         | `rollback.sh <component> <namespace>`                     | Moves users back to the slot they were on before the last switch               |
 | `synthetic-traffic.sh` | `synthetic-traffic.sh <component> <namespace> <live\|preview> [seconds] [rate]` | Sends test traffic from a k6 Job in the cluster and saves the results |
 | `slo-gate.sh`         | `slo-gate.sh <component> <namespace> <live\|preview>`     | Checks that slot against the SLOs after test traffic, from Prometheus and the traffic's results |
+| `release.sh`          | `release.sh <component> <image> <version> <namespace>`    | Runs a whole release: candidate, test traffic and gate, switch, live check, rollback if needed |
 
 `component` is `backend` or `frontend`.
 
 ## Example release
 
-Each release deploys images built for one commit and tagged with its full SHA, so the image always says exactly which code runs:
+Each release deploys images built for one commit and tagged with its full SHA, so the image always says exactly which code runs. `release.sh` runs every step for one component (see Full release below):
 
     docker login ghcr.io
     scripts/release/build-images.sh ghcr.io/<owner> <commit>
-    scripts/release/deploy-candidate.sh backend ghcr.io/<owner>/howl2go-backend:<full sha> 0.3.0 production
+    FOOD_ITEM_ID=<id> scripts/release/release.sh backend ghcr.io/<owner>/howl2go-backend:<full sha> 0.3.0-<short sha> production
+
+The same steps one at a time:
+
+    scripts/release/deploy-candidate.sh backend ghcr.io/<owner>/howl2go-backend:<full sha> 0.3.0-<short sha> production
+    FOOD_ITEM_ID=<id> scripts/release/synthetic-traffic.sh backend production preview
+    scripts/release/slo-gate.sh backend production preview
     scripts/release/switch-slot.sh backend production
 
 If the new version misbehaves after the switch:
@@ -89,3 +96,21 @@ Each source misses something the others catch. Traefik doesn't count its own 503
 -   It needs GNU `date` (Git Bash and Linux have it) to read restart times
 -   Pod data comes from kube-state-metrics about every 15 seconds. If it sent nothing new for more than 45 seconds (three scrapes) during the run, the pod checks can't be trusted, since the gap could hide a pod that wasn't ready
 -   Adding replicas to a slot during the run fails the gate: a new pod counts as missing until it is ready, and it is newer than the traffic
+
+## Full release
+
+`release.sh` releases one component and leaves users on a slot that passed its checks:
+
+1.  Checks its input first: `FOOD_ITEM_ID` for the backend, and `TRAFFIC_SECONDS` from 330 to 3600, since the gate needs the traffic to cover its 5 minute window plus 30 seconds. Then takes the `release-lock` ConfigMap in the namespace, so only one release runs there at a time. A second one stops and says which release holds the lock. A lock left by a run that was killed outright is removed with `kubectl delete configmap release-lock -n <namespace>`
+2.  Does nothing when that image and version are already live
+3.  Refuses a version whose commit is older than the live one, or not in its history, since going back is done with `rollback.sh`, or by reverting the change and releasing that. When a version names no commit, or the commits aren't in the checkout, the order can't be checked and the release goes ahead
+4.  Checks that the live slot has a ready pod, then runs `deploy-candidate.sh`
+5.  Sends test traffic to the preview Service and runs the gate (`TRAFFIC_SECONDS`, 360 by default). If either exits 2, nothing was measured, so the pair runs once more. Anything else that isn't a pass rejects the candidate: users stay on the live slot
+6.  Runs `switch-slot.sh`, then the same traffic and gate against the live Service. If that fails, or still can't measure after the second try, it runs `rollback.sh`
+7.  After a rejection, a rollback or an interruption, saves the candidate slot's pod list and logs to `out/logs-<component>-<slot>.txt` and scales it to 0, so nobody can switch to it by hand. The next `deploy-candidate.sh` brings it back to the live slot's size. A slot that doesn't carry the new version is left alone, since it still holds the rollback copy, and so is a slot that users are on
+
+If the rollback itself fails, the lock stays, so no other release starts before someone checks which slot users are on.
+
+It exits 0 when the version is live (or already was) and 1 when it wasn't released. The outcome is in `out/release-<component>.json`: the version, the slot and version that were live, `result` (`released`, `unchanged`, `rejected`, `rolled_back`, `refused` or `error`) with the reason, both gate verdicts and the time it took. In GitHub Actions it also adds a table to the job summary. If the run is stopped (Ctrl-C, a cancelled workflow) after the switch has started, it rolls back before exiting, and further signals don't interrupt the rollback.
+
+A release takes about 15 minutes per component, twice that when a check runs again. It writes test users, sessions and carts to the namespace's database, like `synthetic-traffic.sh`.
