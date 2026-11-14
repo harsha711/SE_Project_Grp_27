@@ -35,8 +35,9 @@ Runtime dependency audits fail on high or critical vulnerabilities. Jest fails
 if no tests are found. Jobs have a 30-minute timeout and read-only repository
 token permissions. Concurrency groups use the PR number for pull requests, so
 newer commits cancel that PR's older runs. Pushes to `main` and `dev` use the
-commit SHA, so every merge commit gets its own run, even when two merges land
-close together. Each backend job gets its own MongoDB container and database, so
+branch and commit SHA, so every merge commit gets its own run, even when two
+merges land close together or the same commit reaches both branches. Each
+backend job gets its own MongoDB container and database, so
 no job-level shared-database lock is needed.
 Review checks on the latest commit before merging.
 
