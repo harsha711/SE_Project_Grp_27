@@ -38,8 +38,10 @@ setting() {
 window="$(setting WINDOW_SECONDS)"
 min_requests="$(setting MIN_REQUESTS)"
 max_error_ratio="$(setting MAX_ERROR_RATIO)"
+auth_max_p95=""
 if [ "$component" = backend ]; then
   max_p95="$(setting BACKEND_CORE_MAX_P95_SECONDS)"
+  auth_max_p95="$(setting BACKEND_AUTH_MAX_P95_SECONDS)"
 else
   max_p95="$(setting FRONTEND_MAX_P95_SECONDS)"
 fi
@@ -103,6 +105,7 @@ read_value() {
 now=""
 if [ "$component" = backend ]; then
   sli="{namespace=\"$namespace\",component=\"backend\",slot=\"$slot\",version=\"$version\",route_class=\"core\"}"
+  auth_sli="{namespace=\"$namespace\",component=\"backend\",slot=\"$slot\",version=\"$version\",route_class=\"auth\"}"
 else
   # Traefik names Services <namespace>-<service>-<port>@kubernetes and knows nothing about slots
   sli="{component=\"frontend\",service=~\"$namespace-$service-[0-9]+@kubernetes\"}"
@@ -121,6 +124,11 @@ if read_value error_ratio "error ratio" "sli:error_ratio:rate5m$sli"; then
 fi
 if read_value p95 "p95 latency" "sli:latency_p95:rate5m$sli"; then
   compare "$p95" '<' "$max_p95" || check_failed "p95 ${p95}s is not under ${max_p95}s"
+fi
+# The backend's password routes are slow by design (bcrypt), so their p95 has its own limit
+auth_p95=""
+if [ "$component" = backend ] && read_value auth_p95 "auth p95 latency" "sli:latency_p95:rate5m$auth_sli"; then
+  compare "$auth_p95" '<' "$auth_max_p95" || check_failed "auth p95 ${auth_p95}s is not under ${auth_max_p95}s"
 fi
 
 traffic_file="$out_dir/traffic-$component.json"
@@ -233,14 +241,14 @@ for f in "${failures[@]+"${failures[@]}"}"; do
   f="${f//\\/\\\\}"
   reasons+="${reasons:+,}\"${f//\"/\\\"}\""
 done
-printf '{"component":"%s","namespace":"%s","target":"%s","slot":"%s","version":"%s","evaluated_at":%s,"requests":%s,"error_ratio":%s,"p95_seconds":%s,"pods_checked_seconds":%s,"pod_samples":%s,"min_available_pods":%s,"max_missing_pods":%s,"restarts":%s,"target_up":%s,"traffic_failed_ratio":%s,"thresholds":{"window_seconds":%s,"min_requests":%s,"max_error_ratio":%s,"max_p95_seconds":%s},"failures":[%s],"passed":%s}\n' \
+printf '{"component":"%s","namespace":"%s","target":"%s","slot":"%s","version":"%s","evaluated_at":%s,"requests":%s,"error_ratio":%s,"p95_seconds":%s,"auth_p95_seconds":%s,"pods_checked_seconds":%s,"pod_samples":%s,"min_available_pods":%s,"max_missing_pods":%s,"restarts":%s,"target_up":%s,"traffic_failed_ratio":%s,"thresholds":{"window_seconds":%s,"min_requests":%s,"max_error_ratio":%s,"max_p95_seconds":%s,"auth_max_p95_seconds":%s},"failures":[%s],"passed":%s}\n' \
   "$component" "$namespace" "$target" "$slot" "$version" "$(json_or_null "$now")" \
-  "$(json_or_null "$requests")" "$(json_or_null "$error_ratio")" "$(json_or_null "$p95")" \
+  "$(json_or_null "$requests")" "$(json_or_null "$error_ratio")" "$(json_or_null "$p95")" "$(json_or_null "$auth_p95")" \
   "$run_range" "$(json_or_null "$samples")" "$(json_or_null "$min_available")" "$(json_or_null "$max_missing")" "$(json_or_null "$restarts")" "$(json_or_null "$target_up")" \
-  "$(json_or_null "$traffic_failed_ratio")" "$window" "$min_requests" "$max_error_ratio" "$max_p95" \
+  "$(json_or_null "$traffic_failed_ratio")" "$window" "$min_requests" "$max_error_ratio" "$max_p95" "$(json_or_null "$auth_max_p95")" \
   "$reasons" "$passed" > "$gate_file"
 
-log "requests ${requests:-?} (need $min_requests), error ratio ${error_ratio:-?} (max $max_error_ratio), p95 ${p95:-?} seconds (must be under $max_p95)"
+log "requests ${requests:-?} (need $min_requests), error ratio ${error_ratio:-?} (max $max_error_ratio), p95 ${p95:-?} seconds (must be under $max_p95)${auth_max_p95:+, auth p95 ${auth_p95:-?} seconds (must be under $auth_max_p95)}"
 log "over the last ${run_range}s: pods available at least ${min_available:-?}, missing at most ${max_missing:-?}, restarts ${restarts:-?}${target_up:+, scrape up $target_up}; traffic failed ratio ${traffic_failed_ratio:-?}"
 [ "$passed" = true ] || fail "$component $target ($slot, $version) did not pass the SLO gate: ${#failures[@]} check(s) failed"
 log "PASS $component $target ($slot, $version) meets the SLOs"
