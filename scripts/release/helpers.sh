@@ -15,6 +15,13 @@ fail() {
   exit 1
 }
 
+# Exit 2 means something needed for a check couldn't be read (Prometheus, the Kubernetes API, the k6 Job),
+# so nothing was decided. Callers can run the check again instead of treating it as a bad release.
+fail_unread() {
+  echo "[$(basename "$0")] ERROR: $*" >&2
+  exit 2
+}
+
 require_component() {
   case "$1" in
     backend|frontend) ;;
