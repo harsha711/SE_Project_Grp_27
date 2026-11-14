@@ -41,8 +41,9 @@ elif args[:2] == ["create", "-n"] and args[-1] == "-":
         data["seeds"] += 1
         data["seed_images"] += [line.split()[-1] for line in body.splitlines() if line.strip().startswith("image:")]
         data["seed_pull_secrets"] = yaml.safe_load(body)["spec"]["template"]["spec"].get("imagePullSecrets")
-        data["job"] = "succeeded"
-        data["menu"] = data["full_menu"]
+        # A failing import stops part way through the menu
+        data["job"] = "failed" if data["seed_fails"] else "succeeded"
+        data["menu"] = 300 if data["seed_fails"] else data["full_menu"]
 elif args[:2] == ["get", "deployments"]:
     out = "".join(f"{name}={image}\n" for name, image in data["slots"].items())
 elif args[0] == "get" and args[1].startswith("deployment/"):
@@ -67,6 +68,12 @@ elif args[:2] == ["rollout", "status"]:
 elif args[:3] == ["get", "job", "seed-fastfood"]:
     if data["job"] is not None:
         out = "seed-fastfood " + ("1" if data["job"] == "succeeded" else "")
+elif args[:3] == ["get", "configmap", "menu-seed-pending"]:
+    out = "configmap/menu-seed-pending" if data["pending"] else ""
+elif args[:3] == ["create", "configmap", "menu-seed-pending"]:
+    data["pending"] = True
+elif args[:3] == ["delete", "configmap", "menu-seed-pending"]:
+    data["pending"] = False
 elif args[0] == "delete":
     if data["job"] is not None:
         out = 'job.batch "seed-fastfood" deleted'
@@ -109,7 +116,7 @@ class ProductionRerunTests(unittest.TestCase):
         root = Path(self.temp.name)
         self.state = root / "state.json"
         self.set_state(uri=OLD_URI, version=7, annotations={}, restarts=[], job="succeeded", menu=MENU,
-                       full_menu=MENU, seeds=0, seed_images=[], slots=dict(RELEASED))
+                       full_menu=MENU, seeds=0, seed_fails=False, pending=False, seed_images=[], slots=dict(RELEASED))
         for name, body in (("k3s", FAKE_K3S), ("docker", FAKE_DOCKER)):
             (root / name).write_text(body)
             (root / name).chmod(0o700)
@@ -179,6 +186,22 @@ class ProductionRerunTests(unittest.TestCase):
                          {f"howl2go-backend:{REVISION}", f"howl2go-frontend:{REVISION}"})
         self.assertEqual(self.data()["seed_images"], [f"howl2go-backend:{REVISION}"])
         self.assertIn("changed=0", self.run_play().stdout)
+
+    def test_a_seed_that_failed_part_way_runs_again_until_it_finishes(self):
+        self.set_state(job=None, menu=0, seed_fails=True)
+        self.run_play(ok=False)
+        self.assertEqual((self.data()["menu"], self.data()["pending"]), (300, True))
+
+        self.set_state(seed_fails=False)
+        self.run_play()
+        self.assertEqual((self.data()["seeds"], self.data()["menu"], self.data()["pending"]), (2, MENU, False))
+        self.assertIn("changed=0", self.run_play().stdout)
+        self.assertEqual(self.data()["seeds"], 2)
+
+    def test_a_menu_loaded_without_this_playbook_is_left_alone(self):
+        self.set_state(job=None, menu=300)
+        self.run_play()
+        self.assertEqual((self.data()["seeds"], self.data()["menu"]), (0, 300))
 
     def test_the_seed_runs_the_live_backend_image_not_this_revision(self):
         self.set_state(job=None, menu=0)

@@ -116,14 +116,14 @@ class MongoScriptTests(unittest.TestCase):
                 self.assertEqual(self.applied(), [])
 
     def test_container_is_left_alone_when_it_matches(self):
-        self.env["HAVE"] = 'true mongo:4.4 host ["--bind_ip","127.0.0.1,10.40.128.220"]'
+        self.env["HAVE"] = 'true mongo:4.4 host ["--bind_ip","127.0.0.1,10.40.128.220"] volume:howl2go-mongo'
         result = self.run_script("mongo.sh", "10.40.128.220", "mongo:4.4", str(self.env_file))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("MONGO_STARTED", result.stdout)
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
 
     def test_published_port_container_is_replaced_with_host_networking(self):
-        self.env["HAVE"] = 'true mongo:4.4 bridge ["mongod"]'
+        self.env["HAVE"] = 'true mongo:4.4 bridge ["mongod"] volume:howl2go-mongo'
         result = self.run_script("mongo.sh", "10.40.128.220", "mongo:4.4", str(self.env_file))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("MONGO_STARTED", result.stdout)
@@ -134,14 +134,24 @@ class MongoScriptTests(unittest.TestCase):
         self.assertNotIn(" -p ", calls[4])
         self.assertTrue(calls[4].endswith("mongo:4.4 --bind_ip 127.0.0.1,10.40.128.220"))
 
+    def test_container_with_its_data_elsewhere_is_left_running(self):
+        for mount in ("volume:0f3a9c", "bind:", "volume:other-mongo"):
+            with self.subTest(mount=mount):
+                self.calls.unlink(missing_ok=True)
+                self.env["HAVE"] = f'true mongo:4.4 bridge ["mongod"] {mount}'
+                result = self.run_script("mongo.sh", "10.40.128.220", "mongo:4.4", str(self.env_file))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("outside the howl2go-mongo volume", result.stderr)
+                self.assertEqual(len(self.calls.read_text().splitlines()), 1)
+
     def test_failed_pull_keeps_the_running_container(self):
-        self.env.update(HAVE='true mongo:4.4 bridge ["mongod"]', PULL_RC="1")
+        self.env.update(HAVE='true mongo:4.4 bridge ["mongod"] volume:howl2go-mongo', PULL_RC="1")
         result = self.run_script("mongo.sh", "10.40.128.220", "mongo:5.0", str(self.env_file))
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("rm -f howl2go-mongo", self.calls.read_text())
 
     def test_present_image_is_not_pulled_again(self):
-        self.env.update(HAVE='true mongo:4.4 bridge ["mongod"]', IMAGE_PRESENT="1")
+        self.env.update(HAVE='true mongo:4.4 bridge ["mongod"] volume:howl2go-mongo', IMAGE_PRESENT="1")
         result = self.run_script("mongo.sh", "10.40.128.220", "mongo:4.4", str(self.env_file))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("pull", self.calls.read_text())
