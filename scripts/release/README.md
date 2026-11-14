@@ -32,6 +32,7 @@ If the new version misbehaves after the switch:
 ## How they behave
 
 -   `deploy-candidate.sh` checks the version and image before changing anything. The version must be a valid label value. The image needs a tag of its own, such as the commit SHA from `build-images.sh`: `:dev`, `:latest` and untagged images are refused, because a node reuses an image it already has, so a shared tag can run other code than the version says and breaks rollback. It also refuses an image that is already live under another version, and a version that is already live with another image. If a candidate doesn't become ready, it fails and users stay on the live slot. The wait is 180 seconds by default, and `ROLLOUT_TIMEOUT` changes it
+-   `deploy-candidate.sh` gives the candidate as many pods as the live slot, so it's tested at the size it will serve at
 -   All of them are safe to re-run. `deploy-candidate.sh` does nothing if that image and version are already live, and `switch-slot.sh` and `rollback.sh` do nothing if the target slot is already live
 -   `switch-slot.sh` and `rollback.sh` wait up to 30 seconds for the target slot to have a ready pod, and stop without moving users if it doesn't
 -   The scripts record the candidate and previous slots as annotations on the stable Service

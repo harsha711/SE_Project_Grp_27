@@ -30,6 +30,10 @@ live="$(active_slot "$component" "$namespace")"
 candidate="$(other_slot "$live")"
 live_version="$(slot_version "$component" "$live" "$namespace")"
 live_image="$(slot_image "$component" "$live" "$namespace")"
+# The candidate runs as many pods as the live slot, so it's tested at the size it will serve at,
+# and an idle slot scaled to 0 after a rejection comes back up
+replicas="$(slot_replicas "$component" "$live" "$namespace")"
+[[ "$replicas" =~ ^[1-9][0-9]*$ ]] || fail "could not read how many pods $component-$live runs (got '$replicas')"
 
 # Re-running after a switch must not overwrite the rollback copy in the idle slot
 if [ "$live_version" = "$version" ] && [ "$live_image" = "$image" ]; then
@@ -41,7 +45,8 @@ fi
 [ "$live_image" != "$image" ] || fail "$image is already live on $live as version $live_version, not $version"
 [ "$live_version" != "$version" ] || fail "version $version is already live on $live with $live_image, not $image"
 
-log "$component is live on $live, deploying $version to $candidate"
+pods="$replicas replicas"; [ "$replicas" != 1 ] || pods="1 replica"
+log "$component is live on $live, deploying $version to $candidate with $pods"
 
 # The idle slot is about to change, so clear the notes first. If anything below fails,
 # switch and rollback refuse to send users there.
@@ -49,7 +54,7 @@ kubectl patch service "$component" -n "$namespace" \
   -p "{\"metadata\":{\"annotations\":{\"$CANDIDATE_SLOT_ANNOTATION\":null,\"$PREVIOUS_SLOT_ANNOTATION\":null}}}" >/dev/null
 
 kubectl patch deployment "$component-$candidate" -n "$namespace" \
-  -p "{\"spec\":{\"template\":{\"metadata\":{\"labels\":{\"version\":\"$version\"}},\"spec\":{\"imagePullSecrets\":[{\"name\":\"$PULL_SECRET\"}],\"containers\":[{\"name\":\"$component\",\"image\":\"$image\"}]}}}}" >/dev/null
+  -p "{\"spec\":{\"replicas\":$replicas,\"template\":{\"metadata\":{\"labels\":{\"version\":\"$version\"}},\"spec\":{\"imagePullSecrets\":[{\"name\":\"$PULL_SECRET\"}],\"containers\":[{\"name\":\"$component\",\"image\":\"$image\"}]}}}}" >/dev/null
 
 if ! kubectl rollout status deployment "$component-$candidate" -n "$namespace" --timeout="$ROLLOUT_TIMEOUT"; then
   fail "$component-$candidate did not become ready. Users are still on $live"

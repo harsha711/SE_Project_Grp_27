@@ -54,6 +54,10 @@ slot_image() {
   kubectl get deployment "$1-$2" -n "$3" -o jsonpath='{.spec.template.spec.containers[0].image}'
 }
 
+slot_replicas() {
+  kubectl get deployment "$1-$2" -n "$3" -o jsonpath='{.spec.replicas}'
+}
+
 # Succeeds when the slot's rollout is done and at least one pod is ready.
 # rollout status alone passes for a Deployment scaled to 0.
 slot_ready() {
