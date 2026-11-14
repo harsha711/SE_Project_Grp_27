@@ -87,4 +87,4 @@ jobs:
 
             - name: Stop MongoDB
               if: always()
-              run: docker rm -f "mongo-ci-${{ github.run_id }}-${{ github.run_attempt }}" || true
+              run: docker rm -fv "mongo-ci-${{ github.run_id }}-${{ github.run_attempt }}" || true
