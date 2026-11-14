@@ -10,13 +10,15 @@ Each one is judged over a 5 minute window. VCL environments are short-lived, so 
 | --------- | --------------- | --- | --- | -------- |
 | Backend, core routes | `/api/users/*`, `/api/cart/*` | Availability | At least 99% | 100% |
 | Backend, core routes | The same, except the password routes | p95 latency | Under 300 ms | Under 50 ms |
-| Backend, password routes | `/api/users/login`, `/api/users/register`, `/api/users/change-password` | p95 latency | Under 1 s | 243 ms |
+| Backend, password routes | `/api/users/login`, `/api/users/register`, `/api/users/change-password` | p95 latency | Under 1 s | 243 ms local, 490 ms on VCL |
 | Frontend | Traefik, per Service | Availability | At least 99% | 100% |
 | Frontend | Traefik, per Service | p95 latency | Under 500 ms | Under 50 ms |
 
 The password routes check or hash a password with bcrypt, which is slow on purpose so that stolen hashes are hard to crack. In the test traffic they are about 9% of requests, more than the 5% a p95 leaves out, so with them in core their speed decided the whole p95. On VCL, login's p95 was 490 ms and core p95 385 ms, over the limit, while every other route stayed under 50 ms. With their own limit, a slowdown in the cart still shows in core p95. Availability and the request count still cover all core routes together, because a failed login is as bad as a failed cart request.
 
 The core routes and the frontend each need at least 100 requests in the window. With fewer, a percentage doesn't mean much, so the gate treats it as a failure. The password routes are counted with the core routes.
+
+The password routes' p95 has no minimum of its own. In a 5 minute window of release test traffic there were 114 to 136 logins out of about 1,300 core requests (measured on the local cluster), so it rests on over a hundred requests. With no logins at all the gate reports no data for it and doesn't pass, which fails safe. A change to the test traffic's mix needs this checked again.
 
 ## What counts as a failure
 
