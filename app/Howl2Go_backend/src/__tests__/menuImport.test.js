@@ -62,14 +62,17 @@ describe("parseMenuCsv", () => {
 
 describe("syncMenu", () => {
     let menu;
+    let testDatabase = false;
 
     beforeAll(async () => {
         await connectDB();
-        // Never point this at a real database: every test empties the menu.
+        // Never point this at a real database: every test empties the menu. Jest always sets NODE_ENV=test,
+        // so only the database name can tell a test database apart.
         const dbName = mongoose.connection.name;
-        if (!dbName || (!dbName.includes("test") && process.env.NODE_ENV !== "test")) {
+        if (!dbName?.includes("test")) {
             throw new Error(`Refusing to run menu import tests against "${dbName}"`);
         }
+        testDatabase = true;
         menu = await parseMenuCsv(CSV);
     });
 
@@ -77,8 +80,11 @@ describe("syncMenu", () => {
         await FastFoodItem.deleteMany({});
     });
 
+    // Runs even when beforeAll refused the database, so it must check too
     afterAll(async () => {
-        await FastFoodItem.deleteMany({});
+        if (testDatabase) {
+            await FastFoodItem.deleteMany({});
+        }
         await mongoose.connection.close();
     });
 
