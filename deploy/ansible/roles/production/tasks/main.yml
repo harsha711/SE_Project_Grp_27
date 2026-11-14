@@ -41,7 +41,6 @@
     argv: [/usr/local/bin/k3s, kubectl, patch, secret, backend-secrets, '-n', production, '--type', merge, '--patch-file', /dev/stdin]
     stdin: "{{ {'stringData': {'MONGODB_URI': production_mongo_uri}} | to_json }}"
   when: production_secret.stdout != '' and (production_secret.stdout.split(' ') + [''])[1] | b64decode != production_mongo_uri
-  register: production_uri
   no_log: true
 
 - name: Create any missing production slots, Services and ingress
@@ -53,10 +52,22 @@
   register: production_setup
   changed_when: production_setup.stdout is search('\] [1-9][0-9]* created')
 
-- name: Restart the backend slots so they read the new database URI
+- name: Read the production Secret version
   ansible.builtin.command:
-    argv: [/usr/local/bin/k3s, kubectl, rollout, restart, deployment/backend-blue, deployment/backend-green, '-n', production]
-  when: production_uri is changed
+    argv: [/usr/local/bin/k3s, kubectl, get, secret, backend-secrets, '-n', production, '-o', 'jsonpath={.metadata.resourceVersion}']
+  register: production_secret_version
+  changed_when: false
+
+# Pods read the Secret only at start. Recording its version on the pod template restarts the backend whenever the
+# running slots predate the Secret: after this run's patch, an earlier run that patched and then failed, or a hand edit.
+- name: Restart the backend slots started before the current Secret
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, patch, "deployment/{{ item }}", '-n', production, '--type', merge, '-p', "{{ patch | to_json }}"]
+  vars:
+    patch: {spec: {template: {metadata: {annotations: {howl2go/backend-secrets-version: "{{ production_secret_version.stdout }}"}}}}}
+  loop: [backend-blue, backend-green]
+  register: production_restart
+  changed_when: "'(no change)' not in production_restart.stdout"
 
 - name: Find the live slots
   ansible.builtin.command:
