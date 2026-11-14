@@ -7,6 +7,9 @@ import unittest
 
 
 FILES = Path(__file__).resolve().parents[1] / "roles/mongo/files"
+# `nft -a list chain` output, captured on Ubuntu 24.04: set elements in numeric order, comma and space separated
+CURRENT = ('\t\tip saddr { 10.40.131.29, 10.40.131.81 } tcp dport 27017 accept '
+           'comment "howl2go-mongo 10.40.131.29,10.40.131.81" # handle 9\n')
 
 
 class MongoScriptTests(unittest.TestCase):
@@ -50,7 +53,7 @@ class MongoScriptTests(unittest.TestCase):
         self.assertEqual(self.applied(), [
             'insert rule ip filter INPUT ip saddr { 10.40.131.29,10.40.131.81 } tcp dport 27017 '
             'accept comment "howl2go-mongo 10.40.131.29,10.40.131.81"'])
-        self.rules.write_text('... accept comment "howl2go-mongo 10.40.131.29,10.40.131.81" # handle 9\n')
+        self.rules.write_text(CURRENT)
         result = self.run_script("firewall.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("FIREWALL_UPDATED", result.stdout)
@@ -66,7 +69,7 @@ class MongoScriptTests(unittest.TestCase):
         self.assertEqual(len(self.applied()), 3)
 
     def test_firewall_removes_a_stale_rule_next_to_the_current_one(self):
-        self.rules.write_text('... accept comment "howl2go-mongo 10.40.131.29,10.40.131.81" # handle 9\n'
+        self.rules.write_text(CURRENT +
                               '... accept comment "howl2go-mongo 10.40.131.29,10.40.131.15" # handle 10\n'
                               '... accept comment "vcl-mongo 10.40.131.15" # handle 11\n')
         result = self.run_script("firewall.sh")
@@ -79,11 +82,31 @@ class MongoScriptTests(unittest.TestCase):
             'accept comment "howl2go-mongo 10.40.131.29,10.40.131.81"'])
 
     def test_firewall_leaves_other_tags_that_share_the_prefix(self):
-        self.rules.write_text('... accept comment "howl2go-mongo 10.40.131.29,10.40.131.81" # handle 9\n'
+        self.rules.write_text(CURRENT +
                               '... accept comment "howl2go-mongodb-backup 10.40.131.15" # handle 12\n')
         result = self.run_script("firewall.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("FIREWALL_UPDATED", result.stdout)
+
+    def test_firewall_replaces_a_hand_edited_rule_that_keeps_the_comment(self):
+        for body in ("tcp dport 27017 accept", "ip saddr 0.0.0.0/0 accept",
+                     "ip saddr { 10.40.131.29, 10.40.131.81 } tcp dport { 22, 27017 } accept"):
+            with self.subTest(body=body):
+                self.rules.write_text(f'\t\t{body} comment "howl2go-mongo 10.40.131.29,10.40.131.81" # handle 9\n')
+                result = self.run_script("firewall.sh")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("FIREWALL_UPDATED", result.stdout)
+                self.assertEqual(self.applied()[0], "delete rule ip filter INPUT handle 9")
+
+    def test_firewall_matches_how_nft_prints_one_peer_and_unsorted_peers(self):
+        for peers, listed in (("10.40.128.86", "10.40.128.86"),
+                              ("10.40.10.1,10.40.9.1", "{ 10.40.9.1, 10.40.10.1 }")):
+            with self.subTest(peers=peers):
+                self.env["MONGO_PEERS"] = peers
+                self.rules.write_text(f'\t\tip saddr {listed} tcp dport 27017 accept comment "howl2go-mongo {peers}" # handle 3\n')
+                result = self.run_script("firewall.sh")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("FIREWALL_UPDATED", result.stdout)
 
     def test_firewall_rejects_invalid_peers(self):
         for peers in ("", "10.40.131.29 } accept", "10.40.131.29,"):
