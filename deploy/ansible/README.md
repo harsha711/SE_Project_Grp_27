@@ -291,7 +291,7 @@ The cart resolved to the same item after every run and after the switch.
 
 ### VCL results, 2026-11-14, staging on the commit tag without `:dev`
 
-Revision `be8b0f2` ran against the two reservations from the run above. Before it, staging ran `79edd26`'s images under `:dev`, live production green ran `debd4e5` and idle blue ran `79edd26`.
+Revision `be8b0f2` ran against the two reservations from the run above. Before it, staging ran `:dev` images built from a throwaway test commit (#94 merged with the menu import branch), live production green ran `debd4e5` and idle blue ran `79edd26`.
 
 | Run | Elapsed | Recap (db / server) | Interpretation |
 | --- | --- | --- | --- |
