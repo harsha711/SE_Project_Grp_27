@@ -142,15 +142,15 @@
 
     - name: Point the seed Job at the live backend image
       ansible.builtin.set_fact:
-        seed_job: "{{ seed_manifest.content | b64decode | regex_replace('(?m)^( *image:) howl2go-backend:dev$', '\\1 ' ~ live_backend_image.stdout) }}"
+        seed_job: "{{ seed_manifest.content | b64decode | regex_replace('(?m)^( *image:) howl2go-backend:SET-BY-DEPLOY$', '\\1 ' ~ live_backend_image.stdout) }}"
 
-    # Checked before the Job exists: a manifest the pattern misses would seed with :dev.
+    # Checked before the Job exists: a manifest the pattern misses would name an image that doesn't exist.
     - name: Require the seed Job to use the live backend image
       ansible.builtin.assert:
         that:
           - "('image: ' ~ live_backend_image.stdout) in seed_job"
-          - "'image: howl2go-backend:dev' not in seed_job"
-        fail_msg: deploy/staging/seed/seed-job.yaml no longer names howl2go-backend:dev, so the seed image could not be set.
+          - "'SET-BY-DEPLOY' not in seed_job"
+        fail_msg: deploy/staging/seed/seed-job.yaml no longer names howl2go-backend:SET-BY-DEPLOY, so the seed image could not be set.
 
     - name: Run the staging seed Job against production
       ansible.builtin.command:

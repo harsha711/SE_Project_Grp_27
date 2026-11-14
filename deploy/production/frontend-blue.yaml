@@ -19,11 +19,12 @@ spec:
         app.kubernetes.io/name: howl2go
         app.kubernetes.io/component: frontend
         slot: blue
-        version: dev
+        version: SET-BY-DEPLOY
     spec:
       containers:
         - name: frontend
-          image: howl2go-frontend:dev
+          # The deploy scripts set this tag; applied as-is, the image doesn't exist and the pod fails to start.
+          image: howl2go-frontend:SET-BY-DEPLOY
           ports:
             - name: http
               containerPort: 3000
