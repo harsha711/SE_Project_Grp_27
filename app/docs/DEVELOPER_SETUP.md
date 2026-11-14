@@ -613,7 +613,7 @@ curl -X POST http://localhost:4000/api/food/parse \
 | `npm run dev` | Start development server with hot-reload (uses nodemon) |
 | `npm start` | Start production server (no hot-reload) |
 | `npm test` | Run all tests with Node.js test runner |
-| `npm run import:fastfood` | Import fast food nutrition data from CSV (replaces existing items) |
+| `npm run import:fastfood` | Bring the menu in line with the CSV, keeping each item's ID so saved carts still resolve |
 | `npm run enrich:fastfood` | Add search categories and tags to existing items, keeping their IDs |
 | `npm run eval:search` | Check search quality on real queries (needs `GROQ_API_KEY` and imported data) |
 
@@ -1894,24 +1894,14 @@ cd Howl2Go_backend
 npm run import:fastfood
 ```
 
-#### Issue: Duplicate key error during import
+#### Issue: The import says the CSV is invalid
 
 **Error:**
 ```
-E11000 duplicate key error collection
+Menu import failed: Error: .../FastFoodNutritionMenuV3.csv is invalid (1 problem); first: data row 2: Calories is "N/A", not a number
 ```
 
-**Solution:**
-```bash
-# Clear existing data first
-mongosh "your_mongodb_uri"
-
-use howl2go
-db.fastfooditems.deleteMany({})
-
-# Then re-run import
-npm run import:fastfood
-```
+**Solution:** the import checks the whole file before writing anything, so the menu is unchanged. Fix the named row or column in `app/data/fast-food/FastFoodNutritionMenuV3.csv` and run `npm run import:fastfood` again. Every column must keep its header, each row with values needs both a company and an item, and a value must be a number, blank, or a `<N` such as `<1`. Don't clear the collection to work around it: that gives every item a new ID and breaks saved carts.
 
 ### Git/Husky Issues
 
