@@ -47,7 +47,7 @@ Annotations aren't part of the staging interface: monitoring selects staging pod
 
 ## Reload the menu data
 
-The seed Job runs once. To run it again, which replaces all menu items:
+The seed Job runs once. To run it again, which brings the menu in line with the CSV and keeps each item's ID so saved carts still resolve:
 
     kubectl delete job seed-fastfood -n staging
     deploy/staging/deploy.sh

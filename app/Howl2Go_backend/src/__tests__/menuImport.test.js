@@ -1,0 +1,101 @@
+import { describe, test, expect, beforeAll, beforeEach, afterAll } from "@jest/globals";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { fileURLToPath } from "url";
+import mongoose from "mongoose";
+import connectDB from "../config/database.js";
+import FastFoodItem from "../models/FastFoodItem.js";
+import { parseMenuCsv, syncMenu } from "../services/menuImport.service.js";
+
+const CSV = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../data/fast-food/FastFoodNutritionMenuV3.csv");
+
+const ids = async () => (await FastFoodItem.find({}, "_id").sort({ _id: 1 }).lean()).map(({ _id }) => String(_id));
+const drink = (calories) => ({ company: "Burger King", item: "16 fl oz", category: "drink", tags: [], calories });
+
+describe("parseMenuCsv", () => {
+    let dir;
+    beforeAll(() => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), "menu-"));
+    });
+    afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    test("reads every menu row, keeping rows that share a name", async () => {
+        const items = await parseMenuCsv(CSV);
+        expect(items).toHaveLength(1146);
+        expect(items.filter(({ company, item }) => company === "Burger King" && item === "16 fl oz").length).toBeGreaterThan(1);
+    });
+
+    test("rejects a missing file", async () => {
+        await expect(parseMenuCsv(path.join(dir, "missing.csv"))).rejects.toThrow(/ENOENT/);
+    });
+
+    test("rejects a file with no menu rows", async () => {
+        const empty = path.join(dir, "empty.csv");
+        fs.writeFileSync(empty, "Company,Item,Calories\n,,\n");
+        await expect(parseMenuCsv(empty)).rejects.toThrow(/no menu items/);
+    });
+});
+
+describe("syncMenu", () => {
+    let menu;
+
+    beforeAll(async () => {
+        await connectDB();
+        // Never point this at a real database: every test empties the menu.
+        const dbName = mongoose.connection.name;
+        if (!dbName || (!dbName.includes("test") && process.env.NODE_ENV !== "test")) {
+            throw new Error(`Refusing to run menu import tests against "${dbName}"`);
+        }
+        menu = await parseMenuCsv(CSV);
+    });
+
+    beforeEach(async () => {
+        await FastFoodItem.deleteMany({});
+    });
+
+    afterAll(async () => {
+        await FastFoodItem.deleteMany({});
+        await mongoose.connection.close();
+    });
+
+    test("fills an empty menu, then a second run changes nothing", async () => {
+        expect(await syncMenu(menu)).toEqual({ total: 1146, inserted: 1146, updated: 0, deleted: 0 });
+        const before = await ids();
+        expect(await syncMenu(menu)).toEqual({ total: 1146, inserted: 0, updated: 0, deleted: 0 });
+        expect(await ids()).toEqual(before);
+    });
+
+    test("keeps the _ids of a menu loaded by the old delete-and-insert import", async () => {
+        await FastFoodItem.insertMany(menu);
+        const before = await ids();
+        expect(await syncMenu(menu)).toEqual({ total: 1146, inserted: 0, updated: 0, deleted: 0 });
+        expect(await ids()).toEqual(before);
+    });
+
+    test("finishes a partial menu without touching the items already there", async () => {
+        await FastFoodItem.insertMany(menu.slice(0, 300));
+        const before = await ids();
+        expect(await syncMenu(menu)).toEqual({ total: 1146, inserted: 846, updated: 0, deleted: 0 });
+        expect((await ids()).slice(0, 300)).toEqual(before);
+    });
+
+    test("updates a changed row in place and deletes a removed one", async () => {
+        await syncMenu(menu);
+        const [first, removed] = await FastFoodItem.find({}).sort({ _id: 1 }).limit(2).lean();
+        const changed = [{ ...menu[0], calories: (menu[0].calories ?? 0) + 1 }, ...menu.slice(2)];
+        expect(await syncMenu(changed)).toEqual({ total: 1145, inserted: 0, updated: 1, deleted: 1 });
+        expect(await FastFoodItem.findById(first._id).lean()).toMatchObject({ calories: changed[0].calories });
+        expect(await FastFoodItem.findById(removed._id)).toBeNull();
+    });
+
+    test("matches rows that share a name by their order", async () => {
+        await syncMenu([drink(210), drink(0), drink(190)]);
+        const [a, b, c] = await ids();
+        expect(await syncMenu([drink(210), drink(5), drink(190)])).toMatchObject({ updated: 1, inserted: 0, deleted: 0 });
+        expect(await syncMenu([drink(210), drink(5)])).toMatchObject({ updated: 0, deleted: 1 });
+        const kept = await FastFoodItem.find({}).sort({ _id: 1 }).lean();
+        expect(kept.map(({ _id, calories }) => [String(_id), calories])).toEqual([[a, 210], [b, 5]]);
+        expect(c).toBeDefined();
+    });
+});
