@@ -21,6 +21,7 @@ RELEASED = {"backend-blue": "howl2go-backend:1.0.0", "backend-green": "howl2go-b
 # Keeps the Secret, Deployment annotations, seed Job and menu count in a JSON file, like the API server and MongoDB would.
 FAKE_K3S = r'''#!/usr/bin/env python3
 import base64, json, os, sys
+import yaml
 from pathlib import Path
 state = Path(os.environ["STATE"])
 data = json.loads(state.read_text())
@@ -39,6 +40,7 @@ elif args[:2] == ["create", "-n"] and args[-1] == "-":
     else:
         data["seeds"] += 1
         data["seed_images"] += [line.split()[-1] for line in body.splitlines() if line.strip().startswith("image:")]
+        data["seed_pull_secrets"] = yaml.safe_load(body)["spec"]["template"]["spec"].get("imagePullSecrets")
         data["job"] = "succeeded"
         data["menu"] = data["full_menu"]
 elif args[:2] == ["get", "deployments"]:
@@ -182,6 +184,8 @@ class ProductionRerunTests(unittest.TestCase):
         self.set_state(job=None, menu=0)
         self.run_play()
         self.assertEqual(self.data()["seed_images"], [RELEASED["backend-blue"]])
+        # A released image may only be in the private registry
+        self.assertEqual(self.data()["seed_pull_secrets"], [{"name": "ghcr-pull"}])
 
     def test_a_slot_on_a_moving_tag_stops_the_run_before_any_change(self):
         for image in ("howl2go-backend:dev", "howl2go-backend:latest", "howl2go-backend",

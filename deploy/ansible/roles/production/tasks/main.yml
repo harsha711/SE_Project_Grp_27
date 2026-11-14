@@ -140,17 +140,23 @@
         src: "{{ revision_dir }}/deploy/staging/seed/seed-job.yaml"
       register: seed_manifest
 
-    - name: Point the seed Job at the live backend image
+    # The live image may be a release from the private registry, which a node pulls with the slots' pull Secret.
+    - name: Point the seed Job at the live backend image and its pull Secret
       ansible.builtin.set_fact:
-        seed_job: "{{ seed_manifest.content | b64decode | regex_replace('(?m)^( *image:) howl2go-backend:SET-BY-DEPLOY$', '\\1 ' ~ live_backend_image.stdout) }}"
+        seed_job: >-
+          {{ seed_manifest.content | b64decode
+             | regex_replace('(?m)^( *image:) howl2go-backend:SET-BY-DEPLOY$', '\1 ' ~ live_backend_image.stdout)
+             | regex_replace('(?m)^( *)containers:$', '\1imagePullSecrets:\n\1  - name: ghcr-pull\n\1containers:') }}
 
-    # Checked before the Job exists: a manifest the pattern misses would name an image that doesn't exist.
+    # Checked before the Job exists: a manifest the patterns miss would name an image that doesn't exist, or lack
+    # the pull Secret.
     - name: Require the seed Job to use the live backend image
       ansible.builtin.assert:
         that:
           - "('image: ' ~ live_backend_image.stdout) in seed_job"
           - "'SET-BY-DEPLOY' not in seed_job"
-        fail_msg: deploy/staging/seed/seed-job.yaml no longer names howl2go-backend:SET-BY-DEPLOY, so the seed image could not be set.
+          - seed_job is search('(?m)^ *imagePullSecrets:\n *- name: ghcr-pull\n *containers:$')
+        fail_msg: deploy/staging/seed/seed-job.yaml changed shape, so the seed image or its pull Secret could not be set.
 
     - name: Run the staging seed Job against production
       ansible.builtin.command:
