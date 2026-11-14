@@ -289,9 +289,34 @@ Two blank Ubuntu 24.04.5 reservations, one in `server` and one in `db`. The firs
 
 The cart resolved to the same item after every run and after the switch.
 
+### VCL results, 2026-11-14, an added agent, hand edits, cut-off runs and a leftover seed
+
+The production reservations above plus one Ubuntu 24.04.5 agent reservation, so three hosts: `server`, `agents` and `db`. The runs used throwaway integration commits that combined this branch with the staging image-tag and menu-import branches. A user's cart was checked after every step.
+
+| Run | Elapsed | Recap (db / agent / server) | Interpretation |
+| --- | --- | --- | --- |
+| Agent added to the inventory | 733.40 s | `changed=3` / `changed=18` / `changed=8`, all `failed=0` | The agent joined. The database rule went from the server's address alone to `{ 10.40.128.208, 10.40.129.86 }` |
+| Same revision, repeated | 166.22 s | `changed=0` on all three | Idempotency confirmed with an agent |
+| Rule edited by hand to also open port 22, keeping its comment | 67.97 s | `changed=1` / `changed=0` / `changed=0` | The rule was replaced with the expected one |
+| Same revision, repeated | 75.59 s | `changed=0` on all three | Idempotency confirmed |
+| New revision, run cut at 45 s, during "Build and import images" | cut | — | Staging stayed on the previous revision |
+| Same revision, run again | — | `changed=0` / `changed=2` / `changed=3`, all `failed=0` | Finished what the cut run started |
+| Same revision, repeated | — | `changed=0` on all three | Idempotency confirmed |
+| New revision, run cut at 110 s, at "k3s : Enable the firewall rules across reboots" | cut | — | Staging stayed on the previous revision |
+| Same revision, run again | — | `changed=0` / `changed=5` / `changed=6`, all `failed=0` | Finished what the cut run started |
+| Same revision, repeated | — | `changed=0` on all three | Idempotency confirmed |
+| New revision | 298.50 s | `changed=0` / `changed=5` / `changed=6`, all `failed=0` | Staging rolled. The database container matched, including its `howl2go-mongo` data volume, so it kept running; production's seed was skipped |
+| Same revision, repeated | 72.36 s | `changed=0` on all three | Idempotency confirmed |
+| `menu-seed-pending` ConfigMap created by hand, as a cut-off seed leaves it | 79.94 s | `changed=0` / `changed=0` / `changed=4`, all `failed=0` | The seed ran again on the live image and removed the marker: `1146 items, 0 inserted, 0 updated, 0 deleted` |
+| Same revision, repeated | 69.80 s | `changed=0` on all three | Idempotency confirmed |
+
+Production's Secret, slots and menu item IDs were unchanged throughout, and the cart resolved to the same item after every run.
+
+Not tested on VCL: a database container whose data is outside the `howl2go-mongo` volume, since that would mean replacing the live database. The script tests cover it.
+
 ### VCL results, 2026-11-14, staging on the commit tag without `:dev`
 
-Revision `be8b0f2` ran against the two reservations from the run above. Before it, staging ran `:dev` images built from a throwaway test commit (#94 merged with the menu import branch), live production green ran `debd4e5` and idle blue ran `79edd26`.
+Revision `be8b0f2` ran against the two reservations from the "production on a commit tag" runs above. Before it, staging ran `:dev` images built from a throwaway test commit (#94 merged with the menu import branch), live production green ran `debd4e5` and idle blue ran `79edd26`.
 
 | Run | Elapsed | Recap (db / server) | Interpretation |
 | --- | --- | --- | --- |
