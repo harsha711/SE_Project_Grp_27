@@ -23,7 +23,11 @@ rendered="$(for manifest in "$manifests"/*.yaml; do
   echo ---
 done)"
 # CRLF, a quoted image or a registry prefix would slip past the pattern and quietly keep :dev.
-stray="$(grep -E '^ *(image|version):' <<<"$rendered" | grep -Fv -e ":$tag" -e "\"$tag\"" || true)"
+# Whole-line matches, so a hardcoded tag that merely starts with this one (1.2.0-old for 1.2.0) is caught too.
+# '.' is the only character the tag pattern allows that a regex treats specially.
+re="${tag//./\\.}"
+stray="$(grep -E '^ *(image|version):' <<<"$rendered" |
+  grep -Ev -e "^ *image: howl2go-[a-z]+:$re\$" -e "^ *version: \"$re\"\$" || true)"
 [ -z "$stray" ] || fail "manifest lines not rewritten to $tag: $stray"
 
 # kubectl exits 1 whenever something already exists, so its exit code can't tell a re-run from a failure.

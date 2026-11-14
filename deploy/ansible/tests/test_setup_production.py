@@ -1,5 +1,7 @@
 """Check that setup-production.sh creates slots on one fixed image tag, against a fake kubectl."""
 import os
+import re
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -36,6 +38,22 @@ class SetupProductionTests(unittest.TestCase):
                      ("production", "-x"), ("production", ""), ("production",)):
             with self.subTest(args=args):
                 self.assertEqual(self.run_setup(*args).returncode, 1)
+                self.assertFalse(self.sent.exists())
+
+    def test_a_hardcoded_tag_that_only_resembles_the_tag_is_refused(self):
+        # A copy of the script and manifests, with one slot pinned to another build
+        copy = Path(self.temp.name) / "repo"
+        shutil.copytree(SCRIPT.parent, copy / "scripts/release")
+        shutil.copytree(SCRIPT.parents[2] / "deploy/production", copy / "deploy/production")
+        manifest = copy / "deploy/production/backend-green.yaml"
+        original = manifest.read_text()
+        for pinned in ("1.2.0-old", "1x2x0"):
+            with self.subTest(pinned=pinned):
+                manifest.write_text(re.sub(r"(?m)^( *image: howl2go-backend):\S+$", rf"\1:{pinned}", original))
+                result = subprocess.run(["bash", str(copy / "scripts/release/setup-production.sh"), "production",
+                                         "1.2.0"], env=self.env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"howl2go-backend:{pinned}", result.stderr)
                 self.assertFalse(self.sent.exists())
 
 
