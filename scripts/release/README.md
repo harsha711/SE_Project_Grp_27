@@ -12,6 +12,7 @@ Small scripts for blue/green releases. They're meant to be called by the release
 | `switch-slot.sh`      | `switch-slot.sh <component> <namespace>`                  | Moves users to the candidate slot                                              |
 | `rollback.sh`         | `rollback.sh <component> <namespace>`                     | Moves users back to the slot they were on before the last switch               |
 | `synthetic-traffic.sh` | `synthetic-traffic.sh <component> <namespace> <live\|preview> [seconds] [rate]` | Sends test traffic from a k6 Job in the cluster and saves the results |
+| `slo-gate.sh`         | `slo-gate.sh <component> <namespace> <live\|preview>`     | Checks that slot against the SLOs after test traffic, from Prometheus and the traffic's results |
 
 `component` is `backend` or `frontend`.
 
@@ -60,6 +61,30 @@ A candidate on the preview slot gets no real users, so `synthetic-traffic.sh` se
 -   The namespace must be the blue/green one: the script stops if it has no `<component>-preview` Service, since frontend traffic would otherwise reach production through Traefik's catch-all route
 -   The test user is `k6-release@example.com`. Its password is generated once into the `k6-test-user` Secret and never printed. If the Secret is lost but the user still exists, the run stops with a message saying so
 -   Runs write to that namespace's database: the test user, and a session and cart for each k6 user (sessions expire after 24 hours, carts after 7 days). The `k6-test-user` Secret and the `k6-release-traffic` ConfigMap stay in the namespace, and each Job is removed an hour after it finishes. Runs for the same component and target share one Job name, so run them one at a time: starting a second run removes the first one's Job
--   Results go to `out/traffic-<component>.json` (`OUT_DIR` changes the folder) as one JSON object: `component`, `target`, `requests`, `failed`, `failed_ratio`, `connection_failures` (timeouts, refused or reset connections), `dropped_iterations`, `p95_ms` and `passed`. `passed` is true only when the run stayed under the failure limit and the Job succeeded, the same case in which the script exits 0. The previous file is removed when a run starts. The script doesn't check how many requests were sent; `dropped_iterations` shows when k6 couldn't keep up
+-   Results go to `out/traffic-<component>.json` (`OUT_DIR` changes the folder) as one JSON object: `component`, `namespace`, `target`, `requests`, `failed`, `failed_ratio`, `connection_failures` (timeouts, refused or reset connections), `dropped_iterations`, `p95_ms`, `seconds`, `started_at` and `ended_at` (when the test traffic started, after the test user's login, and when the run ended, in seconds since 1970 by the cluster's clock) and `passed`. `passed` is true only when the run stayed under the failure limit and the Job succeeded, the same case in which the script exits 0. The previous file is removed when a run starts. The script doesn't check how many requests were sent (the release gate checks how many Prometheus recorded for the slot); `dropped_iterations` shows when k6 couldn't keep up
 -   A request fails when it gets an unexpected status, a redirect or no answer. The run stops early once more than 1% fail after the first minute, and the script exits 1. It also exits 1 if the k6 pod can't start (for example the image can't be pulled), or the Job can't finish within the run time plus 3 minutes
 -   These numbers matter because Prometheus can miss failures: Traefik records nothing for its own 503 when a Service has no pods, and the backend doesn't record clients that disconnect early
+
+## Release gate
+
+`slo-gate.sh` decides whether a slot is good enough for users: the preview slot before the switch, and the live slot after it. Run it straight after `synthetic-traffic.sh` for the same component and target:
+
+    FOOD_ITEM_ID=<id of a food item in the database> scripts/release/synthetic-traffic.sh backend production preview
+    scripts/release/slo-gate.sh backend production preview
+
+It exits 0 when every check passes, and 1 when any check fails or can't be read, so missing data is a failure. It finds the slot and version behind the `<component>` or `<component>-preview` Service, then checks:
+
+-   The SLIs from `monitoring/rules/sli.rules.yaml` against `monitoring/slo-thresholds.conf`: enough requests in the 5 minute window, an error ratio within its limit and a p95 under its limit. Backend numbers are for that slot and version only. Frontend numbers come from Traefik for the live or preview Service, since Traefik doesn't know slots or versions
+-   The slot's pods for the whole test run: always an available pod and every wanted replica available, no container restarts, and for the backend no failed scrape. Restarts are read from Kubernetes, because Prometheus only sees them after its next scrape. A pod created after the test traffic started fails the check, since the results would be for pods that are gone, such as an earlier candidate's
+-   The test traffic's results in `out/traffic-<component>.json`: the run passed, it was for this component, namespace and target, it started at least the 5 minute window plus 30 seconds earlier so the window only holds its requests, and it ended no more than 2 minutes earlier
+
+Each source misses something the others catch. Traefik doesn't count its own 503 when a Service has no pods. A quick crash can fall between Prometheus scrapes, and with two pods the test traffic may not notice it at all. The error ratio only counts 5xx, over a window that can still hold earlier requests, while the test traffic counts every unexpected answer, including 4xx and redirects, and only its own requests. Both allow up to 1%, so a fault in fewer than 1% of the test's requests can still pass.
+
+-   It prints every failed check and a summary, and writes `out/gate-<component>.json` (`OUT_DIR` changes the folder) with the slot, version, measured values, limits, failures and `passed`. The previous file is removed as soon as the component is known, before the other inputs are checked. Gate runs for the same component share this file, so run them one at a time
+-   It reads Prometheus through the Kubernetes API with `kubectl get --raw`, so no port-forward is needed, but the kubeconfig must be allowed to use the `services/proxy` resource in the `monitoring` namespace
+-   The gate doesn't retry. A failure on the SLOs, the pods or the traffic results is final for that candidate. When the reason says Prometheus or Kubernetes couldn't be read, run the test traffic and then the gate again
+-   The frontend checks can't tell versions apart, so they rely on the test traffic starting after the candidate was deployed or the switch was made
+-   It compares times from the k6 pod, Prometheus and Kubernetes, which all come from the cluster's clocks, and assumes those clocks agree
+-   It needs GNU `date` (Git Bash and Linux have it) to read restart times
+-   Pod data comes from kube-state-metrics. If more than about two of its scrapes are missing during the run, the pod checks fail, since the gap could hide a pod that wasn't ready
+-   Adding replicas to a slot during the run fails the gate: a new pod counts as missing until it is ready, and it is newer than the traffic
