@@ -24,7 +24,7 @@ The Grafana password is generated on the first run and stored in the `grafana-ad
 | --------------------------------- | ------------------------------------------------ | ------------------------- |
 | Backend pods in production (and staging, once it exists) | Request duration and counts per route, Node.js runtime | `podmonitors/backend.yaml` |
 | Traefik                           | Requests and duration per Service, used for the frontend, which has no `/metrics` | `podmonitors/traefik.yaml` |
-| kube-state-metrics, node-exporter | Pod state and node CPU, memory and disk          | The chart                 |
+| kube-state-metrics, node-exporter | Pod state (with each pod's component, slot and version labels) and node CPU, memory and disk | The chart                 |
 
 Backend series get `component`, `slot` and `version` labels from the pod, so each slot and version can be queried on its own. `namespace` tells staging and production apart.
 
@@ -60,6 +60,17 @@ Log in to Grafana as `admin`. To get the password:
 
 The password commands Helm prints after an install don't apply here, because they look for a different Secret.
 
+## Dashboards
+
+`install.sh` loads the files in `dashboards/` into Grafana as ConfigMaps with the `grafana_dashboard` label, which Grafana picks up on its own. In Grafana they are under Dashboards, with the `howl2go` tag.
+
+- **HOWL2GO service overview**: request rate, error ratio and p95 latency for the backend's core routes and for the frontend, in the namespace picked at the top. The dashed lines are the SLO limits.
+- **HOWL2GO blue/green releases** (production only): which slot each Service sends requests to, the version and ready pods in each slot, when the live slot changed, and the two slots side by side.
+
+The panels use the 5-minute rates from `rules/sli.rules.yaml`, so a change takes up to 5 minutes to show fully. Frontend panels compare the live and preview Services, because Traefik counts requests per Service, not per slot. The live slot comes from the pods behind each stable Service, and the version per slot from the pods' labels, which kube-state-metrics exports (`helm/values.yaml`).
+
+The SLO lines are written into the dashboard files. If `slo-thresholds.conf` changes, update the dashboards too. To change a dashboard, edit the file in `dashboards/` and re-run `install.sh`. To copy changes made in Grafana, use Export as JSON with sharing externally turned off, since a shared export points at a data source the files can't fill in. When a file is renamed or removed, delete its old `dashboard-<name>` ConfigMap, or Grafana keeps showing it.
+
 ## Check it's working
 
     kubectl get pods -n monitoring
@@ -72,6 +83,7 @@ The `Watchdog` alert is always firing. It's there to show that alerting works.
 
     kubectl delete -f monitoring/podmonitors/
     kubectl delete -f monitoring/rules/
+    kubectl delete configmap -n monitoring -l app.kubernetes.io/part-of=howl2go-monitoring
     helm uninstall monitoring -n monitoring
 
 `traefik-metrics.yaml` stays in place, since removing it would restart Traefik for no benefit. This also leaves the Prometheus volume, the `grafana-admin` Secret and the chart's CRDs in place, so a later install keeps the old data and password. To delete the stored metrics and the password as well:
