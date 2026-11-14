@@ -67,12 +67,15 @@ Backend latency per route:
 
 Backend traffic was a cart journey per test user (view, add, update, remove, profile), with login about 9% of requests. Frontend traffic requested six pages and a small login flow, which also sent about 0.1 logins a second to the live backend.
 
-The backend was measured again on a VCL reservation (Ubuntu 24.04, 4 CPUs, 8 GB) shared with staging and the monitoring stack, with the same traffic on the preview slot. No requests failed.
+Both were measured again on a VCL reservation (Ubuntu 24.04, 4 CPUs, 8 GB) shared with staging and the monitoring stack, with the same traffic on the preview slot, one after the other. No requests failed.
 
-| Route | p95 on VCL |
-| ----- | ---------- |
+| Measured on VCL | p95 |
+| --------------- | --- |
 | `/api/users/login` | 490 ms |
 | `/api/users/profile`, `/api/cart`, `/api/cart/items`, `/api/cart/items/:foodItemId` | Under 50 ms |
+| Frontend, through Traefik | Under 50 ms |
+
+The frontend's login flow is about 2% of its requests, below the 5% a p95 leaves out, so the slow login doesn't show in the frontend's p95.
 
 ## Limits
 
@@ -80,7 +83,7 @@ The backend was measured again on a VCL reservation (Ubuntu 24.04, 4 CPUs, 8 GB)
 - **The password routes' limit sits on a bucket edge.** The buckets go 0.3, 0.5 and 1 second, so a p95 can only be judged at those edges. Login on VCL is just under 0.5 seconds, so a 0.5 limit would fail at random, while 1 second still catches login getting twice as slow.
 - **Frontend latency includes the backend** for routes the frontend forwards, and Traefik can't separate them by path. Test traffic sticks to pages and a small login flow. LLM routes are left out, or their calls would break the 500 ms SLO.
 - **Traefik doesn't count its own 503s** when a Service has no pods, so the frontend SLI can't catch that alone.
-- **A local cluster isn't VCL.** The backend has been measured on VCL (above). The frontend still has to be, and its SLO reviewed against the numbers.
+- **A local cluster isn't VCL.** Both components were measured on VCL as well (above), and the SLOs hold there. They need measuring again if the VCL size or the test traffic changes.
 
 ## Check the rules
 
