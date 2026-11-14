@@ -49,6 +49,6 @@ On PowerShell, escape the quotes in the patch: `'{\"spec\":{\"selector\":{\"slot
 
 The `version` label on a pod is copied into `APP_VERSION`, so the backend reports it at `/api/health` and in `app_info` at `/metrics`. It stays out of the Deployment selector, because a selector can't change after creation.
 
-Release images are tagged with their commit's full SHA by `scripts/release/build-images.sh`. A node reuses an image it already has, so deploying a reused tag like `:dev` can run old code under a new version label, and a restarted old slot can pick up the new code, which breaks rollback. `deploy-candidate.sh` refuses `:dev`, `:latest` and untagged images for this reason. The slots start on `:dev` until the first release.
+Release images are tagged with their commit's full SHA by `scripts/release/build-images.sh`. A node reuses an image it already has, so deploying a reused tag like `:dev` can run old code under a new version label, and a restarted old slot can pick up the new code, which breaks rollback. `deploy-candidate.sh` refuses `:dev`, `:latest` and untagged images for this reason. New slots start on the tag given to `setup-production.sh`, and keep it until a release replaces it.
 
 The slots pull release images from the private registry with the `ghcr-pull` Secret (see `scripts/release/README.md`).
