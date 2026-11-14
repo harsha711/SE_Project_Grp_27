@@ -44,6 +44,9 @@ elif args[:1] == ['create'] and args[-2:] == ['-f', '-']:
     else:
         with open(os.environ['CREATED'], 'a') as out:
             out.write(body)
+elif args[:2] == ['label', '--local']:
+    # Pass the YAML through with the requested labels so the test can see what reaches apply.
+    sys.stdout.write(sys.stdin.read() + '# labels: ' + ' '.join(args[6:]) + '\\n')
 elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
     with open(os.environ['APPLIED'], 'a') as out:
         out.write(sys.stdin.read())
@@ -88,6 +91,24 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
         self.assertFalse(self.manifest.exists())
         self.assertFalse(any(cmd[0] == 'create' and 'seed/seed-job.yaml' in cmd for cmd in self.commands()))
         self.assertTrue(any(cmd[0] == 'wait' for cmd in self.commands()))
+
+    def test_generated_objects_are_labeled_on_every_run(self):
+        for existing in ('false', 'true'):
+            with self.subTest(existing_secret=existing):
+                self.calls.unlink(missing_ok=True)
+                (self.root / 'applied').unlink(missing_ok=True)
+                self.env['EXISTING_SECRET'] = existing
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                labels = [cmd for cmd in self.commands() if cmd[0] == 'label']
+                self.assertIn(['label', 'secret', 'backend-secrets', '-n', 'staging', '--overwrite',
+                               'app.kubernetes.io/name=howl2go', 'app.kubernetes.io/component=backend'],
+                              labels)
+                self.assertIn(['label', '--local', '-f', '-', '-o', 'yaml',
+                               'app.kubernetes.io/name=howl2go', 'app.kubernetes.io/component=seed'],
+                              labels)
+                self.assertIn('# labels: app.kubernetes.io/name=howl2go app.kubernetes.io/component=seed',
+                              (self.root / 'applied').read_text())
 
     def test_failed_job_exits_before_waiting_and_preserves_diagnostics(self):
         self.env.update(EXISTING_SECRET='true', EXISTING_JOB='true', FAILED_JOB='true')

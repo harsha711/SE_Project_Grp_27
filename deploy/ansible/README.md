@@ -101,12 +101,12 @@ Add a third reservation in a `db` group. It stays out of the cluster:
 
 After the cluster play, two more plays run:
 
-- **On the `db` host:** Docker runs `mongo:4.4` with authentication, listening only on the private IP and localhost. The root password is generated once into `/opt/howl2go-db/mongo.env` (root-only) and kept on later runs. One nftables rule, tagged `howl2go-mongo` with the node list, lets only the cluster nodes reach port 27017, and a startup service restores it after reboot. Only rules with that tag are replaced; an untagged rule for 27017 added by hand stays until you delete it.
-- **On the server:** `backend-secrets` is created in `production` once, with the database URI and generated JWT and session secrets, sent through stdin so no value appears in process arguments or logs. If the database host's address changes, only `MONGODB_URI` is updated and the backend slots restart. `scripts/release/setup-production.sh` creates any missing slots, Services and ingress. The menu is seeded with the staging seed Job only while production has no menu items. The run then checks backend readiness through the live `backend` Service and the frontend through the catch-all ingress.
+- **On the `db` host:** Docker runs `mongo:4.4` with authentication, listening only on the private IP and localhost. The root password is generated once into `/opt/howl2go-db/mongo.env` (root-only) and kept on later runs. Each run logs in with it before production is touched; if the file was lost or edited, the run stops there, because the data volume keeps the original password, which is still in the production `MONGODB_URI`. One nftables rule, tagged `howl2go-mongo` with the node list, lets only the cluster nodes reach port 27017, and a startup service restores it after reboot. Only rules with that tag are replaced; an untagged rule for 27017 added by hand stays until you delete it.
+- **On the server:** before anything changes, the run stops if an existing production slot runs a tag that moves between builds (`:dev`, `:latest` or no tag), naming them. Delete the idle ones and rerun to recreate them on this commit; for a live one, release a fixed tag to the idle slot and switch first. `backend-secrets` is created in `production` once, with the database URI and generated JWT and session secrets, sent through stdin so no value appears in process arguments or logs. If the database host's address changes, only `MONGODB_URI` is updated. Each backend slot records the Secret version it was started with and restarts whenever the Secret has changed since: after this run's update, on the rerun after a run that updated it and then failed, or after a hand edit. The first run that records the version restarts both backend slots once. `scripts/release/setup-production.sh` creates any missing slots, Services and ingress, with new slots on this commit's image tag. Existing slots keep their image, so a restart re-runs the same code; production changes version only through a release. The menu is seeded with the staging seed Job only while production has no menu items, running the live backend slot's image. The run then checks backend readiness through the live `backend` Service and the frontend through the catch-all ingress.
 
 MongoDB uses host networking rather than a published port. Docker accepts a published port in its own forwarding rules before the INPUT chain is checked, so a port published that way is reachable from any VCL address even with a scoped INPUT rule. With host networking, the scoped rule and VCL's final reject are what decide.
 
-Without a `db` group these plays do nothing. Production's slots are created with the `:dev` tag the playbook also builds, and are not restarted when it changes; per-release image tags are tracked in #80.
+Without a `db` group these plays do nothing. Images are built and imported on each node, not pulled from a registry, so a node that joins after production's first deploy doesn't have that commit's image and can't run its slots until they are released from a registry (#80).
 
 ## Repeat and record idempotency
 
@@ -274,3 +274,17 @@ Two blank Ubuntu 24.04.5 reservations ran revision `f390278`, and the last three
 The node wait found the single server node by name, and the database password appears in none of these runs' output.
 
 Not tested: an agent node together with a `db` host; the agent runs are recorded above.
+
+### VCL results, 2026-11-14, production on a commit tag
+
+Two blank Ubuntu 24.04.5 reservations, one in `server` and one in `db`. The first run used `9c922ed`, from before production was pinned, so production started the way older deployments did: all four slots on `:dev`, seeded by the old import. A user then put a menu item in their cart through the live backend, and the later runs checked that the cart still resolved.
+
+| Run | Elapsed | Recap (db / server) | Interpretation |
+| --- | --- | --- | --- |
+| `9c922ed` on blank reservations | 729.73 s | `changed=10` / `changed=22`, both `failed=0` | Production created on `:dev` and seeded |
+| `debd4e5` against that production | 307.12 s | `changed=1` / `failed=1` | Stopped at the moving-tag check, naming all four slots, before any production change: the Secret's resourceVersion, every slot's generation and the seed Job were unchanged. The db change was the new firewall script file; the rule itself was not rewritten |
+| Release, by hand | — | — | `deploy-candidate.sh` and `switch-slot.sh` put the commit's image on green for both components and switched to it. Releasing it again was a no-op ("already live"), so the idle blue slots stayed on `:dev` as the rollback copy, which is why the error message says to delete idle ones |
+| Idle blue slots deleted, `79edd26` (later amended to correct one comment, now `4d27e10`) | 184.45 s | `changed=0` / `changed=8`, both `failed=0` | Blue was recreated on `79edd26`. Both backend slots took the Secret-version restart, and live green kept its released image |
+| Same revision, repeated | 68.41 s | `changed=0` on both, `failed=0` | Idempotency confirmed |
+
+The cart resolved to the same item after every run and after the switch.

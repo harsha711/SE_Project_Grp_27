@@ -6,6 +6,24 @@
       hostvars[db_host].mongo_bind_ip }}:27017/howl2go?authSource=admin
   no_log: true
 
+# Checked before anything changes: the Secret restart below must re-run the same code, not move a slot onto
+# whatever :dev was built last, which would skip the release checks and overwrite the rollback copy.
+- name: Read the production slot images
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, get, deployments, '-n', production, '-l', app.kubernetes.io/name=howl2go, '-o', 'jsonpath={range .items[*]}{.metadata.name}={.spec.template.spec.containers[0].image}{"\n"}{end}']
+  register: production_images
+  changed_when: false
+
+- name: Require existing production slots to run a fixed image tag
+  ansible.builtin.assert:
+    that: moving | length == 0
+    fail_msg: >-
+      {{ moving | join(', ') }} run a tag that moves between builds, so restarting them could change their code.
+      Delete the idle ones so this run recreates them on {{ source_revision.stdout }}. For a live one, first release a
+      fixed tag to the idle slot with scripts/release/deploy-candidate.sh and switch-slot.sh, then delete it once idle.
+  vars:
+    moving: "{{ production_images.stdout_lines | select('search', '=([^/]*/)*[^/:]*(:(dev|latest))?$') | list }}"
+
 # The name tells an existing Secret apart from one without MONGODB_URI, which must be patched, not created.
 - name: Read the database URI in the production Secret
   ansible.builtin.command:
@@ -41,22 +59,33 @@
     argv: [/usr/local/bin/k3s, kubectl, patch, secret, backend-secrets, '-n', production, '--type', merge, '--patch-file', /dev/stdin]
     stdin: "{{ {'stringData': {'MONGODB_URI': production_mongo_uri}} | to_json }}"
   when: production_secret.stdout != '' and (production_secret.stdout.split(' ') + [''])[1] | b64decode != production_mongo_uri
-  register: production_uri
   no_log: true
 
 - name: Create any missing production slots, Services and ingress
   ansible.builtin.command:
-    argv: [bash, "{{ revision_dir }}/scripts/release/setup-production.sh", production]
+    argv: [bash, "{{ revision_dir }}/scripts/release/setup-production.sh", production, "{{ source_revision.stdout }}"]
   environment:
     KUBECONFIG: /etc/rancher/k3s/k3s.yaml
     PATH: "/usr/local/bin:/usr/bin:/bin"
   register: production_setup
   changed_when: production_setup.stdout is search('\] [1-9][0-9]* created')
 
-- name: Restart the backend slots so they read the new database URI
+- name: Read the production Secret version
   ansible.builtin.command:
-    argv: [/usr/local/bin/k3s, kubectl, rollout, restart, deployment/backend-blue, deployment/backend-green, '-n', production]
-  when: production_uri is changed
+    argv: [/usr/local/bin/k3s, kubectl, get, secret, backend-secrets, '-n', production, '-o', 'jsonpath={.metadata.resourceVersion}']
+  register: production_secret_version
+  changed_when: false
+
+# Pods read the Secret only at start. Recording its version on the pod template restarts the backend whenever the
+# running slots predate the Secret: after this run's patch, an earlier run that patched and then failed, or a hand edit.
+- name: Restart the backend slots started before the current Secret
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, patch, "deployment/{{ item }}", '-n', production, '--type', merge, '-p', "{{ patch | to_json }}"]
+  vars:
+    patch: {spec: {template: {metadata: {annotations: {howl2go/backend-secrets-version: "{{ production_secret_version.stdout }}"}}}}}
+  loop: [backend-blue, backend-green]
+  register: production_restart
+  changed_when: "'(no change)' not in production_restart.stdout"
 
 - name: Find the live slots
   ansible.builtin.command:
@@ -72,6 +101,13 @@
   loop: "{{ live_slots.results }}"
   loop_control:
     label: "{{ item.item }}-{{ item.stdout }}"
+  changed_when: false
+
+# The seed runs the code that will read the menu: the live backend slot's image, not this revision's.
+- name: Find the live backend image
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, get, "deployment/backend-{{ live_slots.results[0].stdout }}", '-n', production, '-o', 'jsonpath={.spec.template.spec.containers[0].image}']
+  register: live_backend_image
   changed_when: false
 
 - name: Check whether production has menu data
@@ -99,9 +135,27 @@
           - production
           - "--from-file={{ revision_dir }}/app/data/fast-food/FastFoodNutritionMenuV3.csv"
 
+    - name: Read the staging seed Job
+      ansible.builtin.slurp:
+        src: "{{ revision_dir }}/deploy/staging/seed/seed-job.yaml"
+      register: seed_manifest
+
+    - name: Point the seed Job at the live backend image
+      ansible.builtin.set_fact:
+        seed_job: "{{ seed_manifest.content | b64decode | regex_replace('(?m)^( *image:) howl2go-backend:dev$', '\\1 ' ~ live_backend_image.stdout) }}"
+
+    # Checked before the Job exists: a manifest the pattern misses would seed with :dev.
+    - name: Require the seed Job to use the live backend image
+      ansible.builtin.assert:
+        that:
+          - "('image: ' ~ live_backend_image.stdout) in seed_job"
+          - "'image: howl2go-backend:dev' not in seed_job"
+        fail_msg: deploy/staging/seed/seed-job.yaml no longer names howl2go-backend:dev, so the seed image could not be set.
+
     - name: Run the staging seed Job against production
       ansible.builtin.command:
-        argv: [/usr/local/bin/k3s, kubectl, create, '-n', production, '-f', "{{ revision_dir }}/deploy/staging/seed/seed-job.yaml"]
+        argv: [/usr/local/bin/k3s, kubectl, create, '-n', production, '-f', '-']
+        stdin: "{{ seed_job }}"
 
     - name: Wait for the seed to finish
       ansible.builtin.command:

@@ -1,17 +1,34 @@
 #!/usr/bin/env bash
 # Creates the production slots, Services and ingress if they don't exist yet.
 # Safe to re-run: anything that already exists is left alone, so a live slot is never reset.
-# Usage: setup-production.sh <namespace>
+# Usage: setup-production.sh <namespace> <image-tag>
 set -euo pipefail
 source "$(dirname "$0")/helpers.sh"
 
-[ "$#" -eq 1 ] || fail "usage: setup-production.sh <namespace>"
+[ "$#" -eq 2 ] || fail "usage: setup-production.sh <namespace> <image-tag>"
 namespace="$1"
+tag="$2"
 manifests="$(dirname "$0")/../../deploy/production"
+
+# New slots start on one build's tag. On a moving tag such as :dev, any restart or reschedule could change the code
+# without a release, and the idle slot would stop being a copy of the old version to roll back to.
+# The pattern also keeps the tag a valid label value with nothing for sed to interpret.
+[[ "$tag" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$ ]] ||
+  fail "image tag must be 1-63 letters, digits, '.', '_' or '-', starting and ending alphanumeric"
+[[ "$tag" != dev && "$tag" != latest ]] || fail "image tag '$tag' moves between builds; pass a commit or release tag"
+
+# Rendered before any kubectl call, so a manifest the pattern misses changes nothing.
+rendered="$(for manifest in "$manifests"/*.yaml; do
+  sed -e "s/^\( *image: howl2go-[a-z]*\):dev\$/\1:$tag/" -e "s/^\( *version:\) dev\$/\1 \"$tag\"/" "$manifest"
+  echo ---
+done)"
+# CRLF, a quoted image or a registry prefix would slip past the pattern and quietly keep :dev.
+stray="$(grep -E '^ *(image|version):' <<<"$rendered" | grep -Fv -e ":$tag" -e "\"$tag\"" || true)"
+[ -z "$stray" ] || fail "manifest lines not rewritten to $tag: $stray"
 
 # kubectl exits 1 whenever something already exists, so its exit code can't tell a re-run from a failure.
 # Accept only the lines we expect and fail on anything else, such as an unreachable cluster or a bad manifest.
-output="$(kubectl create --save-config -n "$namespace" -f "$manifests" 2>&1)" || true
+output="$(kubectl create --save-config -n "$namespace" -f - <<<"$rendered" 2>&1)" || true
 
 unexpected="$(echo "$output" | grep -v ' created$' | grep -v 'AlreadyExists' | grep -v '^Warning:' | grep -v '^$' || true)"
 [ -z "$unexpected" ] || fail "$unexpected"

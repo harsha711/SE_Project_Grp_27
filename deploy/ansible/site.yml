@@ -217,8 +217,9 @@
   gather_facts: true
   any_errors_fatal: true
   vars:
-    # Facts gathered by the cluster play give each node's private address.
-    mongo_peers: "{{ groups['all'] | difference(groups['db']) | map('extract', hostvars, ['ansible_' + mongo_iface, 'ipv4', 'address']) | join(',') }}"
+    # Facts gathered by the cluster play give each node's private address. difference() has no fixed order,
+    # so the list is sorted to keep the firewall rule and its config file unchanged on a repeat run.
+    mongo_peers: "{{ groups['all'] | difference(groups['db']) | map('extract', hostvars, ['ansible_' + mongo_iface, 'ipv4', 'address']) | sort | join(',') }}"
   pre_tasks:
     - name: Validate the database host before changing it
       ansible.builtin.assert:
