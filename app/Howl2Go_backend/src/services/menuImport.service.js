@@ -3,30 +3,42 @@ import csv from "csv-parser";
 import FastFoodItem from "../models/FastFoodItem.js";
 import { classifyItem } from "../utils/foodClassifier.js";
 
-const parseNumber = (value) => {
-    if (!value || value.trim() === "") {
+// Column -> field. Every column must be in the file, so a renamed header fails the import instead of emptying a field.
+const COLUMNS = {
+    Calories: "calories",
+    "Calories from Fat": "caloriesFromFat",
+    "Total Fat (g)": "totalFat",
+    "Saturated Fat (g)": "saturatedFat",
+    "Trans Fat (g)": "transFat",
+    "Cholesterol (mg)": "cholesterol",
+    "Sodium (mg)": "sodium",
+    "Carbs (g)": "carbs",
+    "Fiber (g)": "fiber",
+    "Sugars (g)": "sugars",
+    "Protein (g)": "protein",
+    "Weight Watchers Pnts": "weightWatchersPoints",
+};
+const HEADERS = ["Company", "Item", ...Object.keys(COLUMNS)];
+
+// A blank cell has no value. "<1" and "<5" are in the source data and have always been stored as unknown.
+// Anything else that isn't a number is an error, so a typo can't quietly erase a value.
+const parseNumber = (value, column) => {
+    const text = (value ?? "").trim();
+    if (text === "" || /^<\d+(\.\d+)?$/.test(text)) {
         return null;
     }
-    const parsed = parseFloat(value);
-    return isNaN(parsed) ? null : parsed;
+    const parsed = Number(text);
+    if (!Number.isFinite(parsed)) {
+        throw new Error(`${column} is "${text}", not a number`);
+    }
+    return parsed;
 };
 
 const toItem = (row) => ({
     company: row.Company.trim(),
     item: row.Item.trim(),
     ...classifyItem(row.Item, row.Company),
-    calories: parseNumber(row["Calories"]),
-    caloriesFromFat: parseNumber(row["Calories from Fat"]),
-    totalFat: parseNumber(row["Total Fat (g)"]),
-    saturatedFat: parseNumber(row["Saturated Fat (g)"]),
-    transFat: parseNumber(row["Trans Fat (g)"]),
-    cholesterol: parseNumber(row["Cholesterol (mg)"]),
-    sodium: parseNumber(row["Sodium (mg)"]),
-    carbs: parseNumber(row["Carbs (g)"]),
-    fiber: parseNumber(row["Fiber (g)"]),
-    sugars: parseNumber(row["Sugars (g)"]),
-    protein: parseNumber(row["Protein (g)"]),
-    weightWatchersPoints: parseNumber(row["Weight Watchers Pnts"]),
+    ...Object.fromEntries(Object.entries(COLUMNS).map(([column, field]) => [field, parseNumber(row[column], column)])),
 });
 
 /**
@@ -36,35 +48,53 @@ const toItem = (row) => ({
 export const parseMenuCsv = (csvPath) =>
     new Promise((resolve, reject) => {
         const items = [];
+        const errors = [];
+        let rowNumber = 0;
         fs.createReadStream(csvPath)
             .on("error", reject)
             .pipe(
                 csv({
                     // Headers in the CSV contain line breaks and repeated spaces
-                    mapHeaders: ({ header }) => header.replace(/\r?\n/g, " ").replace(/\s+/g, " ").trim(),
+                    mapHeaders: ({ header }) => header.replace(/\s+/g, " ").trim(),
                 })
             )
+            .on("headers", (headers) => {
+                const missing = HEADERS.filter((header) => !headers.includes(header));
+                if (missing.length > 0) {
+                    errors.push(`missing columns: ${missing.join(", ")}`);
+                }
+            })
             .on("data", (row) => {
-                // Blank and repeated header rows have no company or item
-                if (row.Company?.trim() && row.Item?.trim()) {
-                    items.push(toItem(row));
+                rowNumber += 1;
+                // Some rows name only a company and are otherwise blank
+                const { Company: company = "", ...rest } = row;
+                if (Object.values(rest).every((value) => !value?.trim())) {
+                    return;
+                }
+                try {
+                    if (!company.trim() || !row.Item?.trim()) {
+                        throw new Error("Company and Item are both required");
+                    }
+                    const item = toItem(row);
+                    const invalid = new FastFoodItem(item).validateSync();
+                    if (invalid) {
+                        throw invalid;
+                    }
+                    items.push(item);
+                } catch (error) {
+                    errors.push(`data row ${rowNumber}: ${error.message}`);
                 }
             })
             .on("error", reject)
             .on("end", () => {
-                if (items.length === 0) {
+                if (errors.length > 0) {
+                    const count = errors.length === 1 ? "1 problem" : `${errors.length} problems`;
+                    reject(new Error(`${csvPath} is invalid (${count}); first: ${errors[0]}`));
+                } else if (items.length === 0) {
                     reject(new Error(`${csvPath} has no menu items`));
-                    return;
+                } else {
+                    resolve(items);
                 }
-                const invalid = items
-                    .map((item, index) => [index, new FastFoodItem(item).validateSync()])
-                    .filter(([, error]) => error);
-                if (invalid.length > 0) {
-                    const [index, error] = invalid[0];
-                    reject(new Error(`${invalid.length} invalid menu rows; row ${index + 1}: ${error.message}`));
-                    return;
-                }
-                resolve(items);
             });
     });
 

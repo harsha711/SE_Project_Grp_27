@@ -30,10 +30,33 @@ describe("parseMenuCsv", () => {
         await expect(parseMenuCsv(path.join(dir, "missing.csv"))).rejects.toThrow(/ENOENT/);
     });
 
+    // Writes a copy of the real CSV with one change, so only that change can make it fail
+    const variant = (name, edit) => {
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, edit(fs.readFileSync(CSV, "utf8")));
+        return file;
+    };
+
     test("rejects a file with no menu rows", async () => {
-        const empty = path.join(dir, "empty.csv");
-        fs.writeFileSync(empty, "Company,Item,Calories\n,,\n");
+        const empty = variant("empty.csv", (text) => text.split("McDonald’s,Hamburger")[0]);
         await expect(parseMenuCsv(empty)).rejects.toThrow(/no menu items/);
+    });
+
+    test("rejects a renamed column instead of emptying that field", async () => {
+        const renamed = variant("renamed.csv", (text) => text.replace('"Sodium \n(mg)"', "Sodium mg"));
+        await expect(parseMenuCsv(renamed)).rejects.toThrow(/missing columns: Sodium \(mg\)/);
+    });
+
+    test("rejects a row with values but no item name", async () => {
+        const unnamed = variant("unnamed.csv", (text) => text.replace("McDonald’s,Hamburger,", "McDonald’s,,"));
+        await expect(parseMenuCsv(unnamed)).rejects.toThrow(/Company and Item are both required/);
+    });
+
+    test("rejects a value that isn't a number, but keeps '<1' as unknown", async () => {
+        const typo = variant("typo.csv", (text) => text.replace("McDonald’s,Cheeseburger,300,", "McDonald’s,Cheeseburger,N/A,"));
+        await expect(parseMenuCsv(typo)).rejects.toThrow(/Calories is "N\/A", not a number/);
+        const items = await parseMenuCsv(CSV);
+        expect(items.find(({ company, item }) => company === "KFC" && item === "Coleslaw").cholesterol).toBeNull();
     });
 });
 
