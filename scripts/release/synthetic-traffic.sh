@@ -100,6 +100,7 @@ spec:
               mountPath: /scripts
           env:
             - { name: COMPONENT, value: "$component" }
+            - { name: NAMESPACE, value: "$namespace" }
             - { name: BASE_URL, value: "$base_url" }
             - { name: HOST_HEADER, value: "$host_header" }
             - { name: DURATION, value: "${seconds}s" }
