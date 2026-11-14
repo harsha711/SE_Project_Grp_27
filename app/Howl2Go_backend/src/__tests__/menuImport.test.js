@@ -112,13 +112,28 @@ describe("syncMenu", () => {
         expect(await FastFoodItem.findById(removed._id)).toBeNull();
     });
 
-    test("matches rows that share a name by their order", async () => {
+    const byId = async () =>
+        (await FastFoodItem.find({}).sort({ _id: 1 }).lean()).map(({ _id, calories }) => [String(_id), calories]);
+
+    test("rows that share a name keep their _ids when one is edited, added or removed", async () => {
         await syncMenu([drink(210), drink(0), drink(190)]);
         const [a, b, c] = await ids();
         expect(await syncMenu([drink(210), drink(5), drink(190)])).toMatchObject({ updated: 1, inserted: 0, deleted: 0 });
-        expect(await syncMenu([drink(210), drink(5)])).toMatchObject({ updated: 0, deleted: 1 });
-        const kept = await FastFoodItem.find({}).sort({ _id: 1 }).lean();
-        expect(kept.map(({ _id, calories }) => [String(_id), calories])).toEqual([[a, 210], [b, 5]]);
-        expect(c).toBeDefined();
+        expect(await byId()).toEqual([[a, 210], [b, 5], [c, 190]]);
+        // Added in the middle: the others keep their _ids instead of shifting down
+        expect(await syncMenu([drink(210), drink(0), drink(5), drink(190)])).toMatchObject({ updated: 0, inserted: 1, deleted: 0 });
+        expect((await byId()).slice(0, 3)).toEqual([[a, 210], [b, 5], [c, 190]]);
+        // Removed from the middle
+        expect(await syncMenu([drink(210), drink(190)])).toMatchObject({ updated: 0, inserted: 0, deleted: 2 });
+        expect(await byId()).toEqual([[a, 210], [c, 190]]);
+    });
+
+    test("an item deleted by hand from a group comes back without moving the others", async () => {
+        await syncMenu(menu);
+        const group = await FastFoodItem.find({ company: "Burger King", item: "16 fl oz" }).sort({ _id: 1 }).lean();
+        await FastFoodItem.deleteOne({ _id: group[0]._id });
+        const before = await ids();
+        expect(await syncMenu(menu)).toEqual({ total: 1146, inserted: 1, updated: 0, deleted: 0 });
+        expect((await ids()).filter((id) => before.includes(id))).toEqual(before);
     });
 });

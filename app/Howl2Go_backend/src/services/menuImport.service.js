@@ -105,31 +105,42 @@ const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
  * Makes the menu collection match `items` while keeping the _id of every item that stays, so saved carts keep
  * pointing at the same items. Running it again with the same items changes nothing.
  *
- * The CSV has rows that share a company and item name (for example several Burger King "16 fl oz" drinks), so
- * an item is matched by name plus its position among rows with that name: the nth row with a name updates the
- * nth existing item with that name, oldest _id first. The original import inserted rows in CSV order, so this
- * lines up with the existing data. A run that stops part way leaves items this matching picks up next time.
+ * The CSV has rows that share a company and item name (for example several Burger King "16 fl oz" drinks). Within
+ * such a group, a row first keeps an existing item with exactly the same values, so adding, removing or reordering
+ * rows leaves the others alone. Rows still unmatched then update the remaining items in order, oldest _id first,
+ * which is where an edited value lands. A run that stops part way leaves items this matching picks up next time.
  */
 export const syncMenu = async (items) => {
     const fields = Object.keys(items[0]);
+    const differs = (doc, item) => fields.some((field) => !same(doc[field], item[field]));
     const existing = await FastFoodItem.find({}, fields.join(" ")).sort({ _id: 1 }).lean();
-    const byKey = new Map();
-    for (const doc of existing) {
-        const docs = byKey.get(keyOf(doc)) ?? [];
-        docs.push(doc);
-        byKey.set(keyOf(doc), docs);
-    }
+    const groups = new Map();
+    const group = (key) => groups.get(key) ?? groups.set(key, { docs: [], items: [] }).get(key);
+    existing.forEach((doc) => group(keyOf(doc)).docs.push(doc));
+    items.forEach((item) => group(keyOf(item)).items.push(item));
 
     const operations = [];
-    for (const item of items) {
-        const doc = byKey.get(keyOf(item))?.shift();
-        if (!doc) {
-            operations.push({ insertOne: { document: item } });
-        } else if (fields.some((field) => !same(doc[field], item[field]))) {
-            operations.push({ updateOne: { filter: { _id: doc._id }, update: { $set: item } } });
+    const stale = [];
+    for (const { docs, items: rows } of groups.values()) {
+        const unmatched = [];
+        for (const item of rows) {
+            const index = docs.findIndex((doc) => !differs(doc, item));
+            if (index === -1) {
+                unmatched.push(item);
+            } else {
+                docs.splice(index, 1);
+            }
         }
+        for (const item of unmatched) {
+            const doc = docs.shift();
+            operations.push(
+                doc
+                    ? { updateOne: { filter: { _id: doc._id }, update: { $set: item } } }
+                    : { insertOne: { document: item } }
+            );
+        }
+        stale.push(...docs.map(({ _id }) => _id));
     }
-    const stale = [...byKey.values()].flat().map(({ _id }) => _id);
     if (stale.length > 0) {
         operations.push({ deleteMany: { filter: { _id: { $in: stale } } } });
     }
