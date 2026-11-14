@@ -172,5 +172,21 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
         self.assertFalse(self.manifest.exists())
 
 
+class K3dUpTests(unittest.TestCase):
+    def test_a_moving_or_malformed_tag_is_refused_before_any_cluster_or_build(self):
+        with tempfile.TemporaryDirectory() as temp:
+            calls = Path(temp) / 'calls'
+            for tool in ('k3d', 'docker', 'kubectl'):
+                (Path(temp) / tool).write_text(f'#!/bin/bash\necho "{tool} $*" >> "{calls}"\n')
+                (Path(temp) / tool).chmod(0o700)
+            env = dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}")
+            for tag in ('dev', 'latest', 'SET-BY-DEPLOY', 'a/b', '-x'):
+                with self.subTest(tag=tag):
+                    result = subprocess.run(['bash', str(SCRIPT.parents[1] / 'local/k3d-up.sh')],
+                                            env=dict(env, IMAGE_TAG=tag), capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertFalse(calls.exists())
+
+
 if __name__ == '__main__':
     unittest.main()
