@@ -1901,7 +1901,7 @@ npm run import:fastfood
 Menu import failed: Error: .../FastFoodNutritionMenuV3.csv is invalid (1 problem); first: data row 2: Calories is "N/A", not a number
 ```
 
-**Solution:** the import checks the whole file before writing anything, so the menu is unchanged. Fix the named row or column in `app/data/fast-food/FastFoodNutritionMenuV3.csv` and run `npm run import:fastfood` again. Every column must keep its header, each row with values needs both a company and an item, and a value must be a number, blank, or a `<N` such as `<1`. Don't clear the collection to work around it: that gives every item a new ID and breaks saved carts.
+**Solution:** the import checks the whole file before writing anything, so the menu is unchanged. Fix the named row or column in `app/data/fast-food/FastFoodNutritionMenuV3.csv` and run `npm run import:fastfood` again. Every column must keep its header and appear once, every row must have one cell per column with its quotes closed, each row with values needs both a company and an item, and a value must be a number, blank, or a `<N` such as `<1`. Don't clear the collection to work around it: that gives every item a new ID and breaks saved carts.
 
 ### Git/Husky Issues
 

@@ -56,9 +56,16 @@ export const parseMenuCsv = (csvPath) =>
                 csv({
                     // Headers in the CSV contain line breaks and repeated spaces
                     mapHeaders: ({ header }) => header.replace(/\s+/g, " ").trim(),
+                    // A row with a missing or extra cell, or an unclosed quote, would shift values into other columns
+                    strict: true,
                 })
             )
             .on("headers", (headers) => {
+                // The parser keeps only the last of two same-named columns
+                const repeated = headers.filter((header, index) => headers.indexOf(header) !== index);
+                if (repeated.length > 0) {
+                    errors.push(`repeated columns: ${repeated.join(", ")}`);
+                }
                 const missing = HEADERS.filter((header) => !headers.includes(header));
                 if (missing.length > 0) {
                     errors.push(`missing columns: ${missing.join(", ")}`);
@@ -85,7 +92,7 @@ export const parseMenuCsv = (csvPath) =>
                     errors.push(`data row ${rowNumber}: ${error.message}`);
                 }
             })
-            .on("error", reject)
+            .on("error", (error) => reject(new Error(`${csvPath} is invalid; data row ${rowNumber + 1}: ${error.message}`)))
             .on("end", () => {
                 if (errors.length > 0) {
                     const count = errors.length === 1 ? "1 problem" : `${errors.length} problems`;

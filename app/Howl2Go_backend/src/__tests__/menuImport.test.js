@@ -52,6 +52,23 @@ describe("parseMenuCsv", () => {
         await expect(parseMenuCsv(unnamed)).rejects.toThrow(/Company and Item are both required/);
     });
 
+    test("rejects a row with a missing or extra cell, or an unclosed quote", async () => {
+        const row = "McDonald’s,Hamburger,250,80,9,3.5,0.5,25,520,31,2,6,12,247.5";
+        for (const [name, edited] of [
+            ["short.csv", row.replace(/,247\.5$/, "")],
+            ["long.csv", `${row},1`],
+            ["unclosed.csv", row.replace("Hamburger", '"Hamburger')],
+        ]) {
+            const file = variant(name, (text) => text.replace(row, edited));
+            await expect(parseMenuCsv(file)).rejects.toThrow(/data row 1: Row length does not match headers/);
+        }
+    });
+
+    test("rejects a repeated column", async () => {
+        const repeated = variant("repeated.csv", (text) => text.replace('"Sodium \n(mg)"', '"Calories"'));
+        await expect(parseMenuCsv(repeated)).rejects.toThrow(/repeated columns: Calories/);
+    });
+
     test("rejects a value that isn't a number, but keeps '<1' as unknown", async () => {
         const typo = variant("typo.csv", (text) => text.replace("McDonald’s,Cheeseburger,300,", "McDonald’s,Cheeseburger,N/A,"));
         await expect(parseMenuCsv(typo)).rejects.toThrow(/Calories is "N\/A", not a number/);
