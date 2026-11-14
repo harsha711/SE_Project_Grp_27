@@ -48,6 +48,14 @@ helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
 
 kubectl apply -f "$here/podmonitors/"
 kubectl apply -f "$here/rules/"
+# Grafana's sidecar loads every ConfigMap with the grafana_dashboard label as a dashboard.
+# File names become ConfigMap names, so keep them lowercase with dashes.
+for file in "$here"/dashboards/*.json; do
+  kubectl create configmap "dashboard-$(basename "$file" .json)" -n "$namespace" --from-file="$file" \
+    --dry-run=client -o yaml \
+    | kubectl label --local -f - grafana_dashboard=1 app.kubernetes.io/part-of=howl2go-monitoring -o yaml \
+    | kubectl apply -f -
+done
 # Checked again, since the Helm install above can take minutes
 check_traefik_config
 kubectl apply -f "$here/traefik-metrics.yaml"

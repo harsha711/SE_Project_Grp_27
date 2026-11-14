@@ -21,6 +21,9 @@ spec:
         slot: blue
         version: SET-BY-DEPLOY
     spec:
+      # Lets the slot pull release images from the private registry (scripts/release/pull-secret.sh)
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: backend
           # The deploy scripts set this tag; applied as-is, the image doesn't exist and the pod fails to start.

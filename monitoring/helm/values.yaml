@@ -47,6 +47,9 @@ grafana:
       memory: 512Mi
 
 kube-state-metrics:
+  # Adds these pod labels to kube_pod_labels, so dashboards can show each slot's version
+  metricLabelsAllowlist:
+    - pods=[app.kubernetes.io/component,slot,version]
   resources:
     requests:
       cpu: 10m
