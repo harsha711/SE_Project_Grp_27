@@ -14,6 +14,8 @@ Small scripts for blue/green releases. They're meant to be called by the release
 | `synthetic-traffic.sh` | `synthetic-traffic.sh <component> <namespace> <live\|preview> [seconds] [rate]` | Sends test traffic from a k6 Job in the cluster and saves the results |
 | `slo-gate.sh`         | `slo-gate.sh <component> <namespace> <live\|preview>`     | Checks that slot against the SLOs after test traffic, from Prometheus and the traffic's results |
 | `release.sh`          | `release.sh <component> <image> <version> <namespace>`    | Runs a whole release: candidate, test traffic and gate, switch, live check, rollback if needed |
+| `changed-components.sh` | `changed-components.sh <namespace> [commit]`            | Prints the components whose code differs from what's live                     |
+| `release-version.sh`  | `release-version.sh [commit]`                             | Prints the version label for a commit: `X.Y.Z-<short sha>` or the short sha     |
 
 `component` is `backend` or `frontend`.
 
@@ -114,3 +116,7 @@ If the rollback itself fails, the lock stays, so no other release starts before 
 It exits 0 when the version is live (or already was) and 1 when it wasn't released. The outcome is in `out/release-<component>.json`: the version, the slot and version that were live, `result` (`released`, `unchanged`, `rejected`, `rolled_back`, `refused` or `error`) with the reason, both gate verdicts and the time it took. In GitHub Actions it also adds a table to the job summary. If the run is stopped (Ctrl-C, a cancelled workflow) after the switch has started, it rolls back before exiting, and further signals don't interrupt the rollback.
 
 A release takes about 15 minutes per component, twice that when a check runs again. It writes test users, sessions and carts to the namespace's database, like `synthetic-traffic.sh`.
+
+`changed-components.sh` decides what a release needs: it compares the commit being released with the commit in the live version label, so a version that was rejected or rolled back counts as not released yet. A component whose live version names no commit this repository knows, such as `dev`, is always printed.
+
+`release-version.sh` asks GitHub which pull request brought the commit in. A merged release branch named `release/vX.Y.Z` or `release-X.Y.Z` gives `X.Y.Z-<short sha>`, anything else the short sha alone. It needs `GITHUB_TOKEN` and `GITHUB_REPOSITORY`, which GitHub Actions sets, and falls back to the short sha without them.
