@@ -288,3 +288,14 @@ Two blank Ubuntu 24.04.5 reservations, one in `server` and one in `db`. The firs
 | Same revision, repeated | 68.41 s | `changed=0` on both, `failed=0` | Idempotency confirmed |
 
 The cart resolved to the same item after every run and after the switch.
+
+### VCL results, 2026-11-14, staging on the commit tag without `:dev`
+
+Revision `be8b0f2` ran against the two reservations from the run above. Before it, staging ran `79edd26`'s images under `:dev`, live production green ran `debd4e5` and idle blue ran `79edd26`.
+
+| Run | Elapsed | Recap (db / server) | Interpretation |
+| --- | --- | --- | --- |
+| New revision | 274.33 s | `changed=0` / `changed=6`, both `failed=0` | Images built and imported under `be8b0f2` only; staging's backend and frontend rolled to `howl2go-*:be8b0f2…` with a matching `version` label |
+| Same revision, repeated | 68.85 s | `changed=0` on both, `failed=0` | Staging stayed on the commit; idempotency confirmed |
+
+Production kept `debd4e5` on green and `79edd26` on blue, and a cart created earlier still resolved.
