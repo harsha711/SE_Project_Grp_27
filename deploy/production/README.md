@@ -23,13 +23,13 @@ These aren't in this folder:
 
 - A `production` namespace
 - A `backend-secrets` Secret with `MONGODB_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET` and `SESSION_SECRET`
-- The images `howl2go-backend:dev` and `howl2go-frontend:dev` for the first setup. Releases use a new tag each time (see Versions)
+- The images `howl2go-backend:<tag>` and `howl2go-frontend:<tag>` for the first setup, built for one commit. Releases use a new tag each time (see Versions)
 
 ## Deploy
 
-    scripts/release/setup-production.sh production
+    scripts/release/setup-production.sh production <tag>
 
-This creates anything that's missing and leaves the rest alone, so it's safe to re-run.
+This creates anything that's missing and leaves the rest alone, so it's safe to re-run. New slots start on `<tag>`. It refuses `dev` and `latest`, because a tag that moves between builds lets any restart change the code without a release.
 
 Don't use `kubectl apply` on this folder on a live cluster. It resets the Services to blue and the slots to the versions in these files, which can move users to the wrong slot. To change a setting such as a probe on a live cluster, apply that one Deployment file only, and make sure its version label and image match what's running.
 

@@ -4,7 +4,7 @@ Small scripts for blue/green releases. They're meant to be called by the release
 
 | Script                | Usage                                                     | What it does                                                                   |
 | --------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `setup-production.sh` | `setup-production.sh <namespace>`                         | Creates the slots, Services and ingress if they don't exist yet                |
+| `setup-production.sh` | `setup-production.sh <namespace> <tag>`                   | Creates the slots, Services and ingress if they don't exist yet, new slots on `<tag>` (not `dev` or `latest`) |
 | `active-slot.sh`      | `active-slot.sh <component> <namespace>`                  | Prints the live slot                                                           |
 | `deploy-candidate.sh` | `deploy-candidate.sh <component> <image> <version> <namespace>` | Updates the idle slot, waits until it's ready and points preview at it   |
 | `switch-slot.sh`      | `switch-slot.sh <component> <namespace>`                  | Moves users to the candidate slot                                              |

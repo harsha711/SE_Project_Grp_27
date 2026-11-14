@@ -14,6 +14,9 @@ TASKS = Path(__file__).resolve().parents[1] / "roles/production/tasks"
 OLD_URI = "mongodb://howl2go:pw@10.40.128.10:27017/howl2go?authSource=admin"
 NEW_URI = "mongodb://howl2go:pw@10.40.128.20:27017/howl2go?authSource=admin"
 MENU = 1146
+REVISION = "3f2a9c1"
+RELEASED = {"backend-blue": "howl2go-backend:1.0.0", "backend-green": "howl2go-backend:1.0.1",
+            "frontend-blue": "howl2go-frontend:1.0.0", "frontend-green": "howl2go-frontend:1.0.1"}
 
 # Keeps the Secret, Deployment annotations, seed Job and menu count in a JSON file, like the API server and MongoDB would.
 FAKE_K3S = r'''#!/usr/bin/env python3
@@ -29,8 +32,19 @@ if args[:3] == ["get", "secret", "backend-secrets"]:
     elif data["uri"] is not None:
         out = "backend-secrets " + base64.b64encode(data["uri"].encode()).decode()
 elif args[:2] == ["create", "-n"] and args[-1] == "-":
-    data["uri"] = json.load(sys.stdin)["stringData"]["MONGODB_URI"]
-    data["version"] += 1
+    body = sys.stdin.read()
+    if body.startswith("{"):
+        data["uri"] = json.loads(body)["stringData"]["MONGODB_URI"]
+        data["version"] += 1
+    else:
+        data["seeds"] += 1
+        data["seed_images"] += [line.split()[-1] for line in body.splitlines() if line.strip().startswith("image:")]
+        data["job"] = "succeeded"
+        data["menu"] = data["full_menu"]
+elif args[:2] == ["get", "deployments"]:
+    out = "".join(f"{name}={image}\n" for name, image in data["slots"].items())
+elif args[0] == "get" and args[1].startswith("deployment/"):
+    out = data["slots"][args[1].split("/")[1]]
 elif args[:2] == ["patch", "secret"]:
     data["uri"] = json.load(sys.stdin)["stringData"]["MONGODB_URI"]
     data["version"] += 1
@@ -57,10 +71,6 @@ elif args[0] == "delete":
     data["job"] = None
 elif args[:2] == ["create", "configmap"]:
     pass
-elif args[:2] == ["create", "-n"]:
-    data["seeds"] += 1
-    data["job"] = "failed" if data["seed_fails"] else "succeeded"
-    data["menu"] = 300 if data["seed_fails"] else data["full_menu"]
 elif args[0] == "wait":
     rc = 0 if data["job"] == "succeeded" else 1
 else:
@@ -68,6 +78,22 @@ else:
 state.write_text(json.dumps(data))
 print(out, end="")
 sys.exit(rc)
+'''
+
+# Creates only the slots that are missing, on the tag it is given, like setup-production.sh. The playbook runs it with
+# bash, so bash hands it to Python.
+FAKE_SETUP = r'''exec python3 - "$@" <<'PY'
+import json, os, sys
+from pathlib import Path
+if Path(os.environ["FAIL_SETUP"]).exists():
+    sys.exit(1)
+state = Path(os.environ["STATE"])
+data = json.loads(state.read_text())
+for name in ("backend-blue", "backend-green", "frontend-blue", "frontend-green"):
+    data["slots"].setdefault(name, f"howl2go-{name.split('-')[0]}:{sys.argv[2]}")
+state.write_text(json.dumps(data))
+print("[setup] 0 created")
+PY
 '''
 
 FAKE_DOCKER = '#!/usr/bin/env python3\nimport json, os\nprint("COUNT=%d" % json.load(open(os.environ["STATE"]))["menu"])\n'
@@ -81,7 +107,7 @@ class ProductionRerunTests(unittest.TestCase):
         root = Path(self.temp.name)
         self.state = root / "state.json"
         self.set_state(uri=OLD_URI, version=7, annotations={}, restarts=[], job="succeeded", menu=MENU,
-                       full_menu=MENU, seed_fails=False, seeds=0)
+                       full_menu=MENU, seeds=0, seed_images=[], slots=dict(RELEASED))
         for name, body in (("k3s", FAKE_K3S), ("docker", FAKE_DOCKER)):
             (root / name).write_text(body)
             (root / name).chmod(0o700)
@@ -89,7 +115,7 @@ class ProductionRerunTests(unittest.TestCase):
         self.fail_setup = root / "fail-setup"
         setup = root / "scripts/release/setup-production.sh"
         setup.parent.mkdir(parents=True)
-        setup.write_text(f'[[ ! -e "{self.fail_setup}" ]] || exit 1\necho "[setup] 0 created"\n')
+        setup.write_text(FAKE_SETUP)
         # Everything up to the HTTP checks, which need a real cluster.
         tasks = yaml.safe_load((TASKS / "main.yml").read_text())
         end = next(i for i, t in enumerate(tasks) if t["name"] == "Find the live backend Service address")
@@ -97,13 +123,16 @@ class ProductionRerunTests(unittest.TestCase):
         shutil.copy(TASKS / "count.yml", root / "count.yml")
         (root / "play.yml").write_text(yaml.safe_dump([{
             "hosts": "localhost", "gather_facts": False,
-            "vars": {"db_host": "db1", "revision_dir": str(root)},
+            "vars": {"db_host": "db1", "revision_dir": str(root), "source_revision": {"stdout": REVISION}},
             "tasks": [{"ansible.builtin.include_tasks": str(root / "main.yml")}]}]))
+        seed = root / "deploy/staging/seed/seed-job.yaml"
+        seed.parent.mkdir(parents=True)
+        shutil.copy(Path(__file__).resolve().parents[2] / "staging/seed/seed-job.yaml", seed)
         (root / "inventory").write_text(
             "localhost ansible_connection=local\n"
             "db1 ansible_connection=local mongo_user=howl2go mongo_password=pw mongo_bind_ip=10.40.128.20\n")
         self.cmd = ["ansible-playbook", "-i", str(root / "inventory"), str(root / "play.yml")]
-        self.env = dict(os.environ, STATE=str(self.state), ANSIBLE_NOCOLOR="1",
+        self.env = dict(os.environ, STATE=str(self.state), ANSIBLE_NOCOLOR="1", FAIL_SETUP=str(self.fail_setup),
                         PATH=f"{root}:{os.environ['PATH']}")
 
     def set_state(self, **changes):
@@ -140,11 +169,28 @@ class ProductionRerunTests(unittest.TestCase):
         self.assertEqual(self.data()["uri"], NEW_URI)
         self.assertEqual(self.data()["restarts"], ["backend-blue", "backend-green"] * 2)
 
-    def test_a_blank_production_namespace_gets_a_secret_and_seed_once(self):
-        self.set_state(uri=None, job=None, menu=0)
+    def test_a_blank_production_namespace_starts_on_this_revision_and_seeds_once(self):
+        self.set_state(uri=None, job=None, menu=0, slots={})
         self.run_play()
         self.assertEqual((self.data()["uri"], self.data()["seeds"]), (NEW_URI, 1))
+        self.assertEqual(set(self.data()["slots"].values()),
+                         {f"howl2go-backend:{REVISION}", f"howl2go-frontend:{REVISION}"})
+        self.assertEqual(self.data()["seed_images"], [f"howl2go-backend:{REVISION}"])
         self.assertIn("changed=0", self.run_play().stdout)
+
+    def test_the_seed_runs_the_live_backend_image_not_this_revision(self):
+        self.set_state(job=None, menu=0)
+        self.run_play()
+        self.assertEqual(self.data()["seed_images"], [RELEASED["backend-blue"]])
+
+    def test_a_slot_on_a_moving_tag_stops_the_run_before_any_change(self):
+        for image in ("howl2go-backend:dev", "howl2go-backend:latest", "howl2go-backend",
+                      "registry.local:5000/howl2go-backend"):
+            with self.subTest(image=image):
+                self.set_state(uri=OLD_URI, version=7, restarts=[], slots=dict(RELEASED, **{"backend-green": image}))
+                self.assertIn("backend-green=", self.run_play(ok=False).stdout)
+                self.assertEqual((self.data()["uri"], self.data()["version"], self.data()["restarts"]),
+                                 (OLD_URI, 7, []))
 
 
 if __name__ == "__main__":
