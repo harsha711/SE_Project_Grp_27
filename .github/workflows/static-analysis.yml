@@ -1,15 +1,18 @@
 name: Static Analysis
 
-# Run on pushes and PRs targeting main, dev, release-*, or release/**. No path filters: branch protection
-# requires this check, and a skipped workflow never reports a status.
+# Run on pushes to main and dev, and on every PR whatever its base, so stacked PRs get checks and a
+# release branch with an open PR isn't checked twice. No path filters: branch protection requires
+# this check, and a skipped workflow never reports a status.
 on:
     push:
-        branches: [main, dev, 'release-*', 'release/**']
+        branches: [main, dev]
     pull_request:
-        branches: [main, dev, 'release-*', 'release/**']
 
 concurrency:
-    group: static-analysis-${{ github.ref }}-${{ github.event.pull_request.number || github.run_id }}
+    # One group per PR, so a new commit cancels the run on the previous one. Each push to dev or main
+    # gets its own group, so every merge commit is checked even when two merges come close together.
+    # The branch name keeps one commit pushed to both dev and main in two groups.
+    group: static-analysis-${{ github.event.pull_request.number || format('{0}-{1}', github.ref_name, github.sha) }}
     cancel-in-progress: true
 
 permissions:

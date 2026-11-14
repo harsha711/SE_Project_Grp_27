@@ -15,17 +15,31 @@ require_component "$component"
 # The version becomes a pod label, so it must be a valid label value. Checked before anything changes.
 [[ "$version" =~ ^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$ ]] \
   || fail "version '$version' is not a valid label value (letters, digits, '.', '_', '-', at most 63)"
+[[ "$image" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] || fail "image '$image' is not a valid image name"
+# A node reuses an image it already has, so a shared tag like :dev can run other code than the
+# version label says, and a restarted slot can pick up new code, which breaks rollback.
+case "${image##*/}" in
+  *@sha256:*) ;;
+  *:dev | *:latest) fail "image '$image' uses a shared tag. Deploy an image tagged with its commit SHA (build-images.sh)" ;;
+  *: | *:*:*) fail "image '$image' is not a valid image name" ;;
+  *:*) ;;
+  *) fail "image '$image' has no tag. Deploy an image tagged with its commit SHA (build-images.sh)" ;;
+esac
 
 live="$(active_slot "$component" "$namespace")"
 candidate="$(other_slot "$live")"
+live_version="$(slot_version "$component" "$live" "$namespace")"
+live_image="$(slot_image "$component" "$live" "$namespace")"
 
 # Re-running after a switch must not overwrite the rollback copy in the idle slot
-if [ "$(slot_version "$component" "$live" "$namespace")" = "$version" ] \
-  && [ "$(slot_image "$component" "$live" "$namespace")" = "$image" ]; then
+if [ "$live_version" = "$version" ] && [ "$live_image" = "$image" ]; then
   set_service_slot "$component-preview" "$namespace" "$candidate"
   log "$component $version is already live on $live, nothing to do"
   exit 0
 fi
+# A version and its image stay a pair, so the version label always says which code runs
+[ "$live_image" != "$image" ] || fail "$image is already live on $live as version $live_version, not $version"
+[ "$live_version" != "$version" ] || fail "version $version is already live on $live with $live_image, not $image"
 
 log "$component is live on $live, deploying $version to $candidate"
 
@@ -35,7 +49,7 @@ kubectl patch service "$component" -n "$namespace" \
   -p "{\"metadata\":{\"annotations\":{\"$CANDIDATE_SLOT_ANNOTATION\":null,\"$PREVIOUS_SLOT_ANNOTATION\":null}}}" >/dev/null
 
 kubectl patch deployment "$component-$candidate" -n "$namespace" \
-  -p "{\"spec\":{\"template\":{\"metadata\":{\"labels\":{\"version\":\"$version\"}},\"spec\":{\"containers\":[{\"name\":\"$component\",\"image\":\"$image\"}]}}}}" >/dev/null
+  -p "{\"spec\":{\"template\":{\"metadata\":{\"labels\":{\"version\":\"$version\"}},\"spec\":{\"imagePullSecrets\":[{\"name\":\"$PULL_SECRET\"}],\"containers\":[{\"name\":\"$component\",\"image\":\"$image\"}]}}}}" >/dev/null
 
 if ! kubectl rollout status deployment "$component-$candidate" -n "$namespace" --timeout="$ROLLOUT_TIMEOUT"; then
   fail "$component-$candidate did not become ready. Users are still on $live"
