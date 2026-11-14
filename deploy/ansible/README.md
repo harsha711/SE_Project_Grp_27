@@ -274,3 +274,17 @@ Two blank Ubuntu 24.04.5 reservations ran revision `f390278`, and the last three
 The node wait found the single server node by name, and the database password appears in none of these runs' output.
 
 Not tested: an agent node together with a `db` host; the agent runs are recorded above.
+
+### VCL results, 2026-11-14, production on a commit tag
+
+Two blank Ubuntu 24.04.5 reservations, one in `server` and one in `db`. The first run used `9c922ed`, from before production was pinned, so production started the way older deployments did: all four slots on `:dev`, seeded by the old import. A user then put a menu item in their cart through the live backend, and the later runs checked that the cart still resolved.
+
+| Run | Elapsed | Recap (db / server) | Interpretation |
+| --- | --- | --- | --- |
+| `9c922ed` on blank reservations | 729.73 s | `changed=10` / `changed=22`, both `failed=0` | Production created on `:dev` and seeded |
+| `debd4e5` against that production | 307.12 s | `changed=1` / `failed=1` | Stopped at the moving-tag check, naming all four slots, before any production change: the Secret's resourceVersion, every slot's generation and the seed Job were unchanged. The db change was the new firewall script file; the rule itself was not rewritten |
+| Release, by hand | — | — | `deploy-candidate.sh` and `switch-slot.sh` put the commit's image on green for both components and switched to it. Releasing it again was a no-op ("already live"), so the idle blue slots stayed on `:dev` as the rollback copy, which is why the error message says to delete idle ones |
+| Idle blue slots deleted, `79edd26` (later amended to correct one comment, now `4d27e10`) | 184.45 s | `changed=0` / `changed=8`, both `failed=0` | Blue was recreated on `79edd26`. Both backend slots took the Secret-version restart, and live green kept its released image |
+| Same revision, repeated | 68.41 s | `changed=0` on both, `failed=0` | Idempotency confirmed |
+
+The cart resolved to the same item after every run and after the switch.
