@@ -21,6 +21,9 @@ spec:
         slot: blue
         version: dev
     spec:
+      # Lets the slot pull release images from the private registry (scripts/release/pull-secret.sh)
+      imagePullSecrets:
+        - name: ghcr-pull
       containers:
         - name: frontend
           image: howl2go-frontend:dev

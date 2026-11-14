@@ -4,6 +4,8 @@ Small scripts for blue/green releases. They're meant to be called by the release
 
 | Script                | Usage                                                     | What it does                                                                   |
 | --------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `build-images.sh`     | `build-images.sh <registry> [commit]`                     | Builds both images from a commit and pushes them, tagged with its full SHA     |
+| `pull-secret.sh`      | `pull-secret.sh <namespace> [registry]`                   | Stores the registry login the slots use to pull private images                 |
 | `setup-production.sh` | `setup-production.sh <namespace>`                         | Creates the slots, Services and ingress if they don't exist yet                |
 | `active-slot.sh`      | `active-slot.sh <component> <namespace>`                  | Prints the live slot                                                           |
 | `deploy-candidate.sh` | `deploy-candidate.sh <component> <image> <version> <namespace>` | Updates the idle slot, waits until it's ready and points preview at it   |
@@ -16,7 +18,11 @@ Small scripts for blue/green releases. They're meant to be called by the release
 
 ## Example release
 
-    scripts/release/deploy-candidate.sh backend howl2go-backend:1.1.0 1.1.0 production
+Each release deploys images built for one commit and tagged with its full SHA, so the image always says exactly which code runs:
+
+    docker login ghcr.io
+    scripts/release/build-images.sh ghcr.io/<owner> <commit>
+    scripts/release/deploy-candidate.sh backend ghcr.io/<owner>/howl2go-backend:<full sha> 0.3.0 production
     scripts/release/switch-slot.sh backend production
 
 If the new version misbehaves after the switch:
@@ -25,12 +31,22 @@ If the new version misbehaves after the switch:
 
 ## How they behave
 
--   `deploy-candidate.sh` checks that the version is a valid label value before changing anything. If a candidate doesn't become ready, it fails and users stay on the live slot. The wait is 180 seconds by default, and `ROLLOUT_TIMEOUT` changes it
+-   `deploy-candidate.sh` checks the version and image before changing anything. The version must be a valid label value. The image needs a tag of its own, such as the commit SHA from `build-images.sh`: `:dev`, `:latest` and untagged images are refused, because a node reuses an image it already has, so a shared tag can run other code than the version says and breaks rollback. It also refuses an image that is already live under another version, and a version that is already live with another image. If a candidate doesn't become ready, it fails and users stay on the live slot. The wait is 180 seconds by default, and `ROLLOUT_TIMEOUT` changes it
 -   All of them are safe to re-run. `deploy-candidate.sh` does nothing if that image and version are already live, and `switch-slot.sh` and `rollback.sh` do nothing if the target slot is already live
 -   `switch-slot.sh` and `rollback.sh` wait up to 30 seconds for the target slot to have a ready pod, and stop without moving users if it doesn't
 -   The scripts record the candidate and previous slots as annotations on the stable Service
 -   `deploy-candidate.sh` clears the previous slot, because that slot is about to be overwritten. Until the next switch, `rollback.sh` reports there's nothing to roll back to
 -   `rollback.sh` clears the candidate, so `switch-slot.sh` can't move users back to the rejected version. Deploy again to retry
+
+## Release images
+
+`build-images.sh` builds the backend and frontend from the committed files of one commit (`git archive`), so local edits never end up in an image. Both images are tagged with the commit's full SHA, and labelled with it (`org.opencontainers.image.revision`) and with the repository (`org.opencontainers.image.source`, which GHCR uses to link the package to the repository). Log in to the registry first. A tag that is already in the registry isn't built or pushed again, so one SHA always means the same image. Run one build per commit at a time: two runs that start together can both push. Outside GitHub Actions, set `GITHUB_REPOSITORY=<owner>/<repo>` to add the source label. It prints the digest of each image it pushes, which is what `kubectl get pods -o jsonpath='{..imageID}'` shows for the pods running it.
+
+GHCR packages for this repository are private, so the slots pull them with a login stored in the `ghcr-pull` Secret, which every slot refers to. Create or update it with a token that can read the packages (`read:packages`):
+
+    REGISTRY_USER=<user> REGISTRY_TOKEN=<token> scripts/release/pull-secret.sh production
+
+The token is sent to kubectl on stdin, so it doesn't show up in process arguments or logs. Keep it out of the repository. If `ghcr-pull` already exists with another type, delete it first. Without the Secret, slots can still run images that are already on the node, and pulling a private image fails with `ImagePullBackOff`, in which case `deploy-candidate.sh` stops and users stay on the live slot.
 
 ## Test traffic
 
