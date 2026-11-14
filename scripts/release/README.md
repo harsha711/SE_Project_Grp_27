@@ -86,5 +86,5 @@ Each source misses something the others catch. Traefik doesn't count its own 503
 -   The frontend checks can't tell versions apart, so they rely on the test traffic starting after the candidate was deployed or the switch was made
 -   It compares times from the k6 pod, Prometheus and Kubernetes, which all come from the cluster's clocks, and assumes those clocks agree
 -   It needs GNU `date` (Git Bash and Linux have it) to read restart times
--   Pod data comes from kube-state-metrics. If more than about two of its scrapes are missing during the run, the pod checks fail, since the gap could hide a pod that wasn't ready
+-   Pod data comes from kube-state-metrics about every 15 seconds. If it sent nothing new for more than 45 seconds (three scrapes) during the run, the pod checks can't be trusted, since the gap could hide a pod that wasn't ready
 -   Adding replicas to a slot during the run fails the gate: a new pod counts as missing until it is ready, and it is newer than the traffic

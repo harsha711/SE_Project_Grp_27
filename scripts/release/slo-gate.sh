@@ -157,12 +157,13 @@ if [ -n "$now" ]; then
   run_range=$((${now%.*} - since))
 fi
 deployment="{namespace=\"$namespace\",deployment=\"$component-$slot\"}"
-samples=""; min_available=""; max_missing=""; restarts=""; target_up=""
-# Pod data comes from kube-state-metrics every 15 s. A gap (it restarted or a scrape failed) would hide
-# what happened in it, so only about two missed samples are allowed. sum() counts both series after a restart.
-if read_value samples "pod data samples" "sum(count_over_time(kube_deployment_status_replicas_available${deployment}[${run_range}s]))"; then
-  needed=$((run_range / 15 - 2))
-  compare "$samples" '>=' "$needed" || check_failed "kube-state-metrics has gaps during the test ($samples samples, need $needed), so the pod checks can't be trusted"
+pod_data_gap=""; min_available=""; max_missing=""; restarts=""; target_up=""
+# Pod data comes from kube-state-metrics about every 15 s. A gap (it restarted or scrapes failed) would hide
+# what happened in it, so the longest time without a new sample has to stay within three scrapes. It's measured
+# from the samples' own timestamps, so scrapes that arrive a few seconds late don't count as a gap.
+# max() takes the newer series when kube-state-metrics restarted and reports the Deployment twice.
+if read_value pod_data_gap "pod data gaps" "max_over_time((time() - max(timestamp(kube_deployment_status_replicas_available${deployment})))[${run_range}s:5s])"; then
+  compare "$pod_data_gap" '<=' 45 || check_failed "kube-state-metrics sent no pod data for ${pod_data_gap}s during the test, so the pod checks can't be trusted"
 fi
 # min() because kube-state-metrics reports each Deployment again after it restarts, as a second series
 if read_value min_available "available pods" "min(min_over_time(kube_deployment_status_replicas_available${deployment}[${run_range}s]))"; then
@@ -241,10 +242,10 @@ for f in "${failures[@]+"${failures[@]}"}"; do
   f="${f//\\/\\\\}"
   reasons+="${reasons:+,}\"${f//\"/\\\"}\""
 done
-printf '{"component":"%s","namespace":"%s","target":"%s","slot":"%s","version":"%s","evaluated_at":%s,"requests":%s,"error_ratio":%s,"p95_seconds":%s,"auth_p95_seconds":%s,"pods_checked_seconds":%s,"pod_samples":%s,"min_available_pods":%s,"max_missing_pods":%s,"restarts":%s,"target_up":%s,"traffic_failed_ratio":%s,"thresholds":{"window_seconds":%s,"min_requests":%s,"max_error_ratio":%s,"max_p95_seconds":%s,"auth_max_p95_seconds":%s},"failures":[%s],"passed":%s}\n' \
+printf '{"component":"%s","namespace":"%s","target":"%s","slot":"%s","version":"%s","evaluated_at":%s,"requests":%s,"error_ratio":%s,"p95_seconds":%s,"auth_p95_seconds":%s,"pods_checked_seconds":%s,"pod_data_gap_seconds":%s,"min_available_pods":%s,"max_missing_pods":%s,"restarts":%s,"target_up":%s,"traffic_failed_ratio":%s,"thresholds":{"window_seconds":%s,"min_requests":%s,"max_error_ratio":%s,"max_p95_seconds":%s,"auth_max_p95_seconds":%s},"failures":[%s],"passed":%s}\n' \
   "$component" "$namespace" "$target" "$slot" "$version" "$(json_or_null "$now")" \
   "$(json_or_null "$requests")" "$(json_or_null "$error_ratio")" "$(json_or_null "$p95")" "$(json_or_null "$auth_p95")" \
-  "$run_range" "$(json_or_null "$samples")" "$(json_or_null "$min_available")" "$(json_or_null "$max_missing")" "$(json_or_null "$restarts")" "$(json_or_null "$target_up")" \
+  "$run_range" "$(json_or_null "$pod_data_gap")" "$(json_or_null "$min_available")" "$(json_or_null "$max_missing")" "$(json_or_null "$restarts")" "$(json_or_null "$target_up")" \
   "$(json_or_null "$traffic_failed_ratio")" "$window" "$min_requests" "$max_error_ratio" "$max_p95" "$(json_or_null "$auth_max_p95")" \
   "$reasons" "$passed" > "$gate_file"
 
