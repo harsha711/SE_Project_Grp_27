@@ -79,6 +79,44 @@ All pods should be `Running`. In Prometheus, every target on the Status > Target
 
 The `Watchdog` alert is always firing. It's there to show that alerting works.
 
+## Alerts
+
+`rules/alerts.rules.yaml` holds our alerts. They aren't sent anywhere yet: Alertmanager keeps the chart's default receiver, which drops them. They show in Prometheus under Alerts and in Alertmanager (see [Open the UIs](#open-the-uis)).
+
+| Alert | Fires when | After |
+| ----- | ---------- | ----- |
+| `BackendErrorRatioHigh` | Over 1% of core backend requests return 5xx | 5 min |
+| `BackendLatencyHigh` | Core backend p95 is over 300 ms | 5 min |
+| `BackendAuthLatencyHigh` | The password routes' p95 is over 1 s | 5 min |
+| `FrontendErrorRatioHigh` | Over 1% of frontend requests return 5xx | 5 min |
+| `FrontendLatencyHigh` | Frontend p95 is over 500 ms | 5 min |
+| `BackendTargetDown` | A backend pod exists but Prometheus can't scrape it | 2 min |
+| `BackendNotReady` | The `backend` Service has no ready pod. Readiness checks MongoDB and the session store, so this is also the production database alert, since production's MongoDB runs outside the cluster | 1 min |
+| `MongoNotReady` | Staging's MongoDB has no available pod | 1 min |
+| `PodCrashLooping` | A container in production or staging keeps crashing | 5 min |
+
+The SLO alerts use the release gate's limits and need at least 100 requests in the 5 minute window, like the gate. The limits are written into the rules, so a change in `slo-thresholds.conf` needs the same change there. In production they only look at the live slot: a candidate getting test traffic on the idle slot is the gate's job, so a rejected release doesn't fire them. Production alerts have `severity: critical`, staging ones `severity: warning`.
+
+The chart's own alerts, such as `KubePodCrashLooping` and `TargetDown`, stay on. They cover the whole cluster and wait longer.
+
+### Silence alerts
+
+A silence stops notifications for matching alerts until it ends. The alerts still show as firing. For example, before a chaos test in staging:
+
+    kubectl exec -n monitoring alertmanager-monitoring-kube-prometheus-alertmanager-0 -c alertmanager -- amtool silence add namespace=staging --duration=2h --author=<your-name> --comment="chaos test" --alertmanager.url=http://localhost:9093
+
+It prints the silence's ID. To end it early:
+
+    kubectl exec -n monitoring alertmanager-monitoring-kube-prometheus-alertmanager-0 -c alertmanager -- amtool silence expire <id> --alertmanager.url=http://localhost:9093
+
+In the Alertmanager UI it's New Silence with the matcher `namespace="staging"`.
+
+### Test the rules
+
+    monitoring/test-rules.sh
+
+Needs Docker. It checks every file in `rules/` with promtool and runs the unit tests in `tests/`, which feed made-up metrics through the rules and check which alerts fire and when. CI runs it on pull requests that change `monitoring/`.
+
 ## Uninstall
 
     kubectl delete -f monitoring/podmonitors/
