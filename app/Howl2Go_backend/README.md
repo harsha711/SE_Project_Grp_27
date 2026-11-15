@@ -82,12 +82,12 @@ This guide explains how to build and run the Howl2Go Express API (`app/Howl2Go_b
 | `PORT`                   | ⛔                | `4000`                                      | Container listens on this port; change only if you also update the `EXPOSE`/port mapping |
 | `NODE_ENV`               | ⛔                | `production` (set in Dockerfile)            | Controls logging/error verbosity                                                         |
 | `APP_VERSION`            | ⛔                | `dev`                                       | Version reported by `/api/health` and the `app_info` metric                              |
-| `SESSION_SECRET`         | ✅ (production)   | `your-secret-key-change-this-in-production` | Used for session signing; the server refuses to start in production without it            |
+| `SESSION_SECRET`         | ✅ (production)   | `your-secret-key-change-this-in-production` | Used for session signing; required in production: the server refuses to start without it |
 | `SESSION_NAME`           | ⛔                | `howl2go.sid`                               | Cookie/session name                                                                      |
 | `SESSION_MAX_AGE`        | ⛔                | `86400000`                                  | Session TTL in ms                                                                        |
-| `JWT_SECRET`             | ✅                | –                                           | Access token signing key; the server refuses to start in production without it, or without the other two secrets |
+| `JWT_SECRET`             | ✅                | –                                           | Access token signing key; required in production: the server refuses to start without it              |
 | `JWT_EXPIRES_IN`         | ⛔                | `7d`                                        | JWT access token lifetime                                                                |
-| `JWT_REFRESH_SECRET`     | ✅                | –                                           | Refresh token signing key; outside production it falls back to `JWT_SECRET`              |
+| `JWT_REFRESH_SECRET`     | ✅                | –                                           | Refresh token signing key; required in production, elsewhere it falls back to `JWT_SECRET` |
 | `JWT_REFRESH_EXPIRES_IN` | ⛔                | `30d`                                       | Refresh token lifetime                                                                   |
 | `FRONTEND_URL`           | ⛔                | `http://localhost:3000`                     | CORS origin for browser requests                                                         |
 | `DOORDASH_*`             | Optional          | –                                           | DoorDash integration credentials if used                                                 |
