@@ -4,7 +4,7 @@ Backend service for a food delivery system built with Node.js and Express. This 
 
 ## Prerequisites
 
--   Node.js 18+ and npm 9+
+-   Node.js 22.23.5 (`.nvmrc` at the repository root) and npm 10
 
 ## Getting Started
 

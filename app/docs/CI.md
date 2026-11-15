@@ -48,7 +48,7 @@ register a Linux self-hosted VCL runner and document re-registration after a VCL
 reservation expires. A queued job needs an online runner carrying the
 `self-hosted` label; changing workflow triggers does not provision one.
 
-The runner needs Docker access, the `timeout` utility, Node.js 20 support through `actions/setup-node`, npm, Python 3
+The runner needs Docker access, the `timeout` utility, the Node.js release in `.nvmrc` through `actions/setup-node`, npm, Python 3
 with `venv`, curl, SHA-256 verification tools, and outbound access to GitHub,
 npm, the pinned Semgrep dependencies/rule registry, and the MongoDB container registry.
 
@@ -95,7 +95,7 @@ give untrusted code privileged secrets or unrestricted access to the runner.
 
 ## Local verification
 
-Use Node.js 20 to match CI. From the repository root:
+Use the Node.js release in `.nvmrc` (22.23.5) to match CI and the images. From the repository root:
 
 ```bash
 # Install root tooling used by the pre-commit hook.

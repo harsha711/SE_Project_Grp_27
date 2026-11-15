@@ -252,7 +252,7 @@ POST /api/food/recommend
 ## Technical Stack
 
 ### Backend
-- **Runtime:** Node.js 18+
+- **Runtime:** Node.js 22
 - **Framework:** Express.js 5.1.0
 - **Database:** MongoDB with Mongoose 8.19.1
 - **Authentication:** JWT (jsonwebtoken 9.0.2)

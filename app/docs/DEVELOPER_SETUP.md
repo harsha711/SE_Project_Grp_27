@@ -2009,7 +2009,7 @@ ANALYZE=true npm run build
 Use this checklist to verify your development environment is set up correctly:
 
 ### Initial Setup
-- [ ] Node.js 18+ and npm 9+ installed
+- [ ] Node.js 22.23.5 (`.nvmrc`) and npm 10 installed
 - [ ] Git installed and configured
 - [ ] Repository cloned
 - [ ] MongoDB Atlas account created OR local MongoDB installed
