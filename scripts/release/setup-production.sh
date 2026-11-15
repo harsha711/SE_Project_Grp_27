@@ -30,6 +30,23 @@ stray="$(grep -E '^ *(image|version):' <<<"$rendered" |
   grep -Ev -e "^ *image: howl2go-[a-z]+:$re\$" -e "^ *version: \"$re\"\$" || true)"
 [ -z "$stray" ] || fail "manifest lines not rewritten to $tag: $stray"
 
+# A slot created below runs $tag, not the version a Service annotation recorded for it, so rollback.sh or
+# switch-slot.sh would move users onto this commit. Cleared before the create, so a rerun after a failed create
+# finds them already gone. --ignore-not-found: on a blank namespace there is nothing to clear.
+for component in backend frontend; do
+  for slot in blue green; do
+    [ -z "$(kubectl get deployment "$component-$slot" -n "$namespace" --ignore-not-found -o name)" ] || continue
+    for annotation in "$PREVIOUS_SLOT_ANNOTATION" "$CANDIDATE_SLOT_ANNOTATION"; do
+      recorded="$(kubectl get service "$component" -n "$namespace" --ignore-not-found \
+        -o jsonpath="{.metadata.annotations['$annotation']}")"
+      [ "$recorded" = "$slot" ] || continue
+      kubectl patch service "$component" -n "$namespace" \
+        -p "{\"metadata\":{\"annotations\":{\"$annotation\":null}}}" >/dev/null
+      log "cleared $annotation=$slot on $component: $component-$slot is created on $tag"
+    done
+  done
+done
+
 # kubectl exits 1 whenever something already exists, so its exit code can't tell a re-run from a failure.
 # Accept only the lines we expect and fail on anything else, such as an unreachable cluster or a bad manifest.
 # Warnings are expected too: kubectl's own, and those of the kubectl built into K3s, which logs

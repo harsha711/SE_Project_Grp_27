@@ -29,7 +29,7 @@ These aren't in this folder:
 
     scripts/release/setup-production.sh production <tag>
 
-This creates anything that's missing and leaves the rest alone, so it's safe to re-run. New slots start on `<tag>`. It refuses `dev` and `latest`, because a tag that moves between builds lets any restart change the code without a release.
+This creates anything that's missing and leaves the rest alone, so it's safe to re-run. New slots start on `<tag>`. It refuses `dev` and `latest`, because a tag that moves between builds lets any restart change the code without a release. If a Service's previous-slot or candidate-slot annotation names a slot it is about to create, it clears that annotation first, so `rollback.sh` and `switch-slot.sh` can't move users onto `<tag>`.
 
 Don't use `kubectl apply` on this folder on a live cluster. It resets the Services to blue and the slots to the versions in these files, which can move users to the wrong slot. To change a setting such as a probe on a live cluster, apply that one Deployment file only, and make sure its version label and image match what's running.
 
