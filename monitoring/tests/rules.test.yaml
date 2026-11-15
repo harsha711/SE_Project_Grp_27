@@ -1,0 +1,308 @@
+# Unit tests for rules/, run by monitoring/test-rules.sh. Counters go up every 15 s scrape:
+# 75 per scrape is 5 requests a second, 1500 in a 5 minute window.
+rule_files:
+  - sli.rules.yaml
+  - alerts.rules.yaml
+evaluation_interval: 15s
+
+tests:
+  - name: error ratio on the live slot fires, on the idle slot it doesn't
+    interval: 15s
+    input_series:
+      - series: 'kube_endpointslice_endpoints{namespace="production", endpointslice="backend-x7k2p", targetref_name="backend-blue-6d9f-abcde", ready="true"}'
+        values: '1x60'
+      # blue (live): 1 error per 75 requests, 1.3%
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/cart", status_code="200"}'
+        values: '0+74x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/cart", status_code="500"}'
+        values: '0+1x60'
+      # green (idle candidate getting test traffic): 20% errors
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="green", version="1.2.0", route="/api/cart", status_code="200"}'
+        values: '0+60x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="green", version="1.2.0", route="/api/cart", status_code="500"}'
+        values: '0+15x60'
+    promql_expr_test:
+      - expr: release:live_slot
+        eval_time: 5m
+        exp_samples:
+          - labels: 'release:live_slot{namespace="production", component="backend", slot="blue"}'
+            value: 1
+    alert_rule_test:
+      # true from the second scrape, pending for 5 minutes
+      - eval_time: 5m
+        alertname: BackendErrorRatioHigh
+      - eval_time: 12m
+        alertname: BackendErrorRatioHigh
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: production
+              component: backend
+              slot: blue
+              version: 1.1.0
+              route_class: core
+            exp_annotations:
+              summary: 'Backend in production returns 5xx on 1.333% of core requests (SLO 1%)'
+              description: 'Version 1.1.0. Check the backend logs and the service overview dashboard.'
+
+  - name: after a switch the alert follows the new live slot
+    interval: 15s
+    input_series:
+      # live is blue for the first 6 minutes, then green
+      - series: 'kube_endpointslice_endpoints{namespace="production", endpointslice="backend-x7k2p", targetref_name="backend-blue-6d9f-abcde", ready="true"}'
+        values: '1x24 _x36'
+      - series: 'kube_endpointslice_endpoints{namespace="production", endpointslice="backend-x7k2p", targetref_name="backend-green-5c8e-fghij", ready="true"}'
+        values: '_x24 1x36'
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="green", version="1.2.0", route="/api/cart", status_code="200"}'
+        values: '0+60x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="green", version="1.2.0", route="/api/cart", status_code="500"}'
+        values: '0+15x60'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: BackendErrorRatioHigh
+      - eval_time: 12m
+        alertname: BackendErrorRatioHigh
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: production, component: backend, slot: green, version: 1.2.0, route_class: core}
+            exp_annotations:
+              summary: 'Backend in production returns 5xx on 20% of core requests (SLO 1%)'
+              description: 'Version 1.2.0. Check the backend logs and the service overview dashboard.'
+
+  - name: staging has no slots and fires as a warning
+    interval: 15s
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{namespace="staging", component="backend", version="dev", route="/api/users/profile", status_code="200"}'
+        values: '0+70x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="staging", component="backend", version="dev", route="/api/users/profile", status_code="503"}'
+        values: '0+5x60'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: BackendErrorRatioHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: staging, component: backend, version: dev, route_class: core}
+            exp_annotations:
+              summary: 'Backend in staging returns 5xx on 6.667% of core requests (SLO 1%)'
+              description: 'Version dev. Check the backend logs and the service overview dashboard.'
+
+  - name: under 100 requests in the window nothing fires
+    interval: 15s
+    input_series:
+      # 3 requests a minute, half of them failing: 15 requests in 5 minutes
+      - series: 'http_server_request_duration_seconds_count{namespace="staging", component="backend", version="dev", route="/api/cart", status_code="200"}'
+        values: '0+0.375x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="staging", component="backend", version="dev", route="/api/cart", status_code="500"}'
+        values: '0+0.375x60'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: BackendErrorRatioHigh
+
+  - name: no 5xx gives an error ratio of 0, not no data
+    interval: 15s
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{namespace="staging", component="backend", version="dev", route="/api/cart", status_code="200"}'
+        values: '0+75x60'
+    promql_expr_test:
+      - expr: sli:error_ratio:rate5m
+        eval_time: 6m
+        exp_samples:
+          - labels: 'sli:error_ratio:rate5m{namespace="staging", component="backend", version="dev", route_class="core"}'
+            value: 0
+
+  - name: slow cart fires core latency, slow login fires only auth latency
+    interval: 15s
+    input_series:
+      - series: 'kube_endpointslice_endpoints{namespace="production", endpointslice="backend-x7k2p", targetref_name="backend-blue-6d9f-abcde", ready="true"}'
+        values: '1x60'
+      # cart: every request between 0.25 and 0.5 s
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/cart", status_code="200", le="0.25"}'
+        values: '0x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/cart", status_code="200", le="0.5"}'
+        values: '0+70x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/cart", status_code="200", le="+Inf"}'
+        values: '0+70x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/cart", status_code="200"}'
+        values: '0+70x60'
+      # login: every request between 1 and 2.5 s
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200", le="1"}'
+        values: '0x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200", le="2.5"}'
+        values: '0+5x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200", le="+Inf"}'
+        values: '0+5x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200"}'
+        values: '0+5x60'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: BackendLatencyHigh
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: production, component: backend, slot: blue, version: 1.1.0, route_class: core}
+            exp_annotations:
+              summary: 'Backend in production core p95 is 487.5ms (SLO 300ms)'
+              description: 'Version 1.1.0. Password routes are left out; see BackendAuthLatencyHigh.'
+      - eval_time: 12m
+        alertname: BackendAuthLatencyHigh
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: production, component: backend, slot: blue, version: 1.1.0, route_class: auth}
+            exp_annotations:
+              summary: 'Backend in production login/register p95 is 2.425s (SLO 1s)'
+              description: 'Version 1.1.0. These routes run bcrypt, so CPU limits or load show here first.'
+
+  - name: slow login alone, cart fast, does not fire core latency
+    interval: 15s
+    input_series:
+      - series: 'kube_endpointslice_endpoints{namespace="production", endpointslice="backend-x7k2p", targetref_name="backend-blue-6d9f-abcde", ready="true"}'
+        values: '1x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/cart", status_code="200", le="0.05"}'
+        values: '0+70x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/cart", status_code="200", le="+Inf"}'
+        values: '0+70x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/cart", status_code="200"}'
+        values: '0+70x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200", le="0.05"}'
+        values: '0x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200", le="0.5"}'
+        values: '0+7x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200", le="+Inf"}'
+        values: '0+7x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200"}'
+        values: '0+7x60'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: BackendLatencyHigh
+      - eval_time: 12m
+        alertname: BackendAuthLatencyHigh
+
+  - name: frontend alerts use the stable Service, not preview
+    interval: 15s
+    input_series:
+      - series: 'traefik_service_requests_total{service="production-frontend-3000@kubernetes", code="200"}'
+        values: '0+70x60'
+      - series: 'traefik_service_requests_total{service="production-frontend-3000@kubernetes", code="502"}'
+        values: '0+5x60'
+      - series: 'traefik_service_requests_total{service="production-frontend-preview-3000@kubernetes", code="500"}'
+        values: '0+75x60'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="production-frontend-preview-3000@kubernetes", le="0.5"}'
+        values: '0x60'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="production-frontend-preview-3000@kubernetes", le="+Inf"}'
+        values: '0+75x60'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: FrontendErrorRatioHigh
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: production, component: frontend, service: production-frontend-3000@kubernetes}
+            exp_annotations:
+              summary: 'Frontend in production returns 5xx on 6.667% of requests (SLO 1%)'
+              description: 'Measured at Traefik. A backend outage also shows here when pages call the backend.'
+      - eval_time: 12m
+        alertname: FrontendLatencyHigh
+
+  - name: slow staging frontend fires a warning
+    interval: 15s
+    input_series:
+      - series: 'traefik_service_requests_total{service="staging-frontend-3000@kubernetes", code="200"}'
+        values: '0+75x60'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="staging-frontend-3000@kubernetes", le="0.5"}'
+        values: '0x60'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="staging-frontend-3000@kubernetes", le="1"}'
+        values: '0+75x60'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="staging-frontend-3000@kubernetes", le="+Inf"}'
+        values: '0+75x60'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: FrontendLatencyHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: staging, component: frontend, service: staging-frontend-3000@kubernetes}
+            exp_annotations:
+              summary: 'Frontend in staging p95 is 975ms (SLO 500ms)'
+              description: 'Measured at Traefik.'
+
+  - name: backend target down after 2 minutes
+    interval: 15s
+    input_series:
+      - series: 'up{job="monitoring/backend", namespace="production", pod="backend-blue-6d9f-abcde"}'
+        values: '1x4 0x20'
+      - series: 'up{job="monitoring/backend", namespace="staging", pod="backend-7f8c-klmno"}'
+        values: '1x24'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: BackendTargetDown
+      - eval_time: 4m
+        alertname: BackendTargetDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: monitoring/backend, namespace: production, pod: backend-blue-6d9f-abcde}
+            exp_annotations:
+              summary: 'Prometheus cannot scrape backend pod backend-blue-6d9f-abcde in production'
+              description: 'The pod may be hung or out of memory. Check kubectl describe pod and its logs.'
+
+  - name: backend Service with no ready pods, or no pods at all
+    interval: 15s
+    input_series:
+      - series: 'kube_service_info{namespace="production", service="backend"}'
+        values: '1x20'
+      - series: 'kube_service_info{namespace="staging", service="backend"}'
+        values: '1x20'
+      # production: the pod is there but not ready (database unreachable)
+      - series: 'kube_endpointslice_endpoints{namespace="production", endpointslice="backend-x7k2p", targetref_name="backend-blue-6d9f-abcde", ready="false"}'
+        values: '1x20'
+      # the preview Service has a ready pod, which must not count
+      - series: 'kube_endpointslice_endpoints{namespace="production", endpointslice="backend-preview-q9w8e", targetref_name="backend-green-5c8e-fghij", ready="true"}'
+        values: '1x20'
+      # staging has no endpoints at all for 2 minutes, then a ready pod
+      - series: 'kube_endpointslice_endpoints{namespace="staging", endpointslice="backend-m3n4b", targetref_name="backend-7f8c-klmno", ready="true"}'
+        values: '_x8 1x12'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: BackendNotReady
+      - eval_time: 90s
+        alertname: BackendNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: production}
+            exp_annotations:
+              summary: 'The backend Service in production has no ready pods'
+              description: 'Readiness fails when MongoDB or the session store is unreachable, so check the database first: curl /api/health/ready on a pod shows the reason.'
+          - exp_labels: {severity: warning, namespace: staging}
+            exp_annotations:
+              summary: 'The backend Service in staging has no ready pods'
+              description: 'Readiness fails when MongoDB or the session store is unreachable, so check the database first: curl /api/health/ready on a pod shows the reason.'
+      - eval_time: 4m
+        alertname: BackendNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: production}
+            exp_annotations:
+              summary: 'The backend Service in production has no ready pods'
+              description: 'Readiness fails when MongoDB or the session store is unreachable, so check the database first: curl /api/health/ready on a pod shows the reason.'
+
+  - name: staging MongoDB not available
+    interval: 15s
+    input_series:
+      - series: 'kube_deployment_status_replicas_available{namespace="staging", deployment="mongo"}'
+        values: '1x4 0x12'
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: MongoNotReady
+      - eval_time: 3m
+        alertname: MongoNotReady
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: staging, deployment: mongo}
+            exp_annotations:
+              summary: 'MongoDB in staging has no available pod'
+              description: 'Check kubectl describe pod -l app.kubernetes.io/component=database -n staging and its volume.'
+
+  - name: crash loop fires even though the container runs between restarts
+    interval: 15s
+    input_series:
+      # waiting in CrashLoopBackOff, with short runs in between
+      - series: 'kube_pod_container_status_waiting_reason{namespace="production", pod="backend-green-5c8e-fghij", container="backend", reason="CrashLoopBackOff"}'
+        values: '1 1 1 0 1 1 1 1 0 1 1 1 1 1 1 0 1 1 1 1 1 1 1 1 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+      - series: 'kube_pod_container_status_waiting_reason{namespace="monitoring", pod="grafana-abc", container="grafana", reason="CrashLoopBackOff"}'
+        values: '1x44'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: PodCrashLooping
+      - eval_time: 6m
+        alertname: PodCrashLooping
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: production, pod: backend-green-5c8e-fghij, container: backend, reason: CrashLoopBackOff}
+            exp_annotations:
+              summary: 'Container backend in production/backend-green-5c8e-fghij keeps crashing'
+              description: 'Check kubectl logs --previous for the crash. A rejected release candidate is scaled to 0 by release.sh, which clears this.'
