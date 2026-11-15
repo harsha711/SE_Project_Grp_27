@@ -4,7 +4,7 @@ One copy of each component in the `staging` namespace, with its own MongoDB. Pro
 
 ## Run it locally on k3d
 
-Needs Docker, `k3d` and `kubectl`.
+Needs Docker 29.9.3, `k3d` 5.9.0 and `kubectl` 1.37.2, the versions this is run with. The cluster runs K3s `v1.37.2+k3s1`, the same release as VCL. An existing cluster is reused as it is, so after a K3s version change, recreate it with `k3d cluster delete howl2go`.
 
     deploy/local/k3d-up.sh
 

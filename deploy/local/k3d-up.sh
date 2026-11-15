@@ -16,8 +16,9 @@ fi
   { echo "IMAGE_TAG '$IMAGE_TAG' must name one build: 1-63 letters, digits, '.', '_' or '-'" >&2; exit 2; }
 export IMAGE_TAG
 
+# The K3s release VCL runs (deploy/ansible), instead of whichever one this k3d binary defaults to
 k3d cluster list "$cluster" >/dev/null 2>&1 ||
-  k3d cluster create "$cluster" --port "${PORT:-8080}:80@loadbalancer" --wait
+  k3d cluster create "$cluster" --image rancher/k3s:v1.37.2-k3s1 --port "${PORT:-8080}:80@loadbalancer" --wait
 
 docker build -t "howl2go-backend:$IMAGE_TAG" "$repo/app/Howl2Go_backend"
 docker build -t "howl2go-frontend:$IMAGE_TAG" "$repo/app/Howl2Go_frontend"

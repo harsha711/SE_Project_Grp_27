@@ -134,7 +134,7 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
                 expected = tag
                 self.assertEqual(images, [f'howl2go-backend:{expected}', f'howl2go-frontend:{expected}'])
                 self.assertEqual(versions, [version, version])
-                self.assertIn('image: mongo:4.4', (self.root / 'applied').read_text())
+                self.assertIn('image: mongo:4.4.30\n', (self.root / 'applied').read_text())
                 self.assertEqual(self.images_and_versions('created')[0], [f'howl2go-backend:{expected}'])
 
     def test_invalid_image_tag_changes_nothing(self):
