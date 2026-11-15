@@ -2,7 +2,9 @@
 import base64
 import json
 import os
+import re
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -36,23 +38,28 @@ elif args[:3] == ['get', 'job', 'seed-fastfood']:
     elif os.environ['FAILED_JOB'] == 'true':
         print('True')
 elif args[:1] == ['create'] and args[-2:] == ['-f', '-']:
-    pathlib.Path(os.environ['MANIFEST']).write_text(sys.stdin.read())
+    body = sys.stdin.read()
+    if '"kind": "Secret"' in body:
+        pathlib.Path(os.environ['MANIFEST']).write_text(body)
+    else:
+        with open(os.environ['CREATED'], 'a') as out:
+            out.write(body)
 elif args[:2] == ['label', '--local']:
     # Pass the YAML through with the requested labels so the test can see what reaches apply.
     sys.stdout.write(sys.stdin.read() + '# labels: ' + ' '.join(args[6:]) + '\\n')
 elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
-    with open(os.environ['APPLIED'], 'a') as applied:
-        applied.write(sys.stdin.read())
+    with open(os.environ['APPLIED'], 'a') as out:
+        out.write(sys.stdin.read())
 ''')
         kubectl.chmod(0o700)
         self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
                         CALLS=str(self.calls), MANIFEST=str(self.manifest),
-                        APPLIED=str(self.root / "applied"),
+                        APPLIED=str(self.root / "applied"), CREATED=str(self.root / "created"),
                         EXISTING_SECRET="false", EXISTING_JOB="false",
                         FAILED_JOB="false", SECRET_ERROR="false", GROQ_API_KEY="")
 
-    def run_deploy(self):
-        return subprocess.run(["bash", str(SCRIPT)], env=self.env,
+    def run_deploy(self, script=SCRIPT):
+        return subprocess.run(["bash", str(script)], env=self.env,
                               capture_output=True, text=True)
 
     def commands(self):
@@ -109,6 +116,53 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
         self.assertEqual(result.returncode, 1)
         self.assertIn('kubectl delete job/seed-fastfood -n staging', result.stderr)
         self.assertFalse(any(cmd[0] in ('wait', 'delete') for cmd in self.commands()))
+
+    def images_and_versions(self, name):
+        text = (self.root / name).read_text()
+        return re.findall(r'image: (howl2go-\S+)', text), re.findall(r'version: (\S+)', text)
+
+    def test_image_tag_reaches_the_app_and_seed_and_defaults_to_dev(self):
+        for tag, version in ((None, '"dev"'), ('1234567', '"1234567"'), ('0f3c9a1', '"0f3c9a1"')):
+            with self.subTest(tag=tag):
+                for name in ('applied', 'created', 'calls'):
+                    (self.root / name).unlink(missing_ok=True)
+                self.env.pop('IMAGE_TAG', None)
+                if tag:
+                    self.env['IMAGE_TAG'] = tag
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                images, versions = self.images_and_versions('applied')
+                expected = tag or 'dev'
+                self.assertEqual(images, [f'howl2go-backend:{expected}', f'howl2go-frontend:{expected}'])
+                self.assertEqual(versions, [version, version])
+                self.assertIn('image: mongo:4.4', (self.root / 'applied').read_text())
+                self.assertEqual(self.images_and_versions('created')[0], [f'howl2go-backend:{expected}'])
+
+    def test_invalid_image_tag_changes_nothing(self):
+        for tag in ('a/b', 'v1;rm', '-dev', 'x' * 64, 'dev\nimage: evil'):
+            with self.subTest(tag=tag):
+                self.env['IMAGE_TAG'] = tag
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse(self.calls.exists())
+
+    def test_image_line_the_pattern_misses_changes_nothing(self):
+        self.env['IMAGE_TAG'] = '0f3c9a1'
+        lines = {'CRLF': 'image: howl2go-backend:dev\r', 'quoted': 'image: "howl2go-backend:dev"',
+                 'registry': 'image: ghcr.io/org/howl2go-backend:dev'}
+        for manifest in ('backend.yaml', 'seed/seed-job.yaml'):
+            for case, line in lines.items():
+                with self.subTest(manifest=manifest, case=case):
+                    copy = self.root / 'staging'
+                    shutil.rmtree(copy, ignore_errors=True)
+                    shutil.copytree(SCRIPT.parent, copy, ignore=shutil.ignore_patterns('tests'))
+                    path = copy / manifest
+                    path.write_text(path.read_text().replace('image: howl2go-backend:dev', line))
+                    self.calls.unlink(missing_ok=True)
+                    result = self.run_deploy(copy / 'deploy.sh')
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("wasn't rewritten to :0f3c9a1", result.stderr)
+                    self.assertFalse(self.calls.exists())
 
     def test_secret_lookup_error_does_not_attempt_creation(self):
         self.env['SECRET_ERROR'] = 'true'

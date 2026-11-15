@@ -172,7 +172,9 @@
         that:
           - "('image: ' ~ live_backend_image.stdout) in seed_job"
           - "'image: howl2go-backend:dev' not in seed_job"
-          - seed_job is search('(?m)^ *imagePullSecrets:\n *- name: ghcr-pull\n *containers:$')
+          # A block scalar: unquoted, the ': ' in the pattern makes this item a mapping, which ansible-core 2.19 rejects.
+          - >-
+            seed_job is search('(?m)^ *imagePullSecrets:\n *- name: ghcr-pull\n *containers:$')
         fail_msg: deploy/staging/seed/seed-job.yaml changed shape, so the seed image or its pull Secret could not be set.
 
     - name: Run the staging seed Job against production

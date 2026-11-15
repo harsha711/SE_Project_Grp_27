@@ -10,7 +10,13 @@ name=howl2go-mongo
 # A published Docker port is DNATed and then accepted in Docker's FORWARD chain from any VCL address.
 want="true $image host [\"--bind_ip\",\"127.0.0.1,$bind_ip\"]"
 data=' volume:howl2go-mongo'
-have="$(docker inspect -f '{{.State.Running}} {{.Config.Image}} {{.HostConfig.NetworkMode}} {{json .Args}}{{range .Mounts}}{{if eq .Destination "/data/db"}} {{.Type}}:{{.Name}}{{end}}{{end}}' "$name" 2>/dev/null || true)"
+# Listed, not inferred from a failed inspect: a Docker error must stop the script, not read as no container and
+# skip the mount check below on the way to rm -f. Assigned first, since set -e ignores a failure inside a condition.
+containers="$(docker container ls -a --format '{{.Names}}')"
+have=''
+if grep -qxF "$name" <<<"$containers"; then
+  have="$(docker inspect -f '{{.State.Running}} {{.Config.Image}} {{.HostConfig.NetworkMode}} {{json .Args}}{{range .Mounts}}{{if eq .Destination "/data/db"}} {{.Type}}:{{.Name}}{{end}}{{end}}' "$name")"
+fi
 [[ "$have" == "$want$data" ]] && exit 0
 # The replacement mounts the named volume, so a container keeping its data anywhere else would come back empty.
 [[ -z "$have" || "$have" == *"$data" ]] || {
