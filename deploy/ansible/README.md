@@ -1,6 +1,6 @@
 # VCL staging with Ansible
 
-This playbook installs K3s on one or more blank Ubuntu 24.04 amd64 VMs, builds the two application images there, imports them into K3s and runs `deploy/staging/deploy.sh`. It uses K3s's Traefik ingress and local-path storage. The CI runner stays on its dedicated VM.
+This playbook installs K3s on one or more blank Ubuntu 24.04 amd64 VMs, builds the two application images there, imports them into K3s and runs `deploy/staging/deploy.sh`. With a `db` host in the inventory it also sets up production against a MongoDB host outside the cluster. It uses K3s's Traefik ingress and local-path storage. The CI runner stays on its dedicated VM.
 
 This uses the staging files merged in PR #42. The playbook checks for the committed staging script before installing anything.
 
@@ -84,6 +84,30 @@ If you replace an agent reservation, the old node stays in the cluster as NotRea
 
 Every node builds and imports the `:dev` images itself, since there is no registry, so pods can run on any node. The deploy and checks run on the server. A failure on any node stops the run on all of them before the deployed revision is recorded.
 
+## Production with a database host
+
+Add a third reservation in a `db` group. It stays out of the cluster:
+
+```ini
+[server]
+<server-vm-ip>
+
+[agents]
+<agent-vm-ip>
+
+[db]
+<db-vm-ip>
+```
+
+After the cluster play, two more plays run:
+
+- **On the `db` host:** Docker runs `mongo:4.4` with authentication, listening only on the private IP and localhost. The root password is generated once into `/opt/howl2go-db/mongo.env` (root-only) and kept on later runs. Each run logs in with it before production is touched; if the file was lost or edited, the run stops there, because the data volume keeps the original password, which is still in the production `MONGODB_URI`. One nftables rule, tagged `howl2go-mongo` with the node list, lets only the cluster nodes reach port 27017, and a startup service restores it after reboot. Only rules with that tag are replaced; an untagged rule for 27017 added by hand stays until you delete it.
+- **On the server:** before anything changes, the run stops if an existing production slot runs a tag that moves between builds (`:dev`, `:latest` or no tag), naming them. Delete the idle ones and rerun to recreate them on this commit; for a live one, release a fixed tag to the idle slot and switch first. `backend-secrets` is created in `production` once, with the database URI and generated JWT and session secrets, sent through stdin so no value appears in process arguments or logs. If the database host's address changes, only `MONGODB_URI` is updated. Each backend slot records the Secret version it was started with and restarts whenever the Secret has changed since: after this run's update, on the rerun after a run that updated it and then failed, or after a hand edit. The first run that records the version restarts both backend slots once. `scripts/release/setup-production.sh` creates any missing slots, Services and ingress, with new slots on this commit's image tag. Existing slots keep their image, so a restart re-runs the same code; production changes version only through a release. The menu is seeded with the staging seed Job only while production has no menu items, running the live backend slot's image. The run then checks backend readiness through the live `backend` Service and the frontend through the catch-all ingress.
+
+MongoDB uses host networking rather than a published port. Docker accepts a published port in its own forwarding rules before the INPUT chain is checked, so a port published that way is reachable from any VCL address even with a scoped INPUT rule. With host networking, the scoped rule and VCL's final reject are what decide.
+
+Without a `db` group these plays do nothing. Images are built and imported on each node, not pulled from a registry, so a node that joins after production's first deploy doesn't have that commit's image and can't run its slots until they are released from a registry (#80).
+
 ## Repeat and record idempotency
 
 Run the same command with the same commit and VM, saving the output to `/tmp/howl2go-provision-second.log`. Compare the recap and record the two `real` times. The second run should report `changed=0` and `failed=0`; do not call it idempotent until the actual VM output confirms this. Temporary controller archive creation/removal and read-only checks do not count as target changes.
@@ -107,10 +131,12 @@ ANSIBLE_LOCAL_TEMP=/tmp/howl2go-ansible-local \
   ansible-playbook -i localhost, deploy/ansible/site.yml --syntax-check
 bash -n deploy/ansible/files/images.sh
 bash -n deploy/ansible/roles/k3s/files/firewall.sh
+bash -n deploy/ansible/roles/mongo/files/firewall.sh
+bash -n deploy/ansible/roles/mongo/files/mongo.sh
 python3 -m unittest discover -s deploy/ansible/tests -v
 ```
 
-The local tests cover image build/export/import failures, repeat runs, missing source, scoped firewall transactions and backend readiness responses without using Docker or changing a cluster. Readiness tests use Node.js when installed and are skipped otherwise. These checks do not prove VCL provisioning works. Record the VM image, CPU/RAM/disk, Git commit, K3s version, both play recaps, timing and HTTP results when testing on VCL.
+The local tests cover image build/export/import failures, repeat runs, missing source, scoped firewall transactions, the database container and firewall scripts, and backend readiness responses without using Docker or changing a cluster. Readiness tests use Node.js when installed and are skipped otherwise. These checks do not prove VCL provisioning works. Record the VM image, CPU/RAM/disk, Git commit, K3s version, both play recaps, timing and HTTP results when testing on VCL.
 
 ### VCL results, 2026-11-10
 
@@ -201,6 +227,25 @@ The same test was repeated against production. It was deployed by hand with `scr
 
 A second node does not make the app more available yet. The outage is mostly the 300 s eviction wait, plus single replicas of Traefik and the production slots and replicas that are not spread across nodes; #90 tracks those. Staging's backend also depends on the node holding MongoDB's volume; #91 tracks a database host outside the cluster. Losing the server, the only control-plane node, was not tested.
 
+### VCL results, 2026-11-12, database host
+
+The two nodes above plus a third Ubuntu 24.04.5 reservation in `db` ran revision `d14a096`. The `db` host already had MongoDB in a container with a published port and a hand-added INPUT rule tagged `howl2go-mongo` without a node list, from the production test above.
+
+| Run | Elapsed | Recap (db / server / agent) | Interpretation |
+| --- | --- | --- | --- |
+| First run | 328.30 s | `changed=7` / `changed=8` / `changed=5`, all `failed=0` | New revision rebuilt the images; MongoDB moved to host networking, the firewall rule was replaced, and production was seeded |
+| Same revision, repeated | 74.51 s | `changed=0` on all three, `failed=0` | Idempotency confirmed |
+
+Checked after the first run:
+
+- The container has no published ports, `mongod` listens only on the private IP and 127.0.0.1, and Docker has no NAT rule for 27017.
+- Only the new rule remains in INPUT; the hand-added one was removed because it carried the `howl2go-mongo` tag.
+- A query without credentials is refused.
+- The seed Job ran on the agent, so both nodes reach the database through the rule; production and staging returned HTTP 200.
+- The password and URI do not appear in either run's output.
+
+Not tested: a connection from a VCL address outside the node list, since no such host was available, and a run against a blank `db` reservation.
+
 ### VCL results, 2026-11-13, joining and losing an agent
 
 Revision `a3c0270` ran against a server provisioned earlier that day and a second Ubuntu 24.04.5 reservation joining as an agent.
@@ -211,3 +256,60 @@ Revision `a3c0270` ran against a server provisioned earlier that day and a secon
 | Agent stopped, server-only inventory | 300.81 s | `changed=2`, `failed=0` | The run passed with the old agent NotReady; the firewall node list dropped the agent. `deploy.sh` waited until the pods on the lost node were evicted and replaced on the server |
 
 Deleting the stale node afterwards with `sudo k3s kubectl delete node` removed its two Terminating pods within a minute.
+
+### VCL results, 2026-11-13, blank database host
+
+Two blank Ubuntu 24.04.5 reservations ran revision `f390278`, and the last three runs a docs-only commit after it: one in `server` and one in `db`, with no agent.
+
+| Run | Elapsed | Recap (db / server) | Interpretation |
+| --- | --- | --- | --- |
+| First run | 1148.56 s | `changed=10` / `changed=22`, both `failed=0` | K3s installed, images built, `mongo:4.4` pulled on a host without it, production created on the blue slots and seeded |
+| Same revision, repeated | 194.98 s | `changed=0` on both, `failed=0` | Idempotency confirmed |
+| `MONGODB_URI` removed from the production Secret | 107.89 s | `changed=0` / `changed=2`, both `failed=0` | The Secret was patched, not created, and the backend slots restarted; the key is back |
+| Idle `backend-green` set to a missing image | 104.52 s | `changed=0` on both, `failed=0` | The run waited only for the live blue slots while green was in `ImagePullBackOff`; green was rolled back afterwards |
+| `mongo:4.4` removed from the `db` host and Docker Hub blocked in its `/etc/hosts` | 333.49 s | `changed=0` / `changed=6`, both `failed=0` | The running container already matched, so nothing was pulled; the server rebuilt its images for a docs-only commit |
+| Same, with `-e mongo_image=mongo:4.4.29` | 87.46 s | `failed=1` on `db` | The pull failed in "Start MongoDB" and the run stopped before production; the container kept its ID, start time and `mongo:4.4` image |
+| Docker Hub unblocked, container stopped | 110.75 s | `changed=1` / `changed=0`, both `failed=0` | `mongo:4.4` was pulled and the container replaced; production's seed was skipped because the volume still held the menu |
+
+The node wait found the single server node by name, and the database password appears in none of these runs' output.
+
+Not tested: an agent node together with a `db` host; the agent runs are recorded above.
+
+### VCL results, 2026-11-14, production on a commit tag
+
+Two blank Ubuntu 24.04.5 reservations, one in `server` and one in `db`. The first run used `9c922ed`, from before production was pinned, so production started the way older deployments did: all four slots on `:dev`, seeded by the old import. A user then put a menu item in their cart through the live backend, and the later runs checked that the cart still resolved.
+
+| Run | Elapsed | Recap (db / server) | Interpretation |
+| --- | --- | --- | --- |
+| `9c922ed` on blank reservations | 729.73 s | `changed=10` / `changed=22`, both `failed=0` | Production created on `:dev` and seeded |
+| `debd4e5` against that production | 307.12 s | `changed=1` / `failed=1` | Stopped at the moving-tag check, naming all four slots, before any production change: the Secret's resourceVersion, every slot's generation and the seed Job were unchanged. The db change was the new firewall script file; the rule itself was not rewritten |
+| Release, by hand | — | — | `deploy-candidate.sh` and `switch-slot.sh` put the commit's image on green for both components and switched to it. Releasing it again was a no-op ("already live"), so the idle blue slots stayed on `:dev` as the rollback copy, which is why the error message says to delete idle ones |
+| Idle blue slots deleted, `79edd26` (later amended to correct one comment, now `4d27e10`) | 184.45 s | `changed=0` / `changed=8`, both `failed=0` | Blue was recreated on `79edd26`. Both backend slots took the Secret-version restart, and live green kept its released image |
+| Same revision, repeated | 68.41 s | `changed=0` on both, `failed=0` | Idempotency confirmed |
+
+The cart resolved to the same item after every run and after the switch.
+
+### VCL results, 2026-11-14, an added agent, hand edits, cut-off runs and a leftover seed
+
+The production reservations above plus one Ubuntu 24.04.5 agent reservation, so three hosts: `server`, `agents` and `db`. The runs used throwaway integration commits that combined this branch with the staging image-tag and menu-import branches. A user's cart was checked after every step.
+
+| Run | Elapsed | Recap (db / agent / server) | Interpretation |
+| --- | --- | --- | --- |
+| Agent added to the inventory | 733.40 s | `changed=3` / `changed=18` / `changed=8`, all `failed=0` | The agent joined. The database rule went from the server's address alone to `{ 10.40.128.208, 10.40.129.86 }` |
+| Same revision, repeated | 166.22 s | `changed=0` on all three | Idempotency confirmed with an agent |
+| Rule edited by hand to also open port 22, keeping its comment | 67.97 s | `changed=1` / `changed=0` / `changed=0` | The rule was replaced with the expected one |
+| Same revision, repeated | 75.59 s | `changed=0` on all three | Idempotency confirmed |
+| New revision, run cut at 45 s, during "Build and import images" | cut | — | Staging stayed on the previous revision |
+| Same revision, run again | — | `changed=0` / `changed=2` / `changed=3`, all `failed=0` | Finished what the cut run started |
+| Same revision, repeated | — | `changed=0` on all three | Idempotency confirmed |
+| New revision, run cut at 110 s, at "k3s : Enable the firewall rules across reboots" | cut | — | Staging stayed on the previous revision |
+| Same revision, run again | — | `changed=0` / `changed=5` / `changed=6`, all `failed=0` | Finished what the cut run started |
+| Same revision, repeated | — | `changed=0` on all three | Idempotency confirmed |
+| New revision | 298.50 s | `changed=0` / `changed=5` / `changed=6`, all `failed=0` | Staging rolled. The database container matched, including its `howl2go-mongo` data volume, so it kept running; production's seed was skipped |
+| Same revision, repeated | 72.36 s | `changed=0` on all three | Idempotency confirmed |
+| `menu-seed-pending` ConfigMap created by hand, as a cut-off seed leaves it | 79.94 s | `changed=0` / `changed=0` / `changed=4`, all `failed=0` | The seed ran again on the live image and removed the marker: `1146 items, 0 inserted, 0 updated, 0 deleted` |
+| Same revision, repeated | 69.80 s | `changed=0` on all three | Idempotency confirmed |
+
+Production's Secret, slots and menu item IDs were unchanged throughout, and the cart resolved to the same item after every run.
+
+Not tested on VCL: a database container whose data is outside the `howl2go-mongo` volume, since that would mean replacing the live database. The script tests cover it.

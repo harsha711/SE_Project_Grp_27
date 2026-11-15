@@ -18,6 +18,11 @@
       - k3s_node_ip | length > 0
     fail_msg: Use a blank VM or explicitly match k3s_version, and set k3s_node_iface to the private interface.
 
+# The database play opens MongoDB to these addresses. A fact, unlike k3s_node_iface, outlives this play.
+- name: Record the node's private address for the database host
+  ansible.builtin.set_fact:
+    k3s_node_address: "{{ k3s_node_ip }}"
+
 - name: Install provisioning and image build tools
   ansible.builtin.apt:
     name: [ca-certificates, curl, docker.io, nftables, openssl]
