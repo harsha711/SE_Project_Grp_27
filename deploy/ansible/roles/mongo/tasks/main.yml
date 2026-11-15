@@ -127,3 +127,47 @@
     fail_msg: >-
       MongoDB is not up or rejects the password in {{ mongo_dir }}/mongo.env. If the file was lost or edited, restore
       the password from MONGODB_URI in the production backend-secrets; the data volume still expects it.
+
+- name: Create the root-only backup directory
+  ansible.builtin.file:
+    path: /var/backups/howl2go-mongo
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Install the backup and restore scripts
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "/usr/local/sbin/{{ item.dest }}"
+    mode: '0700'
+  loop:
+    - {src: backup.sh, dest: howl2go-mongo-backup}
+    - {src: restore.sh, dest: howl2go-mongo-restore}
+
+- name: Install the nightly backup service and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: '0644'
+  loop: [howl2go-mongo-backup.service, howl2go-mongo-backup.timer]
+
+- name: Schedule the nightly backup
+  ansible.builtin.systemd_service:
+    name: howl2go-mongo-backup.timer
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Find existing dumps
+  ansible.builtin.find:
+    paths: /var/backups/howl2go-mongo
+    patterns: howl2go-*.archive.gz
+  register: mongo_dumps
+
+# Proves the backup works on this host now, instead of at 03:00 after the run reported success.
+- name: Take the first dump
+  ansible.builtin.systemd_service:
+    name: howl2go-mongo-backup.service
+    state: started
+  when: mongo_dumps.matched == 0

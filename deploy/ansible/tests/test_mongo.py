@@ -33,6 +33,7 @@ class MongoScriptTests(unittest.TestCase):
             'if [[ "$1" == inspect ]]; then [[ -n "$HAVE" ]] || exit 1; echo "$HAVE"; fi\n'
             'if [[ "$1 $2" == "image inspect" ]]; then [[ -n "$IMAGE_PRESENT" ]] || exit 1; fi\n'
             'if [[ "$1" == pull ]]; then exit "${PULL_RC:-0}"; fi\n'
+            'if [[ "$1" == exec ]]; then echo DUMP; exit "${EXEC_RC:-0}"; fi\n'
         )
         for tool in ("nft", "docker"):
             (self.root / tool).chmod(0o700)
@@ -164,5 +165,65 @@ class MongoScriptTests(unittest.TestCase):
                 self.assertFalse(self.calls.exists())
 
 
+    def backups(self):
+        return sorted(p.name for p in (self.root / "backups").iterdir())
+
+    def test_backup_writes_a_dump_without_passing_the_password(self):
+        result = self.run_script("backup.sh", str(self.root / "backups"), "7")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [name] = self.backups()
+        self.assertRegex(name, r"^howl2go-\d{8}T\d{6}Z\.archive\.gz$")
+        self.assertEqual((self.root / "backups" / name).read_text(), "DUMP\n")
+        self.assertEqual((self.root / "backups" / name).stat().st_mode & 0o777, 0o600)
+        call = self.calls.read_text()
+        self.assertIn("exec howl2go-mongo sh -c", call)
+        self.assertNotIn("--password", call)
+
+    def test_backup_keeps_only_the_newest_dumps(self):
+        backups = self.root / "backups"
+        backups.mkdir()
+        for day in range(1, 10):
+            (backups / f"howl2go-202611{day:02d}T030000Z.archive.gz").write_text("old")
+        (backups / "notes.txt").write_text("kept")
+        result = self.run_script("backup.sh", str(backups), "7")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        names = self.backups()
+        self.assertIn("notes.txt", names)
+        dumps = [n for n in names if n.endswith(".archive.gz")]
+        self.assertEqual(len(dumps), 7)
+        self.assertNotIn("howl2go-20261103T030000Z.archive.gz", dumps)
+        self.assertIn("howl2go-20261104T030000Z.archive.gz", dumps)
+
+    def test_failed_backup_keeps_the_old_dumps(self):
+        backups = self.root / "backups"
+        backups.mkdir()
+        old = [f"howl2go-202611{day:02d}T030000Z.archive.gz" for day in range(1, 8)]
+        for name in old:
+            (backups / name).write_text("old")
+        self.env["EXEC_RC"] = "1"
+        self.assertNotEqual(self.run_script("backup.sh", str(backups), "7").returncode, 0)
+        self.assertEqual([n for n in self.backups() if n.endswith(".archive.gz")], old)
+
+    def test_backup_rejects_a_bad_count_before_dumping(self):
+        for keep in ("0", "-1", "x", ""):
+            with self.subTest(keep=keep):
+                self.assertNotEqual(self.run_script("backup.sh", str(self.root / "backups"), keep).returncode, 0)
+                self.assertFalse(self.calls.exists())
+
 if __name__ == "__main__":
     unittest.main()
+
+    def test_restore_reads_the_dump_and_refuses_a_missing_or_cut_off_one(self):
+        dump = self.root / "dump.archive.gz"
+        subprocess.run(["sh", "-c", f"echo data | gzip > {dump}"], check=True)
+        result = self.run_script("restore.sh", str(dump))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("RESTORED", result.stdout)
+        self.assertIn("exec -i howl2go-mongo sh -c", self.calls.read_text())
+        self.calls.unlink()
+        cut = self.root / "cut.archive.gz"
+        cut.write_bytes(dump.read_bytes()[:-4])
+        for path in (str(self.root / "missing"), str(cut)):
+            with self.subTest(path=path):
+                self.assertNotEqual(self.run_script("restore.sh", path).returncode, 0)
+                self.assertFalse(self.calls.exists())
