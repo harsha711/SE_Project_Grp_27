@@ -414,7 +414,7 @@ To add a new field to the schema:
 ## Related Files
 
 - **Model Definition:** `src/models/FastFoodItem.js`
-- **Import Script:** `src/scripts/importFastFoodData.js`
+- **Import Script:** `src/scripts/importFastFoodData.js`, using `src/services/menuImport.service.js`
 - **Sample Data:** `data/fast-food/FastFoodNutritionMenuV3.csv`
 - **LLM Service:** `src/services/llm.service.js`
 - **Food Controller:** `src/controllers/food.controller.js`

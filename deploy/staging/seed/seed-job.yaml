@@ -1,4 +1,4 @@
-# Loads the fast-food menu into staging MongoDB. Re-running replaces the data.
+# Brings the staging menu in line with the CSV. Re-running is safe: items keep their _ids, so carts stay valid.
 # The CSV comes from the fastfood-data ConfigMap, which deploy.sh creates from app/data.
 apiVersion: batch/v1
 kind: Job
