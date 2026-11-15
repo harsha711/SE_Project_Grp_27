@@ -667,7 +667,7 @@ npm run dev
 
 **Expected output:**
 ```
-▲ Next.js 15.5.5
+▲ Next.js 16.4.5
 - Local:        http://localhost:3000
 - Turbopack (alpha) is enabled
 
