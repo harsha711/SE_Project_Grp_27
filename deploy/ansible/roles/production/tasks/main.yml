@@ -221,3 +221,68 @@
   retries: 12
   delay: 5
   until: production_ingress.status | default(0) == 200
+
+# A dump kept only on the db host is lost with that reservation, so the server keeps its own copies.
+- name: Create the root-only backup directory on the server
+  ansible.builtin.file:
+    path: /var/backups/howl2go-mongo
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+# Reads the database the same way the backend does, through MONGODB_URI. The firewall already lets cluster nodes in.
+- name: Schedule the nightly database copy on the server
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, apply, '-n', production, '-f', '-']
+    stdin: "{{ cronjob | to_json }}"
+  vars:
+    cronjob:
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: mongo-backup
+        labels: {app.kubernetes.io/name: howl2go, app.kubernetes.io/component: mongo-backup}
+      spec:
+        schedule: '30 3 * * *'
+        timeZone: Etc/UTC
+        concurrencyPolicy: Forbid
+        successfulJobsHistoryLimit: 1
+        failedJobsHistoryLimit: 1
+        jobTemplate:
+          spec:
+            backoffLimit: 1
+            activeDeadlineSeconds: 1800
+            template:
+              metadata:
+                labels: {app.kubernetes.io/name: howl2go, app.kubernetes.io/component: mongo-backup}
+              spec:
+                restartPolicy: Never
+                # The copy must stay on the server, where this run created the directory.
+                nodeSelector: {node-role.kubernetes.io/control-plane: 'true'}
+                containers:
+                  - name: mongodump
+                    image: "{{ mongo_image }}"
+                    env:
+                      - name: MONGODB_URI
+                        valueFrom: {secretKeyRef: {name: backend-secrets, key: MONGODB_URI}}
+                    # The URI holds the password, so mongodump reads it from a file, not its arguments.
+                    command:
+                      - sh
+                      - '-c'
+                      - |
+                        set -e
+                        umask 077
+                        config=$(mktemp)
+                        trap 'rm -f "$config"' EXIT
+                        printf 'uri: "%s"\n' "$MONGODB_URI" > "$config"
+                        mongodump --quiet --config "$config" --archive=/backup/.partial --gzip
+                        mv /backup/.partial "/backup/howl2go-$(date -u +%Y%m%dT%H%M%SZ).archive.gz"
+                        find /backup -maxdepth 1 -name 'howl2go-*.archive.gz' | sort -r | tail -n +8 | xargs -r rm -f --
+                    volumeMounts:
+                      - {name: backup, mountPath: /backup}
+                volumes:
+                  - name: backup
+                    hostPath: {path: /var/backups/howl2go-mongo, type: Directory}
+  register: backup_cronjob
+  changed_when: backup_cronjob.stdout is search('(created|configured)$')
