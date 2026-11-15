@@ -35,7 +35,9 @@ stray="$(grep -E '^ *(image|version):' <<<"$rendered" |
 # finds them already gone. --ignore-not-found: on a blank namespace there is nothing to clear.
 for component in backend frontend; do
   for slot in blue green; do
-    [ -z "$(kubectl get deployment "$component-$slot" -n "$namespace" --ignore-not-found -o name)" ] || continue
+    # Assigned first: inside [ ], a failed get would read as a missing slot, and set -e wouldn't stop the script.
+    deployment="$(kubectl get deployment "$component-$slot" -n "$namespace" --ignore-not-found -o name)"
+    [ -z "$deployment" ] || continue
     for annotation in "$PREVIOUS_SLOT_ANNOTATION" "$CANDIDATE_SLOT_ANNOTATION"; do
       recorded="$(kubectl get service "$component" -n "$namespace" --ignore-not-found \
         -o jsonpath="{.metadata.annotations['$annotation']}")"

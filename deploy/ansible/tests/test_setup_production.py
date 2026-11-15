@@ -20,6 +20,8 @@ FAKE_KUBECTL = """#!{0}
 import json, re, sys
 args, state = sys.argv[1:], json.load(open("{1}"))
 if args[:2] == ["get", "deployment"]:
+    if state.get("fail_get"):
+        sys.exit("error: the server is currently unable to handle the request")
     print("deployment.apps/" + args[2] if args[2] in state["deployments"] else "", end="")
 elif args[:2] == ["get", "service"]:
     key = re.search(r"annotations\\['([^']+)'\\]", args[-1]).group(1)
@@ -90,6 +92,16 @@ class SetupProductionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.annotations(), {"backend": {}, "frontend": {PREVIOUS: "blue"}})
         self.assertEqual(sorted(json.loads(self.state.read_text())["deployments"]), SLOTS)
+
+    def test_a_failed_slot_lookup_keeps_the_annotations(self):
+        # Every slot exists; an API error must not be read as a missing slot whose records can go.
+        annotations = {"backend": {PREVIOUS: "green", CANDIDATE: "green"}, "frontend": {PREVIOUS: "blue"}}
+        self.set_state(deployments=SLOTS, annotations=annotations, fail_create=False, fail_get=True)
+        result = self.run_setup("production", "1.2.0")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unable to handle the request", result.stderr)
+        self.assertEqual(self.annotations(), annotations)
+        self.assertFalse(self.sent.exists())
 
     def test_moving_or_malformed_tags_are_refused_before_kubectl(self):
         for args in (("production", "dev"), ("production", "latest"), ("production", "a/b"),
