@@ -126,7 +126,7 @@
   ansible.builtin.set_fact:
     seed_menu: "{{ menu_items | int == 0 or seed_pending.stdout != '' }}"
 
-# The seed replaces the menu collection only; users and carts are untouched.
+# The seed updates the menu in place, keeping item IDs; users and carts are untouched.
 - name: Seed the production database until one seed finishes
   when: seed_menu | bool
   block:
