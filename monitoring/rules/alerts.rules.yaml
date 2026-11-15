@@ -71,7 +71,7 @@ spec:
           labels:
             severity: '{{ if eq $labels.namespace "production" }}critical{{ else }}warning{{ end }}'
           annotations:
-            summary: 'Backend in {{ $labels.namespace }} login/register p95 is {{ $value | humanizeDuration }} (SLO 1s)'
+            summary: 'Backend in {{ $labels.namespace }} password routes p95 is {{ $value | humanizeDuration }} (SLO 1s)'
             description: 'Version {{ $labels.version }}. These routes run bcrypt, so CPU limits or load show here first.'
 
         # Traefik names Services <namespace>-<name>-<port>@kubernetes, so the stable frontend Service is the live one
@@ -147,4 +147,4 @@ spec:
             severity: '{{ if eq $labels.namespace "production" }}critical{{ else }}warning{{ end }}'
           annotations:
             summary: 'Container {{ $labels.container }} in {{ $labels.namespace }}/{{ $labels.pod }} keeps crashing'
-            description: 'Check kubectl logs --previous for the crash. A rejected release candidate is scaled to 0 by release.sh, which clears this.'
+            description: 'Check kubectl logs --previous for the crash. On the idle slot, deploy a working version there or scale it to 0.'

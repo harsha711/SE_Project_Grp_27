@@ -144,7 +144,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, namespace: production, component: backend, slot: blue, version: 1.1.0, route_class: auth}
             exp_annotations:
-              summary: 'Backend in production login/register p95 is 2.425s (SLO 1s)'
+              summary: 'Backend in production password routes p95 is 2.425s (SLO 1s)'
               description: 'Version 1.1.0. These routes run bcrypt, so CPU limits or load show here first.'
 
   - name: slow login alone, cart fast, does not fire core latency
@@ -305,4 +305,4 @@ tests:
           - exp_labels: {severity: critical, namespace: production, pod: backend-green-5c8e-fghij, container: backend, reason: CrashLoopBackOff}
             exp_annotations:
               summary: 'Container backend in production/backend-green-5c8e-fghij keeps crashing'
-              description: 'Check kubectl logs --previous for the crash. A rejected release candidate is scaled to 0 by release.sh, which clears this.'
+              description: 'Check kubectl logs --previous for the crash. On the idle slot, deploy a working version there or scale it to 0.'

@@ -95,7 +95,7 @@ The `Watchdog` alert is always firing. It's there to show that alerting works.
 | `MongoNotReady` | Staging's MongoDB has no available pod | 1 min |
 | `PodCrashLooping` | A container in production or staging keeps crashing | 5 min |
 
-The SLO alerts use the release gate's limits and need at least 100 requests in the 5 minute window, like the gate. The limits are written into the rules, so a change in `slo-thresholds.conf` needs the same change there. In production they only look at the live slot: a candidate getting test traffic on the idle slot is the gate's job, so a rejected release doesn't fire them. Production alerts have `severity: critical`, staging ones `severity: warning`.
+The SLO alerts use the release gate's limits and need at least 100 requests in the 5 minute window, like the gate. The limits are written into the rules, so a change in `slo-thresholds.conf` needs the same change there. In production they only look at the live slot: a candidate getting test traffic on the idle slot is the gate's job, so a rejected release doesn't fire them. Production alerts have `severity: critical`, staging ones `severity: warning`. `BackendTargetDown` and `PodCrashLooping` look at every pod, so a broken candidate left on the idle slot fires them too.
 
 The chart's own alerts, such as `KubePodCrashLooping` and `TargetDown`, stay on. They cover the whole cluster and wait longer.
 
