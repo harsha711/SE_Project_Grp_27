@@ -41,6 +41,10 @@ class ImageImportTests(unittest.TestCase):
         self.assertIn("IMAGES_IMPORTED", result.stdout)
         calls = self.calls.read_text()
         self.assertEqual(calls.count("docker build"), 2)
+        for image in ("howl2go-backend", "howl2go-frontend"):
+            self.assertIn(f"-t {image}:revision -t {image}:dev", calls)
+        self.assertIn("docker save howl2go-backend:revision howl2go-backend:dev "
+                      "howl2go-frontend:revision howl2go-frontend:dev", calls)
         self.assertIn("k3s ctr images import -", calls)
         # Only the playbook marks success, after rollout and HTTP checks.
         self.assertFalse((self.source.parent / "deployed-revision").exists())
