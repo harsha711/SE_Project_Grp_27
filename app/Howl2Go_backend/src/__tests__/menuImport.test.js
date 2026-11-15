@@ -69,9 +69,11 @@ describe("parseMenuCsv", () => {
         await expect(parseMenuCsv(repeated)).rejects.toThrow(/repeated columns: Calories/);
     });
 
-    test("rejects a value that isn't a number, but keeps '<1' as unknown", async () => {
-        const typo = variant("typo.csv", (text) => text.replace("McDonald’s,Cheeseburger,300,", "McDonald’s,Cheeseburger,N/A,"));
-        await expect(parseMenuCsv(typo)).rejects.toThrow(/Calories is "N\/A", not a number/);
+    test("rejects a value that isn't a plain number, but keeps '<1' as unknown", async () => {
+        for (const value of ["N/A", "-300", "0x12C", "1e3"]) {
+            const typo = variant("typo.csv", (text) => text.replace("McDonald’s,Cheeseburger,300,", `McDonald’s,Cheeseburger,${value},`));
+            await expect(parseMenuCsv(typo)).rejects.toThrow(`Calories is "${value}", not a number`);
+        }
         const items = await parseMenuCsv(CSV);
         expect(items.find(({ company, item }) => company === "KFC" && item === "Coleslaw").cholesterol).toBeNull();
     });

@@ -21,17 +21,17 @@ const COLUMNS = {
 const HEADERS = ["Company", "Item", ...Object.keys(COLUMNS)];
 
 // A blank cell has no value. "<1" and "<5" are in the source data and have always been stored as unknown.
-// Anything else that isn't a number is an error, so a typo can't quietly erase a value.
+// Anything else that isn't a plain non-negative decimal is an error, so a typo can't quietly erase a value, and
+// "-300" or "0x12C" (which Number() accepts) can't become a negative or hex-read nutrient.
 const parseNumber = (value, column) => {
     const text = (value ?? "").trim();
     if (text === "" || /^<\d+(\.\d+)?$/.test(text)) {
         return null;
     }
-    const parsed = Number(text);
-    if (!Number.isFinite(parsed)) {
+    if (!/^\d+(\.\d+)?$/.test(text)) {
         throw new Error(`${column} is "${text}", not a number`);
     }
-    return parsed;
+    return Number(text);
 };
 
 const toItem = (row) => ({
