@@ -29,7 +29,7 @@ Howl2Go eliminates traditional menu browsing by using **AI-powered natural langu
 
 ### Prerequisites
 
-- Node.js 18+ installed
+- Node.js 22.23.5 installed (`.nvmrc`)
 - MongoDB (local or Atlas account)
 - Groq API key (free tier available at [groq.com](https://groq.com))
 

@@ -85,7 +85,7 @@ Complete REST API, TypeScript support, comprehensive docs, and pre-commit and po
 ## 🚀 Quick Start
 
 ### Prerequisites
-- Node.js 18+ and npm 9+
+- Node.js 22.23.5 (`.nvmrc`; `nvm use` picks it up) and npm 10
 - MongoDB Atlas account (or local MongoDB)
 - Groq API key ([Get free key](https://console.groq.com))
 
@@ -149,14 +149,14 @@ graph LR
 ## 🛠️ Tech Stack
 
 **Frontend**
-- Next.js 15 with App Router
+- Next.js 16 with App Router
 - React 19 with TypeScript
 - Tailwind CSS 4
 - Framer Motion for animations
 - Lucide React icons
 
 **Backend**
-- Node.js 18+ with Express.js 5
+- Node.js 22 with Express.js 5
 - MongoDB Atlas with Mongoose
 - Groq SDK (Qwen3.8 27B)
 - CORS, Morgan, dotenv

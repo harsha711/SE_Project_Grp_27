@@ -1,6 +1,7 @@
 ---
 - name: Provision VCL staging
-  hosts: all
+  # The database host stays outside the cluster.
+  hosts: all:!db
   become: true
   gather_facts: true
   # A node that fails must not leave the others recording a successful deploy.
@@ -21,11 +22,13 @@
       ansible.builtin.assert:
         that:
           - groups['all'] | length == 1 or groups['server'] | default([]) | length == 1
+          - groups['db'] | default([]) | length <= 1
+          - groups['db'] | default([]) | intersect(groups['server'] | default([])) | length == 0
           - ansible_distribution == 'Ubuntu'
           - ansible_distribution_version == '24.04'
           - ansible_architecture == 'x86_64'
           - not ansible_check_mode
-        fail_msg: Use dedicated Ubuntu 24.04 amd64 VCL VMs, with exactly one in the server group when there are several. Check mode is unsupported.
+        fail_msg: Use dedicated Ubuntu 24.04 amd64 VCL VMs, with exactly one in the server group when there are several and at most one separate db host. Check mode is unsupported.
 
     - name: Read the committed source revision on the controller
       ansible.builtin.command:
@@ -69,7 +72,9 @@
               - app/Howl2Go_frontend
               - app/data/fast-food/FastFoodNutritionMenuV3.csv
               - deploy/staging
+              - deploy/production
               - deploy/namespaces.yaml
+              - scripts/release
           run_once: true
           delegate_to: localhost
           become: false
@@ -218,3 +223,38 @@
           delegate_to: localhost
           become: false
           changed_when: false
+
+- name: Provision the production database host
+  hosts: db
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+  vars:
+    # The cluster play records each node's private address, on the interface K3s uses. difference() has no fixed
+    # order, so the list is sorted to keep the firewall rule and its config file unchanged on a repeat run.
+    mongo_peers: "{{ groups['all'] | difference(groups['db']) | map('extract', hostvars, 'k3s_node_address') | sort | join(',') }}"
+  pre_tasks:
+    - name: Validate the database host before changing it
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'Ubuntu'
+          - ansible_distribution_version == '24.04'
+          - ansible_architecture == 'x86_64'
+        fail_msg: Use a dedicated Ubuntu 24.04 amd64 VCL VM for the database.
+  roles:
+    - mongo
+
+- name: Deploy production against the database host
+  hosts: server
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    db_host: "{{ groups['db'][0] }}"
+    revision_dir: "/opt/howl2go/{{ source_revision.stdout }}"
+  pre_tasks:
+    - name: Skip production when the inventory has no database host
+      ansible.builtin.meta: end_play
+      when: groups['db'] | default([]) | length == 0
+  roles:
+    - production

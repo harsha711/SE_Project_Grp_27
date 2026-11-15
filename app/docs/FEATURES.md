@@ -252,7 +252,7 @@ POST /api/food/recommend
 ## Technical Stack
 
 ### Backend
-- **Runtime:** Node.js 18+
+- **Runtime:** Node.js 22
 - **Framework:** Express.js 5.1.0
 - **Database:** MongoDB with Mongoose 8.19.1
 - **Authentication:** JWT (jsonwebtoken 9.0.2)
@@ -262,7 +262,7 @@ POST /api/food/recommend
 - **Testing:** Jest 29.x + Supertest 7.1.4
 
 ### Frontend
-- **Framework:** Next.js 15.5.5 (React 19.1.0)
+- **Framework:** Next.js 16.4.5 (React 19.3.1)
 - **Language:** TypeScript 5.x
 - **Styling:** Tailwind CSS 4.x
 - **Animations:** Framer Motion 12.23.24
