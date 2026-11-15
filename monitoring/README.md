@@ -16,7 +16,13 @@ Needs `kubectl` and `helm`, with `kubectl` pointing at the cluster.
 
 The same command does both, so it's safe to re-run. Helm's revision number goes up on every run, even when nothing changed.
 
-The Grafana password is generated on the first run and stored in the `grafana-admin` Secret. It isn't in the repo. Re-running keeps the same password.
+The Grafana admin password is stored in the `grafana-admin` Secret, never in the repo. To use the same password on every cluster, set `GRAFANA_ADMIN_PASSWORD` when running the script:
+
+    GRAFANA_ADMIN_PASSWORD="$(cat /path/outside/the/repo)" monitoring/install.sh
+
+Any password of 12 or more letters and digits works, for example one from a password manager or `openssl rand -hex 16`. Other characters are refused, because Grafana reads `${...}` in a password as a variable. Keep it outside the repo, in a password manager or in a file only you can read (`chmod 600`), and pass it in the environment as above, never as an argument to another command. Automation with no password to pass should leave the variable unset: an empty value is refused.
+
+If the Secret holds a different password, the script updates it and restarts Grafana, so the new password works straight away. Grafana keeps no data of its own (dashboards come from this folder), so the restart loses nothing. If a run stops right after printing `updated grafana-admin secret`, restart Grafana by hand with `kubectl rollout restart deployment/monitoring-grafana -n monitoring`, since the next run sees the same password and skips the restart. Without the variable, a random password is generated on the first run, and re-running keeps whatever password the Secret has.
 
 ## What gets scraped
 
