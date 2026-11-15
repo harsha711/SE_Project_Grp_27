@@ -2,15 +2,20 @@ name: Resilience planning CI
 
 on:
   push:
-    branches: [main, dev, 'release-*', 'release/**']
+    branches: [main, dev]
+    paths:
+      - 'scripts/resilience/**'
+      - '.github/workflows/resilience-ci.yml'
   pull_request:
-    branches: [main, dev, 'release-*', 'release/**']
+    paths:
+      - 'scripts/resilience/**'
+      - '.github/workflows/resilience-ci.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  group: resilience-plan-${{ github.ref }}-${{ github.event.pull_request.number || github.run_id }}
+  group: resilience-plan-${{ github.event.pull_request.number || format('{0}-{1}', github.ref_name, github.sha) }}
   cancel-in-progress: true
 
 jobs:
