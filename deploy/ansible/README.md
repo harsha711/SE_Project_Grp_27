@@ -6,7 +6,11 @@ This uses the staging files merged in PR #42. The playbook checks for the commit
 
 ## Prerequisites
 
-- On the controller: Git, Python 3 and `ansible-core` 2.17 or newer. No Ansible collections are needed.
+- On the controller: Git, [uv](https://docs.astral.sh/uv/), and the pinned `ansible-core` 2.17.14 on Python 3.13. No Ansible collections are needed. Install it with:
+
+  ```sh
+  uv tool install --python 3.13 ansible-core --with-requirements deploy/ansible/requirements.txt
+  ```
 - On VCL: a fresh Ubuntu 24.04 amd64 reservation with Python 3, SSH access and sudo. Allow at least 2 CPUs, 4 GB RAM and 20 GB free disk; more memory helps the frontend image build.
 - The controller must reach SSH on the VM, using the campus network or VPN when needed. The VM needs outbound access to Ubuntu packages, GitHub, Docker Hub and npm. Allow inbound port 80 from the machine viewing staging. The Kubernetes API and admin kubeconfig do not need to be exposed.
 - Commit the source you want to deploy. `git archive HEAD` transfers only committed application, CSV and staging files, so the VM needs no GitHub credentials. Uncommitted edits and local `.env` files are not transferred.
