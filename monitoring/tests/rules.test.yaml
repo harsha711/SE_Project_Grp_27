@@ -181,8 +181,11 @@ tests:
         values: '0+5x60'
       - series: 'traefik_service_requests_total{service="production-frontend-preview-3000@kubernetes", code="500"}'
         values: '0+75x60'
+      # preview is also slow: every request between 0.5 and 1 s
       - series: 'traefik_service_request_duration_seconds_bucket{service="production-frontend-preview-3000@kubernetes", le="0.5"}'
         values: '0x60'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="production-frontend-preview-3000@kubernetes", le="1"}'
+        values: '0+75x60'
       - series: 'traefik_service_request_duration_seconds_bucket{service="production-frontend-preview-3000@kubernetes", le="+Inf"}'
         values: '0+75x60'
     alert_rule_test:
@@ -306,3 +309,86 @@ tests:
             exp_annotations:
               summary: 'Container backend in production/backend-green-5c8e-fghij keeps crashing'
               description: 'Check kubectl logs --previous for the crash. On the idle slot, deploy a working version there or scale it to 0.'
+
+  - name: idle slot slow and preview slice present does not fire latency
+    interval: 15s
+    input_series:
+      - series: 'kube_endpointslice_endpoints{namespace="production", endpointslice="backend-x7k2p", targetref_name="backend-blue-6d9f-abcde", ready="true"}'
+        values: '1x60'
+      - series: 'kube_endpointslice_endpoints{namespace="production", endpointslice="backend-preview-q9w8e", targetref_name="backend-green-5c8e-fghij", ready="true"}'
+        values: '1x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="green", version="1.2.0", route="/api/cart", status_code="200", le="0.25"}'
+        values: '0x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="green", version="1.2.0", route="/api/cart", status_code="200", le="0.5"}'
+        values: '0+70x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="green", version="1.2.0", route="/api/cart", status_code="200", le="+Inf"}'
+        values: '0+70x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="green", version="1.2.0", route="/api/cart", status_code="200"}'
+        values: '0+70x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="green", version="1.2.0", route="/api/users/login", status_code="200", le="1"}'
+        values: '0x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="green", version="1.2.0", route="/api/users/login", status_code="200", le="2.5"}'
+        values: '0+5x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="green", version="1.2.0", route="/api/users/login", status_code="200", le="+Inf"}'
+        values: '0+5x60'
+    promql_expr_test:
+      - expr: release:live_slot
+        eval_time: 5m
+        exp_samples:
+          - labels: 'release:live_slot{namespace="production", component="backend", slot="blue"}'
+            value: 1
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: BackendLatencyHigh
+      - eval_time: 12m
+        alertname: BackendAuthLatencyHigh
+  - name: slow staging core under 100 requests does not fire
+    interval: 15s
+    input_series:
+      - series: 'http_server_request_duration_seconds_bucket{namespace="staging", component="backend", version="dev", route="/api/cart", status_code="200", le="0.25"}'
+        values: '0x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="staging", component="backend", version="dev", route="/api/cart", status_code="200", le="0.5"}'
+        values: '0+0.3x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="staging", component="backend", version="dev", route="/api/cart", status_code="200", le="+Inf"}'
+        values: '0+0.3x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="staging", component="backend", version="dev", route="/api/cart", status_code="200"}'
+        values: '0+0.3x60'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: BackendLatencyHigh
+
+  - name: frontend under 100 requests does not fire
+    interval: 15s
+    input_series:
+      # 15 requests in 5 minutes, all failing and slow
+      - series: 'traefik_service_requests_total{service="production-frontend-3000@kubernetes", code="500"}'
+        values: '0+0.75x60'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="production-frontend-3000@kubernetes", le="0.5"}'
+        values: '0x60'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="production-frontend-3000@kubernetes", le="1"}'
+        values: '0+0.75x60'
+      - series: 'traefik_service_request_duration_seconds_bucket{service="production-frontend-3000@kubernetes", le="+Inf"}'
+        values: '0+0.75x60'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: FrontendErrorRatioHigh
+      - eval_time: 12m
+        alertname: FrontendLatencyHigh
+
+  - name: slow login with under 100 core requests does not fire auth latency
+    interval: 15s
+    input_series:
+      - series: 'kube_endpointslice_endpoints{namespace="production", endpointslice="backend-x7k2p", targetref_name="backend-blue-6d9f-abcde", ready="true"}'
+        values: '1x60'
+      # 15 logins in 5 minutes and nothing else, every one between 1 and 2.5 s
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200", le="1"}'
+        values: '0x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200", le="2.5"}'
+        values: '0+0.75x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200", le="+Inf"}'
+        values: '0+0.75x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200"}'
+        values: '0+0.75x60'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: BackendAuthLatencyHigh
