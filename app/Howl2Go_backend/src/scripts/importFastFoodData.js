@@ -11,7 +11,9 @@ const csvPath = path.join(__dirname, "../../../data/fast-food/FastFoodNutritionM
 try {
     const items = await parseMenuCsv(csvPath);
     await connectDB();
-    const { total, inserted, updated, deleted } = await syncMenu(items);
+    const { total, inserted, updated, deleted } = await syncMenu(items, {
+        allowDeletes: process.env.MENU_IMPORT_ALLOW_DELETES === "true",
+    });
     console.log(`Menu: ${total} items, ${inserted} inserted, ${updated} updated, ${deleted} deleted`);
     await mongoose.disconnect();
     process.exit(0);

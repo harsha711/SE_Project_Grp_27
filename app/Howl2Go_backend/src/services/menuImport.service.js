@@ -106,6 +106,7 @@ export const parseMenuCsv = (csvPath) =>
     });
 
 const keyOf = ({ company, item }) => `${company}\u0000${item}`;
+const MAX_DELETE_SHARE = 0.05;
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /**
@@ -116,8 +117,11 @@ const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
  * such a group, a row first keeps an existing item with exactly the same values, so adding, removing or reordering
  * rows leaves the others alone. Rows still unmatched then update the remaining items in order, oldest _id first,
  * which is where an edited value lands. A run that stops part way leaves items this matching picks up next time.
+ *
+ * It refuses to delete more than MAX_DELETE_SHARE of the menu unless `allowDeletes` is set, so a truncated or wrong
+ * CSV can't wipe items that saved carts point at.
  */
-export const syncMenu = async (items) => {
+export const syncMenu = async (items, { allowDeletes = false } = {}) => {
     const fields = Object.keys(items[0]);
     const differs = (doc, item) => fields.some((field) => !same(doc[field], item[field]));
     const existing = await FastFoodItem.find({}, fields.join(" ")).sort({ _id: 1 }).lean();
@@ -147,6 +151,12 @@ export const syncMenu = async (items) => {
             );
         }
         stale.push(...docs.map(({ _id }) => _id));
+    }
+    if (!allowDeletes && stale.length > existing.length * MAX_DELETE_SHARE) {
+        throw new Error(
+            `The CSV would delete ${stale.length} of ${existing.length} menu items, more than ${MAX_DELETE_SHARE * 100}%; ` +
+                "nothing was changed. Set MENU_IMPORT_ALLOW_DELETES=true if that is intended."
+        );
     }
     if (stale.length > 0) {
         operations.push({ deleteMany: { filter: { _id: { $in: stale } } } });

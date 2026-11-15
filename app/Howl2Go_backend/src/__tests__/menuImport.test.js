@@ -135,6 +135,17 @@ describe("syncMenu", () => {
         expect(await FastFoodItem.findById(removed._id)).toBeNull();
     });
 
+    test("refuses a CSV that would delete more than 5% of the menu, unless deletes are allowed", async () => {
+        await syncMenu(menu);
+        const before = await ids();
+        // A file cut short after its first rows still parses
+        await expect(syncMenu(menu.slice(0, 3))).rejects.toThrow("would delete 1143 of 1146 menu items");
+        expect(await ids()).toEqual(before);
+        // 57 deletes is just under 5% of 1146
+        expect(await syncMenu(menu.slice(57))).toMatchObject({ deleted: 57 });
+        expect(await syncMenu(menu.slice(0, 3), { allowDeletes: true })).toEqual({ total: 3, inserted: 3, updated: 0, deleted: 1089 });
+    });
+
     const byId = async () =>
         (await FastFoodItem.find({}).sort({ _id: 1 }).lean()).map(({ _id, calories }) => [String(_id), calories]);
 
@@ -147,7 +158,7 @@ describe("syncMenu", () => {
         expect(await syncMenu([drink(210), drink(0), drink(5), drink(190)])).toMatchObject({ updated: 0, inserted: 1, deleted: 0 });
         expect((await byId()).slice(0, 3)).toEqual([[a, 210], [b, 5], [c, 190]]);
         // Removed from the middle
-        expect(await syncMenu([drink(210), drink(190)])).toMatchObject({ updated: 0, inserted: 0, deleted: 2 });
+        expect(await syncMenu([drink(210), drink(190)], { allowDeletes: true })).toMatchObject({ updated: 0, inserted: 0, deleted: 2 });
         expect(await byId()).toEqual([[a, 210], [c, 190]]);
     });
 

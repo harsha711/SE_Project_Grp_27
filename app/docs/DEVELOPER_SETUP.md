@@ -1903,6 +1903,15 @@ Menu import failed: Error: .../FastFoodNutritionMenuV3.csv is invalid (1 problem
 
 **Solution:** the import checks the whole file before writing anything, so the menu is unchanged. Fix the named row or column in `app/data/fast-food/FastFoodNutritionMenuV3.csv` and run `npm run import:fastfood` again. Every column must keep its header and appear once, every row must have one cell per column with its quotes closed, each row with values needs both a company and an item, and a value must be a number, blank, or a `<N` such as `<1`. Don't clear the collection to work around it: that gives every item a new ID and breaks saved carts.
 
+#### Issue: The import refuses to delete menu items
+
+**Error:**
+```
+Menu import failed: Error: The CSV would delete 1143 of 1146 menu items, more than 5%; nothing was changed. Set MENU_IMPORT_ALLOW_DELETES=true if that is intended.
+```
+
+**Solution:** the CSV is missing rows that are in the database, usually because the file was cut short or the wrong file was used. Restore the full file and run the import again. Saved carts point at the deleted items, so only set `MENU_IMPORT_ALLOW_DELETES=true npm run import:fastfood` when removing that many items is really intended.
+
 ### Git/Husky Issues
 
 #### Issue: Pre-commit hook not running
