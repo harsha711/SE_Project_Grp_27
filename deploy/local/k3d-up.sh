@@ -5,8 +5,9 @@ set -euo pipefail
 cluster="${CLUSTER:-howl2go}"
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 
+# The K3s release VCL runs (deploy/ansible), instead of whichever one this k3d binary defaults to
 k3d cluster list "$cluster" >/dev/null 2>&1 ||
-  k3d cluster create "$cluster" --port "${PORT:-8080}:80@loadbalancer" --wait
+  k3d cluster create "$cluster" --image rancher/k3s:v1.37.2-k3s1 --port "${PORT:-8080}:80@loadbalancer" --wait
 
 # A new tag, such as the commit SHA, makes running pods roll to the new build
 export IMAGE_TAG="${IMAGE_TAG:-dev}"
