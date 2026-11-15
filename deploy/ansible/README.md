@@ -110,7 +110,7 @@ After the cluster play, two more plays run:
 
 MongoDB uses host networking rather than a published port. Docker accepts a published port in its own forwarding rules before the INPUT chain is checked, so a port published that way is reachable from any VCL address even with a scoped INPUT rule. With host networking, the scoped rule and VCL's final reject are what decide.
 
-Without a `db` group these plays do nothing. Images are built and imported on each node, not pulled from a registry, so a node that joins after production's first deploy doesn't have that commit's image and can't run its slots until they are released from a registry (#80).
+Without a `db` group these plays do nothing. Images are built and imported on each node, not pulled from a registry, so a node that joins after production's first deploy doesn't have that commit's image and can't run its slots until they are released from a registry (#80). Because each slot's two replicas must run on different nodes, the replica placed on that node stays in `ImagePullBackOff`: a restart or rollout of the slot times out, and the release SLO gate fails on its missing-pod check. Until the first release from the registry, copy the image to the new node (`docker save` on an old node, `k3s ctr images import` on the new one), or provision every node before production's first deploy.
 
 ## Repeat and record idempotency
 
