@@ -11,9 +11,11 @@ manifests="$(dirname "$0")/../../deploy/production"
 
 # kubectl exits 1 whenever something already exists, so its exit code can't tell a re-run from a failure.
 # Accept only the lines we expect and fail on anything else, such as an unreachable cluster or a bad manifest.
+# Warnings are expected too: kubectl's own, and those of the kubectl built into K3s, which logs
+# time="..." level=warning on every call by a user who can't read /etc/rancher/k3s.
 output="$(kubectl create --save-config -n "$namespace" -f "$manifests" 2>&1)" || true
 
-unexpected="$(echo "$output" | grep -v ' created$' | grep -v 'AlreadyExists' | grep -v '^Warning:' | grep -v '^$' || true)"
+unexpected="$(echo "$output" | grep -v ' created$' | grep -v 'AlreadyExists' | grep -v -E '^(Warning:|time="[^"]*" level=warning )' | grep -v '^$' || true)"
 [ -z "$unexpected" ] || fail "$unexpected"
 
 created="$(echo "$output" | grep -c ' created$' || true)"

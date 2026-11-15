@@ -1,0 +1,4 @@
+---
+k3s_version: v1.37.2+k3s1
+# VCL routes by default through the public interface; nodes talk over the private one.
+k3s_node_iface: eth0

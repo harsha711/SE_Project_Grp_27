@@ -1,0 +1,220 @@
+---
+- name: Provision VCL staging
+  hosts: all
+  become: true
+  gather_facts: true
+  # A node that fails must not leave the others recording a successful deploy.
+  any_errors_fatal: true
+  vars:
+    source_root: "{{ playbook_dir }}/../.."
+    remote_root: /opt/howl2go
+    # An inline single-host inventory has no groups; that host is the server.
+    k3s_server_host: "{{ groups['server'][0] if 'server' in groups else groups['all'][0] }}"
+    k3s_is_server: "{{ inventory_hostname == k3s_server_host }}"
+    k3s_node_ip: "{{ hostvars[inventory_hostname]['ansible_' + k3s_node_iface].ipv4.address | default('') }}"
+    k3s_server_ip: "{{ hostvars[k3s_server_host]['ansible_' + k3s_node_iface].ipv4.address }}"
+    # Every node imports its own copy of the images, so a rebuild on any node restarts the pods.
+    images_changed_anywhere: "{{ ansible_play_hosts | map('extract', hostvars, 'images') | selectattr('changed') | list | length > 0 }}"
+    k3s_peers: "{{ ansible_play_hosts_all | map('extract', hostvars, ['ansible_' + k3s_node_iface, 'ipv4', 'address']) | join(',') }}"
+  pre_tasks:
+    - name: Validate the target before changing it
+      ansible.builtin.assert:
+        that:
+          - groups['all'] | length == 1 or groups['server'] | default([]) | length == 1
+          - ansible_distribution == 'Ubuntu'
+          - ansible_distribution_version == '24.04'
+          - ansible_architecture == 'x86_64'
+          - not ansible_check_mode
+        fail_msg: Use dedicated Ubuntu 24.04 amd64 VCL VMs, with exactly one in the server group when there are several. Check mode is unsupported.
+
+    - name: Read the committed source revision on the controller
+      ansible.builtin.command:
+        argv: [git, -C, "{{ source_root }}", rev-parse, HEAD]
+      run_once: true
+      delegate_to: localhost
+      become: false
+      register: source_revision
+      changed_when: false
+
+    - name: Check that the staging dependency is committed
+      ansible.builtin.command:
+        argv: [git, -C, "{{ source_root }}", cat-file, '-e', 'HEAD:deploy/staging/deploy.sh']
+      run_once: true
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
+    - name: Allocate a temporary controller archive
+      ansible.builtin.tempfile:
+        suffix: .tar
+      run_once: true
+      delegate_to: localhost
+      become: false
+      register: source_archive
+      changed_when: false
+
+  tasks:
+    - name: Provision and deploy the committed source
+      block:
+        - name: Archive only the application and staging inputs
+          ansible.builtin.command:
+            argv:
+              - git
+              - '-C'
+              - "{{ source_root }}"
+              - archive
+              - '--output={{ source_archive.path }}'
+              - HEAD
+              - app/Howl2Go_backend
+              - app/Howl2Go_frontend
+              - app/data/fast-food/FastFoodNutritionMenuV3.csv
+              - deploy/staging
+              - deploy/namespaces.yaml
+          run_once: true
+          delegate_to: localhost
+          become: false
+          changed_when: false
+
+        - name: Install the K3s platform
+          ansible.builtin.include_role:
+            name: k3s
+
+        - name: Create the revision directory
+          ansible.builtin.file:
+            path: "{{ remote_root }}/{{ source_revision.stdout }}"
+            state: directory
+            mode: '0700'
+
+        - name: Transfer the committed source
+          ansible.builtin.unarchive:
+            src: "{{ source_archive.path }}"
+            dest: "{{ remote_root }}/{{ source_revision.stdout }}"
+            # Any single file can survive an interrupted extraction; only the marker proves it finished.
+            creates: "{{ remote_root }}/{{ source_revision.stdout }}/.extracted"
+
+        - name: Mark the revision extraction as complete
+          ansible.builtin.copy:
+            content: ''
+            dest: "{{ remote_root }}/{{ source_revision.stdout }}/.extracted"
+            mode: '0600'
+
+        - name: Build and import images when the revision changes
+          ansible.builtin.script:
+            cmd: "files/images.sh {{ remote_root }}/{{ source_revision.stdout }}"
+          environment:
+            PATH: "/usr/local/bin:{{ ansible_env.PATH }}"
+          register: images
+          changed_when: "'IMAGES_IMPORTED' in images.stdout"
+
+        - name: Find existing application deployments after importing new images
+          ansible.builtin.command:
+            argv:
+              - /usr/local/bin/k3s
+              - kubectl
+              - get
+              - deployments
+              - '-n'
+              - staging
+              - '-l'
+              - app.kubernetes.io/name=howl2go,app.kubernetes.io/component in (backend,frontend)
+              - '-o'
+              - name
+          when: k3s_is_server and images_changed_anywhere
+          register: existing_apps
+          changed_when: false
+
+        - name: Restart existing application pods before checking new image health
+          ansible.builtin.command:
+            argv: [/usr/local/bin/k3s, kubectl, rollout, restart, "{{ item }}", '-n', staging]
+          loop: "{{ existing_apps.stdout_lines | default([]) }}"
+          when: k3s_is_server and images_changed_anywhere
+
+        - name: Deploy staging without logging the optional Groq key
+          when: k3s_is_server
+          ansible.builtin.command:
+            argv: [bash, "{{ remote_root }}/{{ source_revision.stdout }}/deploy/staging/deploy.sh"]
+          environment:
+            KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+            PATH: "/usr/local/bin:{{ ansible_env.PATH }}"
+            GROQ_API_KEY: "{{ lookup('ansible.builtin.env', 'GROQ_API_KEY') }}"
+          register: deployment
+          changed_when: "deployment.stdout is search('(?m) (created|configured)$')"
+          no_log: true
+
+        - name: Wait for the application rollouts
+          when: k3s_is_server
+          ansible.builtin.command:
+            argv: [/usr/local/bin/k3s, kubectl, rollout, status, "deployment/{{ item }}", '-n', staging, '--timeout=180s']
+          loop: [backend, frontend]
+          changed_when: false
+
+        - name: Verify the frontend through ingress
+          when: k3s_is_server
+          ansible.builtin.uri:
+            url: http://127.0.0.1/
+            headers:
+              Host: staging.howl2go.test
+            status_code: 200
+          register: ingress
+          retries: 12
+          delay: 5
+          until: ingress.status | default(0) == 200
+
+        # Probing from the frontend through BACKEND_URL also catches a wrong Service selector or port.
+        - name: Verify backend readiness from the frontend pod
+          when: k3s_is_server
+          ansible.builtin.command:
+            argv:
+              - /usr/local/bin/k3s
+              - kubectl
+              - exec
+              - deployment/frontend
+              - '-n'
+              - staging
+              - '--'
+              - node
+              - '--input-type=module'
+              - '-e'
+              - |
+                if (!process.env.BACKEND_URL) process.exit(1);
+                const response = await fetch(`${process.env.BACKEND_URL}/api/health/ready`, {
+                  signal: AbortSignal.timeout(10000)
+                });
+                const health = await response.json();
+                if (response.status !== 200 || health.status !== 'ready') process.exit(1);
+                console.log(JSON.stringify(health));
+          changed_when: false
+
+        - name: Verify that the seed loaded menu items
+          when: k3s_is_server
+          ansible.builtin.command:
+            argv:
+              - /usr/local/bin/k3s
+              - kubectl
+              - exec
+              - deployment/mongo
+              - '-n'
+              - staging
+              - '--'
+              - mongo
+              - '--quiet'
+              - howl2go
+              - '--eval'
+              - db.fastfooditems.countDocuments({})
+          register: menu_count
+          changed_when: false
+          failed_when: menu_count.rc != 0 or menu_count.stdout | int <= 0
+
+        - name: Record the successfully deployed image revision
+          ansible.builtin.copy:
+            content: "{{ source_revision.stdout }}\n"
+            dest: "{{ remote_root }}/deployed-revision"
+            mode: '0600'
+      always:
+        - name: Remove the temporary controller archive
+          ansible.builtin.file:
+            path: "{{ source_archive.path }}"
+            state: absent
+          delegate_to: localhost
+          become: false
+          changed_when: false

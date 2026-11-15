@@ -7,13 +7,14 @@ requests back into it. Changes go through PR review; enable branch protection
 after the required check names have been verified on GitHub.
 
 The linked workflow files below are the source of truth for push and pull-request
-branch filters. Keep those filters consistent across the quality workflows.
-All three check `main`, `dev`, `release-*` (for example `release-v0.1.0`),
-and `release/**` (for example `release/v0.1.0`) on pushes and PR targets.
+triggers. Keep those triggers consistent across the quality workflows.
+All three run on pushes to `main` and `dev`, and on every pull request whatever
+its base branch, so a PR based on another feature branch also gets checks.
 
-For pull requests, the filter matches the **target** branch, not the feature
-branch. Pushing a feature branch alone does not run CI; open a PR targeting
-the integration branch. There are no path filters, so documentation-only PRs
+Pushing a feature or release branch alone does not run CI; open a PR. A release
+branch with an open PR is checked once, from the PR. A release branch pushed
+without a PR gets no checks from these workflows, and there is no release
+workflow yet to cover it. There are no path filters, so documentation-only PRs
 also report checks.
 
 These workflows validate code. Image publishing, staging deployment, and
@@ -33,9 +34,11 @@ Confirm the exact check names shown on a successful PR before enabling protectio
 Runtime dependency audits fail on high or critical vulnerabilities. Jest fails
 if no tests are found. Jobs have a 30-minute timeout and read-only repository
 token permissions. Concurrency groups use the PR number for pull requests, so
-newer commits supersede that PR's older runs. Push events fall back to
-`github.run_id`, keeping separate pushes independent. Each backend job gets its
-own MongoDB container and database, so no job-level shared-database lock is needed.
+newer commits cancel that PR's older runs. Pushes to `main` and `dev` use the
+branch and commit SHA, so every merge commit gets its own run, even when two
+merges land close together or the same commit reaches both branches. Each
+backend job gets its own MongoDB container and database, so
+no job-level shared-database lock is needed.
 Review checks on the latest commit before merging.
 
 ## Runner and secrets
@@ -141,8 +144,8 @@ a regression in the ordinary test suite.
 ## Phase 1 acceptance on GitHub
 
 1. Open a feature PR into the integration branch; verify all three checks run on its latest commit.
-2. After integration, create/update a release branch matching the configured filters through the PR process
-   and verify all three push workflows run.
+2. After integration, push a release branch and open its PR into `main`; verify all three workflows
+   run once, from the PR.
 3. Verify a PR targeting that release branch also runs all three workflows.
 4. Confirm container startup publishes the local test URI, all checks run without
    repository secrets, and cleanup removes the container even when tests fail.

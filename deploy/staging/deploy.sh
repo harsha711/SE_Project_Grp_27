@@ -31,10 +31,15 @@ if [[ -z "$existing_secret" ]]; then
 }
 EOF
 fi
+# Outside the create branch so Secrets made by older runs get the labels too; a repeat is a no-op.
+kubectl label secret backend-secrets -n "$ns" --overwrite \
+  app.kubernetes.io/name=howl2go app.kubernetes.io/component=backend
 
 kubectl create configmap fastfood-data -n "$ns" \
   --from-file="$repo/app/data/fast-food/FastFoodNutritionMenuV3.csv" \
-  --dry-run=client -o yaml | kubectl apply -f -
+  --dry-run=client -o yaml |
+  kubectl label --local -f - -o yaml app.kubernetes.io/name=howl2go app.kubernetes.io/component=seed |
+  kubectl apply -f -
 
 kubectl apply -n "$ns" -f .
 kubectl rollout status deployment/mongo -n "$ns" --timeout=180s

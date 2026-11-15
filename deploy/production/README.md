@@ -15,7 +15,7 @@ The ingress sends users to `frontend`. Requests for the host `preview.howl2go.te
 
 Both frontend slots call the live `backend` Service, so a preview frontend is tested against the live backend, and a candidate backend can't be tried through the UI. For a release that changes both, release and switch the backend first, then the frontend.
 
-The ingress has no route to the backend. The frontend's `/api/proxy?path=` route does forward GET requests to it, though, so backend GET endpoints, `/metrics` included, can still be reached through the frontend.
+The ingress has no route to the backend. The frontend's API routes each call one fixed backend endpoint (login, register, token refresh, profile and search), so other backend endpoints, `/metrics` included, can't be reached through the frontend.
 
 ## What needs to exist first
 
@@ -49,4 +49,6 @@ On PowerShell, escape the quotes in the patch: `'{\"spec\":{\"selector\":{\"slot
 
 The `version` label on a pod is copied into `APP_VERSION`, so the backend reports it at `/api/health` and in `app_info` at `/metrics`. It stays out of the Deployment selector, because a selector can't change after creation.
 
-Use a new image tag for every release, such as `howl2go-backend:1.1.0`. A node reuses an image it already has, so deploying a reused tag like `:dev` can run old code under a new version label, and a restarted old slot can pick up the new code, which breaks rollback.
+Release images are tagged with their commit's full SHA by `scripts/release/build-images.sh`. A node reuses an image it already has, so deploying a reused tag like `:dev` can run old code under a new version label, and a restarted old slot can pick up the new code, which breaks rollback. `deploy-candidate.sh` refuses `:dev`, `:latest` and untagged images for this reason. The slots start on `:dev` until the first release.
+
+The slots pull release images from the private registry with the `ghcr-pull` Secret (see `scripts/release/README.md`).

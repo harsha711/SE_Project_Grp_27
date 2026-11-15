@@ -1,11 +1,16 @@
 // import test from 'node:test';
-import { test } from "@jest/globals";
+import { test, afterAll } from "@jest/globals";
 import assert from "node:assert/strict";
 import request from "supertest";
 import mongoose from "mongoose";
-import app from "../app.js";
+import app, { sessionStore } from "../app.js";
 import connectDB from "../config/database.js";
 import config from "../config/env.js";
+
+// Importing the app opens a session store connection
+afterAll(async () => {
+    await sessionStore.close();
+});
 
 test("GET /api/health responds with service status", async () => {
     const response = await request(app).get("/api/health").expect(200);
@@ -55,6 +60,39 @@ test("GET /api/health/ready returns 200 when Mongo is connected", async () => {
     } finally {
         await mongoose.connection.close();
     }
+});
+
+// Mongoose is connected; only the session store's own client is replaced
+const readinessWithStore = async (fakeClientPromise) => {
+    const realClientPromise = app.locals.sessionClientPromise;
+    await connectDB();
+    app.locals.sessionClientPromise = fakeClientPromise;
+    const started = Date.now();
+    try {
+        const response = await request(app).get("/api/health/ready");
+        return { response, elapsed: Date.now() - started };
+    } finally {
+        app.locals.sessionClientPromise = realClientPromise;
+        await mongoose.connection.close();
+    }
+};
+
+test("GET /api/health/ready returns 503 when the session store can't connect", async () => {
+    const clientPromise = Promise.reject(new Error("connect ECONNREFUSED"));
+    clientPromise.catch(() => {});
+    const { response } = await readinessWithStore(clientPromise);
+
+    assert.equal(response.status, 503);
+    assert.deepEqual(response.body, { status: "not_ready", reason: "session_store_unavailable" });
+});
+
+test("GET /api/health/ready returns 503 inside the probe timeout when the session store doesn't answer", async () => {
+    const hungClient = { db: () => ({ admin: () => ({ ping: () => new Promise(() => {}) }) }) };
+    const { response, elapsed } = await readinessWithStore(Promise.resolve(hungClient));
+
+    assert.equal(response.status, 503);
+    assert.equal(response.body.reason, "session_store_unavailable");
+    assert.ok(elapsed < 3000, "readiness must answer inside the probe's 3 s timeout");
 });
 
 test("GET /api/unknown returns 404 payload", async () => {

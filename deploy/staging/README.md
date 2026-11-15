@@ -41,7 +41,9 @@ This entry point currently deploys the local `:dev` images and `version: dev` la
 | `app.kubernetes.io/component` | `backend`, `frontend`, `database` or `seed` |
 | `version` pod label | Copied into the backend's `APP_VERSION` |
 
-The labels match production's, minus `slot`, so the monitoring PodMonitor already picks up staging backends.
+The labels match production's, minus `slot`, so the monitoring PodMonitor already picks up staging backends. `kubectl get all,ingress,configmap,secret,pvc -n staging -l app.kubernetes.io/name=howl2go` lists every object staging owns, including the `backend-secrets` Secret and `fastfood-data` ConfigMap that `deploy.sh` generates.
+
+Annotations aren't part of the staging interface: monitoring selects staging pods by label, and the PodMonitor ignores `prometheus.io/*` annotations. Production differs: the release scripts in `scripts/release` find Deployments and Services by name and keep slot state in Service annotations. A `kubernetes.io/change-cause` revision annotation belongs with [#52](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/52): while every commit deploys the same `:dev` tag, it would credit the running pods to a commit they weren't built from.
 
 ## Reload the menu data
 
@@ -51,6 +53,37 @@ The seed Job runs once. To run it again, which replaces all menu items:
     deploy/staging/deploy.sh
 
 If a previous seed Job has failed, deployment stops immediately with recovery instructions. Inspect `kubectl logs job/seed-fastfood -n staging`, fix the cause, then use the commands above. The script preserves the failed Job for diagnosis.
+
+## Recovery and readiness checks
+
+Two checks show that Kubernetes keeps staging serving when a pod disappears or a new pod never becomes ready. Run each one with traffic going: on the node, run test rounds in a loop. Each round requests the backend's `/api/health/ready` through the `backend` Service's cluster IP, then the frontend through the ingress (`-H 'Host: staging.howl2go.test'`), then sleeps 0.2 s. Count responses that aren't 200. Request time adds to the sleep, so a round takes longer than 0.2 s.
+
+**Pod deletion.** Delete one backend and one frontend pod, then wait for both Deployments to return to 2/2 ready:
+
+    kubectl delete -n staging --wait=false \
+      $(kubectl get pod -n staging -l app.kubernetes.io/component=backend -o name | head -1) \
+      $(kubectl get pod -n staging -l app.kubernetes.io/component=frontend -o name | head -1)
+    kubectl rollout status deployment/backend deployment/frontend -n staging
+
+**Failed readiness.** Roll out a backend whose readiness probe can't pass, confirm the rollout stalls, then undo it:
+
+    kubectl patch deployment backend -n staging --type=json -p \
+      '[{"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/api/health/broken"}]'
+    kubectl rollout status deployment/backend -n staging --timeout=60s   # expected to time out
+    kubectl rollout undo deployment/backend -n staging
+
+The default rolling update adds one new pod and removes no old pod until the new one is ready, so the two old pods keep serving. Re-run `deploy.sh` afterwards: `rollout undo` doesn't update the configuration `kubectl apply` last recorded.
+
+### VCL results, 2026-11-12
+
+Single-node K3s `v1.37.2+k3s1` on Ubuntu 24.04 (4 CPUs, 8 GB), provisioned by the Ansible playbook at `324219f`, 2 backend and 2 frontend replicas.
+
+| Check | Result | Test rounds | Non-200 responses |
+| --- | --- | --- | --- |
+| Pod deletion | Both replacement pods ready, Deployments back to 2/2 in 6 s | 249 over 60 s | 0 |
+| Failed readiness | New pod stayed `0/1`, event `Readiness probe failed: HTTP probe failed with statuscode: 404`; Deployment showed 2 available, 1 updated; `rollout status` timed out after 60 s; `rollout undo` removed the pod | 506 over 120 s | 0 |
+
+The test requests cover readiness and the home page, not logins or searches. All pods share one node, so these checks don't cover losing a node.
 
 ## Local script checks
 
