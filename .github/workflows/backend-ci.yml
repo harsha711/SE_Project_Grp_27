@@ -55,7 +55,7 @@ jobs:
             - name: Start MongoDB
               run: |
                   name="mongo-ci-${{ github.run_id }}-${{ github.run_attempt }}"
-                  docker run -d --name "$name" -p 127.0.0.1::27017 mongo:4.4
+                  docker run -d --name "$name" -p 127.0.0.1::27017 mongo:4.4.30
                   timeout 60 bash -c "until docker exec $name mongo --quiet --eval 'db.adminCommand({ping: 1}).ok' >/dev/null 2>&1; do sleep 1; done"
                   port="$(docker port "$name" 27017 | head -1 | cut -d: -f2)"
                   echo "MONGODB_URI=mongodb://127.0.0.1:$port/howl2go-test" >> "$GITHUB_ENV"

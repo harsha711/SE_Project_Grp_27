@@ -183,7 +183,7 @@ services:
             - mongodb
 
     mongodb:
-        image: mongo:7
+        image: mongo:4.4.30
         restart: unless-stopped
         volumes:
             - mongodb-data:/data/db

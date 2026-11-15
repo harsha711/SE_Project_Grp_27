@@ -58,7 +58,7 @@ Backend CI requires no repository secrets. These test secrets are optional:
 | --- | --- |
 | `JWT_SECRET`, `JWT_REFRESH_SECRET`, `SESSION_SECRET` | Optional for CI; explicit CI-only fallback values are supplied when absent |
 
-The `Start MongoDB` step creates a fresh `mongo:4.4` container for the run and
+The `Start MongoDB` step creates a fresh `mongo:4.4.30` container for the run and
 attempt, bound to `127.0.0.1` on a dynamically assigned port. It waits for a
 successful ping and writes `MONGODB_URI` to `GITHUB_ENV`. The test step inherits
 that URI; it must not override it with a repository secret or an empty value.
@@ -72,7 +72,7 @@ starting Jest. Test credentials are supplied through the step environment,
 not written to a `.env` file.
 
 The runner CPU lacks AVX, which MongoDB 5.0+ requires, so CI uses the compatible
-`mongo:4.4` container. An AVX-capable local machine, or a supported Apple Silicon
+`mongo:4.4.30` container. An AVX-capable local machine, or a supported Apple Silicon
 machine, can use the temporary database mode below.
 
 `GROQ_API_KEY` is **not required or injected** for ordinary CI. Groq-dependent
