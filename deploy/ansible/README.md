@@ -101,12 +101,38 @@ Add a third reservation in a `db` group. It stays out of the cluster:
 
 After the cluster play, two more plays run:
 
-- **On the `db` host:** Docker runs `mongo:4.4` with authentication, listening only on the private IP and localhost. The root password is generated once into `/opt/howl2go-db/mongo.env` (root-only) and kept on later runs. Each run logs in with it before production is touched; if the file was lost or edited, the run stops there, because the data volume keeps the original password, which is still in the production `MONGODB_URI`. One nftables rule, tagged `howl2go-mongo` with the node list, lets only the cluster nodes reach port 27017, and a startup service restores it after reboot. Only rules with that tag are replaced; an untagged rule for 27017 added by hand stays until you delete it.
+- **On the `db` host:** Docker runs `mongo:4.4`, pinned by digest in `group_vars/all.yml`, with authentication, listening only on the private IP and localhost. The root password is generated once into `/opt/howl2go-db/mongo.env` (root-only) and kept on later runs. Each run logs in with it before production is touched; if the file was lost or edited, the run stops there, because the data volume keeps the original password, which is still in the production `MONGODB_URI`. One nftables rule, tagged `howl2go-mongo` with the node list, lets only the cluster nodes reach port 27017, and a startup service restores it after reboot. Only rules with that tag are replaced; an untagged rule for 27017 added by hand stays until you delete it. A nightly backup is scheduled; see below.
 - **On the server:** before anything changes, the run stops if an existing production slot runs a tag that moves between builds (`:dev`, `:latest` or no tag), naming them. Delete the idle ones and rerun to recreate them on this commit; for a live one, release a fixed tag to the idle slot and switch first. `backend-secrets` is created in `production` once, with the database URI and generated JWT and session secrets, sent through stdin so no value appears in process arguments or logs. If the database host's address changes, only `MONGODB_URI` is updated. Each backend slot records the Secret version it was started with and restarts whenever the Secret has changed since: after this run's update, on the rerun after a run that updated it and then failed, or after a hand edit. The first run that records the version restarts both backend slots once. `scripts/release/setup-production.sh` creates any missing slots, Services and ingress, with new slots on this commit's image tag. Existing slots keep their image, so a restart re-runs the same code; production changes version only through a release. The menu is seeded with the staging seed Job only while production has no menu items, running the live backend slot's image. The run then checks backend readiness through the live `backend` Service and the frontend through the catch-all ingress.
 
 MongoDB uses host networking rather than a published port. Docker accepts a published port in its own forwarding rules before the INPUT chain is checked, so a port published that way is reachable from any VCL address even with a scoped INPUT rule. With host networking, the scoped rule and VCL's final reject are what decide.
 
 Without a `db` group these plays do nothing. Images are built and imported on each node, not pulled from a registry, so a node that joins after production's first deploy doesn't have that commit's image and can't run its slots until they are released from a registry (#80).
+
+### Backups
+
+Production's data has two nightly copies, each keeping the newest 7 dumps of the `howl2go` database:
+
+- **On the `db` host,** at 03:00 UTC: the `howl2go-mongo-backup.timer` systemd timer runs `mongodump --archive --gzip` inside the MongoDB container and writes to `/var/backups/howl2go-mongo` (root-only). The first playbook run on a host takes one dump straight away, so a broken backup fails the run.
+- **On the K3s server,** at 03:30 UTC: the `mongo-backup` CronJob in `production` reads the database through `MONGODB_URI` and writes to `/var/backups/howl2go-mongo` on the server. This is the copy that survives losing the `db` reservation.
+
+Neither passes the password as an argument; mongodump reads it from a temporary file. A dump is named `howl2go-<UTC time>.archive.gz` only once it is complete. To check them:
+
+```bash
+ssh -t "$VCL_USER@<db-vm-ip>" 'sudo ls -l /var/backups/howl2go-mongo; systemctl list-timers howl2go-mongo-backup.timer'
+ssh -t "$VCL_USER@<server-vm-ip>" 'sudo ls -l /var/backups/howl2go-mongo; sudo k3s kubectl get cronjob,jobs -n production -l app.kubernetes.io/component=mongo-backup'
+```
+
+**Restoring onto a new `db` host.** Run the playbook with the new reservation in `db` first. That creates a new password, points `MONGODB_URI` at the new host and seeds an empty menu. Then copy the newest server dump across and restore it:
+
+```bash
+dump=howl2go-<UTC time>.archive.gz   # from the ls above
+ssh -t "$VCL_USER@<server-vm-ip>" "sudo install -o \$USER -m 600 /var/backups/howl2go-mongo/$dump ~/"
+scp -3 "$VCL_USER@<server-vm-ip>:$dump" "$VCL_USER@<db-vm-ip>:"
+ssh -t "$VCL_USER@<db-vm-ip>" "sudo howl2go-mongo-restore ~/$dump && rm ~/$dump"
+ssh "$VCL_USER@<server-vm-ip>" "rm ~/$dump"
+```
+
+`howl2go-mongo-restore` checks the archive is complete, then replaces each collection in the dump (`--drop`), so the seeded menu is replaced by the saved one with its original IDs and saved carts keep working. A collection that isn't in the dump is left as it is. To restore on the same host after a bad write, use a dump from `/var/backups/howl2go-mongo` on the `db` host directly.
 
 ## Repeat and record idempotency
 
@@ -133,6 +159,8 @@ bash -n deploy/ansible/files/images.sh
 bash -n deploy/ansible/roles/k3s/files/firewall.sh
 bash -n deploy/ansible/roles/mongo/files/firewall.sh
 bash -n deploy/ansible/roles/mongo/files/mongo.sh
+bash -n deploy/ansible/roles/mongo/files/backup.sh
+bash -n deploy/ansible/roles/mongo/files/restore.sh
 python3 -m unittest discover -s deploy/ansible/tests -v
 ```
 
