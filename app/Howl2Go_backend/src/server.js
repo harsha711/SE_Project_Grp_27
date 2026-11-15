@@ -1,9 +1,16 @@
 import http from 'http';
-import app from './app.js';
-import env from './config/env.js';
+import env, { missingProductionSecrets } from './config/env.js';
 import connectDB from './config/database.js';
 
 const { port, nodeEnv } = env;
+
+const missingSecrets = missingProductionSecrets();
+if (missingSecrets.length > 0) {
+  console.error(`Refusing to start in production without ${missingSecrets.join(', ')}`);
+  process.exit(1);
+}
+// Imported only now: loading app.js opens the session store's database connection
+const { default: app } = await import('./app.js');
 
 // Connect to MongoDB before starting the server
 await connectDB();
