@@ -1,0 +1,13 @@
+[Unit]
+Description=Allow the K3s nodes to reach MongoDB through the VCL host firewall
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/howl2go/mongo-peers
+ExecStart=/usr/local/sbin/howl2go-mongo-firewall
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

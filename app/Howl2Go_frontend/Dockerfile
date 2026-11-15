@@ -1,6 +1,6 @@
 # Frontend Dockerfile for Howl2Go (Next.js)
 # Use a current LTS (18 works, but 20/22 is recommended)
-FROM node:22-alpine AS base
+FROM node:22.23.5-alpine3.24 AS base
 # If you use sharp/native modules with Next Image:
 RUN apk add --no-cache libc6-compat
 ENV NEXT_TELEMETRY_DISABLED=1
