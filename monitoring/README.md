@@ -64,7 +64,7 @@ The password commands Helm prints after an install don't apply here, because the
 
 `install.sh` loads the files in `dashboards/` into Grafana as ConfigMaps with the `grafana_dashboard` label, which Grafana picks up on its own. In Grafana they are under Dashboards, with the `howl2go` tag.
 
-- **HOWL2GO service overview**: request rate, error ratio and p95 latency for the backend's core routes and for the frontend, in the namespace picked at the top. The dashed lines are the SLO limits.
+- **HOWL2GO service overview**: request rate, error ratio and p95 latency for the backend's core routes, p95 for the password routes, and the same for the frontend, in the namespace picked at the top. The dashed lines are the SLO limits.
 - **HOWL2GO blue/green releases** (production only): which slot each Service sends requests to, the version and ready pods in each slot, when the live slot changed, and the two slots side by side.
 
 The panels use the 5-minute rates from `rules/sli.rules.yaml`, so a change takes up to 5 minutes to show fully. Frontend panels compare the live and preview Services, because Traefik counts requests per Service, not per slot. The live slot comes from the pods behind each stable Service, and the version per slot from the pods' labels, which kube-state-metrics exports (`helm/values.yaml`).
