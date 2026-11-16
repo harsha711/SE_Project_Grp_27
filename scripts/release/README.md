@@ -111,7 +111,7 @@ Each source misses something the others catch. Traefik doesn't count its own 503
 6.  Runs `switch-slot.sh`, then the same traffic and gate against the live Service. If that fails, or still can't measure after the second try, it runs `rollback.sh`
 7.  After a rejection, a rollback or an interruption, saves the candidate slot's pod list and logs to `out/logs-<component>-<slot>.txt` and scales it to 0, so nobody can switch to it by hand. The next `deploy-candidate.sh` brings it back to the live slot's size. A slot that doesn't carry the new version is left alone, since it still holds the rollback copy, and so is a slot that users are on
 
-If the rollback itself fails, the lock stays, so no other release starts before someone checks which slot users are on.
+If the rollback itself fails, or the cleanup can't read which slot users are on (it tries 3 times), both slots are left as they are and the lock stays, so no other release starts before someone checks which slot users are on.
 
 It exits 0 when the version is live (or already was) and 1 when it wasn't released. The outcome is in `out/release-<component>.json`: the version, the slot and version that were live, `result` (`released`, `unchanged`, `rejected`, `rolled_back`, `refused` or `error`) with the reason, both gate verdicts and the time it took. In GitHub Actions it also adds a table to the job summary. If the run is stopped (Ctrl-C, a cancelled workflow) after the switch has started, it rolls back before exiting, and further signals don't interrupt the rollback.
 

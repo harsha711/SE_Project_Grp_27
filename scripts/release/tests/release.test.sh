@@ -147,4 +147,14 @@ exited 1; result_is rolled_back; users_on blue; replicas green 0; lock_is remove
 name=switch-fails-and-rollback-fails; release "$name" STUB_SWITCH=fails-after-moving-users STUB_ROLLBACK=fails
 exited 1; result_is error; users_on green; replicas green 2; replicas blue 2; lock_is kept
 
+# The Service can't be read during cleanup: nothing may be scaled to 0 on a guess
+name=switch-fails-then-one-read-fails; release "$name" STUB_SWITCH=fails-then-one-read-fails
+exited 1; result_is rolled_back; users_on blue; replicas green 0; lock_is removed
+
+name=switch-fails-then-api-down; release "$name" STUB_SWITCH=fails-then-api-down
+exited 1; result_is error; users_on green; replicas green 2; replicas blue 2; calls scaled 0; lock_is kept
+
+name=rollback-works-then-api-down; release "$name" STUB_GATE_LIVE=1 STUB_ROLLBACK=works-then-api-down
+exited 1; result_is rolled_back; users_on blue; replicas green 2; replicas blue 2; calls scaled 0; lock_is kept
+
 report

@@ -78,13 +78,41 @@ write_summary() {
   fi
 }
 
+# Prints the slot users are on now. Tries 3 times, since cleanup acts on the answer, and fails if the
+# Service can't be read, so a failed read is never taken for "not the candidate".
+users_slot() {
+  local slot attempt
+  for attempt in 1 2 3; do
+    slot="$(active_slot "$component" "$namespace" 2>/dev/null)" || slot=""
+    if [ "$slot" = blue ] || [ "$slot" = green ]; then
+      echo "$slot"
+      return 0
+    fi
+    [ "$attempt" = 3 ] || sleep 2
+  done
+  return 1
+}
+
+# Called when the slot users are on can't be read: both slots stay as they are, and so does the lock
+keep_both_slots() {
+  log "could not read which slot users are on, so both slots are left as they are"
+  reason="$reason; could not read which slot $component points at, so both slots were kept"
+  keep_lock=true
+}
+
 # Keeps a rejected slot's logs, then frees its resources. It holds the candidate, not the rollback copy.
+# Returns 0 explicitly: a bare return in a trap handler returns the status from before the trap, and set -e
+# would then end finish before it writes the result and removes the lock.
 retire_candidate() {
-  local logs="$out_dir/logs-$component-$candidate.txt"
+  local logs="$out_dir/logs-$component-$candidate.txt" now
   # The slot was worked out at the start, and switch-slot.sh or rollback.sh could have been run by hand since
-  if [ "$(active_slot "$component" "$namespace" 2>/dev/null)" = "$candidate" ]; then
+  if ! now="$(users_slot)"; then
+    keep_both_slots
+    return 0
+  fi
+  if [ "$now" = "$candidate" ]; then
     log "users are on $component-$candidate now, so it is left running"
-    return
+    return 0
   fi
   { kubectl get pods -n "$namespace" -l "app.kubernetes.io/component=$component,slot=$candidate" -o wide
     kubectl logs -n "$namespace" -l "app.kubernetes.io/component=$component,slot=$candidate" --all-containers --prefix --tail=-1
@@ -97,14 +125,21 @@ retire_candidate() {
 # Runs on every exit. Users who were switched to an unconfirmed version go back, and a candidate that
 # didn't finish its checks is retired so nobody switches to it by hand.
 finish() {
-  local code=$?
+  local code=$? now
   # A second signal (a cancelled workflow sends SIGINT, then SIGTERM) must not cut the rollback short
   trap '' INT TERM
   trap - EXIT
-  if [ "$stage" = switching ] && [ "$(active_slot "$component" "$namespace" 2>/dev/null)" = "$candidate" ]; then
-    stage=switched
+  # switch-slot.sh can fail after moving users. If the Service can't be read, users may be on either slot.
+  if [ "$stage" = switching ]; then
+    if ! now="$(users_slot)"; then
+      stage=unknown
+    elif [ "$now" = "$candidate" ]; then
+      stage=switched
+    fi
   fi
-  if [ "$stage" = switched ]; then
+  if [ "$stage" = unknown ]; then
+    keep_both_slots
+  elif [ "$stage" = switched ]; then
     log "the new version wasn't confirmed while live, rolling back"
     if bash "$here/rollback.sh" "$component" "$namespace"; then
       result=rolled_back
