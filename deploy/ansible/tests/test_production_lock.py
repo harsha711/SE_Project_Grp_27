@@ -125,5 +125,22 @@ class ProductionLockTests(unittest.TestCase):
                 self.assertEqual(self.data(), {"lease": {}, "other": []})
 
 
+class PlaybookLockHolderTests(unittest.TestCase):
+    def test_each_playbook_run_takes_and_releases_the_lock_under_its_own_name(self):
+        import yaml
+        site = yaml.safe_load((RELEASE.parents[1] / "deploy/ansible/site.yml").read_text())
+        play = next(p for p in site if p["name"] == "Deploy production against the database host")
+        names = [t["name"] for t in play["tasks"]]
+        self.assertLess(names.index("Name this run's lock holder"), names.index("Take the production lock"))
+        holder = play["tasks"][names.index("Name this run's lock holder")]["ansible.builtin.set_fact"]["production_lock_holder"]
+        # A commit alone would let two runs of it share the lock.
+        self.assertIn("now(", holder)
+        self.assertIn("random", holder)
+        take = play["tasks"][names.index("Take the production lock")]
+        release = play["tasks"][names.index("Deploy production under the lock")]["always"][0]
+        for task in (take, release):
+            self.assertEqual(task["environment"]["LOCK_HOLDER"], "{{ production_lock_holder }}")
+
+
 if __name__ == "__main__":
     unittest.main()

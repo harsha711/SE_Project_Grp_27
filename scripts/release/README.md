@@ -44,15 +44,15 @@ If the new version misbehaves after the switch:
 Only one run may change production at a time. `deploy-candidate.sh`, `slo-gate.sh`, `switch-slot.sh`, `rollback.sh` and the Ansible playbook's production play all take the same lock first: a Lease named `production-change` in the namespace. Whoever arrives second fails straight away, names the holder and changes nothing. Without this, a playbook run that restarts the backend while a candidate is under the gate would be measured as the release.
 
 - **A script run on its own** holds the lock until it exits, also when it fails.
-- **A whole release** should hold it from the first step to the last, so nothing slips in between the traffic and the gate. Set the same `LOCK_HOLDER` for every step:
+- **A whole release** should hold it from the first step to the last, so nothing slips in between the traffic and the gate. Set the same `LOCK_HOLDER` for every step, and make it name this run, not only the version: a second run with the same holder would get in too.
 
-      export LOCK_HOLDER="release $version"
+      export LOCK_HOLDER="release $version $(hostname):$$"
       scripts/release/lock.sh acquire production
       # deploy-candidate.sh, synthetic-traffic.sh, slo-gate.sh, switch-slot.sh ...
       scripts/release/lock.sh release production
 
   Release it on failure too, for example from a shell `trap` or a workflow step that always runs.
-- **A run that crashed** without releasing keeps the lock for 30 minutes (`LOCK_SECONDS`), after which the next run takes it over. To release it sooner, once you're sure that run is gone:
+- **A run that crashed** without releasing keeps the lock for 30 minutes (`LOCK_SECONDS`), after which the next run takes it over. That includes a playbook run that was killed: each run has its own holder, so a rerun waits too. To release it sooner, once you're sure that run is gone:
 
       kubectl delete lease production-change -n production
 

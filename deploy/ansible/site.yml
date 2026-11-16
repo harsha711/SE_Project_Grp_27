@@ -246,13 +246,19 @@
   tasks:
     # One production change at a time: a release under its SLO gate must not have this run restart the backend,
     # and two runs must not both seed the menu. Fails straight away while a release or another run holds the lock.
+    # The holder names this run, not the commit: two runs of one commit would otherwise both get in, and the first to
+    # finish would release the lock while the other is still changing production. set_fact fixes it for the whole run.
+    - name: Name this run's lock holder
+      ansible.builtin.set_fact:
+        production_lock_holder: "ansible-playbook {{ source_revision.stdout[:12] }} {{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}-{{ 999999 | random }}"
+
     - name: Take the production lock
       ansible.builtin.command:
         argv: [bash, "{{ revision_dir }}/scripts/release/lock.sh", acquire, production]
       environment: &production_lock
         KUBECONFIG: /etc/rancher/k3s/k3s.yaml
         PATH: "/usr/local/bin:/usr/bin:/bin"
-        LOCK_HOLDER: "ansible-playbook {{ source_revision.stdout }}"
+        LOCK_HOLDER: "{{ production_lock_holder }}"
       changed_when: false
 
     - name: Deploy production under the lock
