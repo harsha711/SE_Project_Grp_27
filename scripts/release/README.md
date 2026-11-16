@@ -13,6 +13,7 @@ Small scripts for blue/green releases. They're meant to be called by the release
 | `rollback.sh`         | `rollback.sh <component> <namespace>`                     | Moves users back to the slot they were on before the last switch               |
 | `synthetic-traffic.sh` | `synthetic-traffic.sh <component> <namespace> <live\|preview> [seconds] [rate]` | Sends test traffic from a k6 Job in the cluster and saves the results |
 | `slo-gate.sh`         | `slo-gate.sh <component> <namespace> <live\|preview>`     | Checks that slot against the SLOs after test traffic, from Prometheus and the traffic's results |
+| `lock.sh`             | `LOCK_HOLDER=<who> lock.sh <acquire\|release> <namespace>` | Holds the production lock across several steps, such as a whole release       |
 
 `component` is `backend` or `frontend`.
 
@@ -37,6 +38,23 @@ If the new version misbehaves after the switch:
 -   The scripts record the candidate and previous slots as annotations on the stable Service
 -   `deploy-candidate.sh` clears the previous slot, because that slot is about to be overwritten. Until the next switch, `rollback.sh` reports there's nothing to roll back to
 -   `rollback.sh` clears the candidate, so `switch-slot.sh` can't move users back to the rejected version. Deploy again to retry
+
+## One change at a time
+
+Only one run may change production at a time. `deploy-candidate.sh`, `slo-gate.sh`, `switch-slot.sh`, `rollback.sh` and the Ansible playbook's production play all take the same lock first: a Lease named `production-change` in the namespace. Whoever arrives second fails straight away, names the holder and changes nothing. Without this, a playbook run that restarts the backend while a candidate is under the gate would be measured as the release.
+
+- **A script run on its own** holds the lock until it exits, also when it fails.
+- **A whole release** should hold it from the first step to the last, so nothing slips in between the traffic and the gate. Set the same `LOCK_HOLDER` for every step:
+
+      export LOCK_HOLDER="release $version"
+      scripts/release/lock.sh acquire production
+      # deploy-candidate.sh, synthetic-traffic.sh, slo-gate.sh, switch-slot.sh ...
+      scripts/release/lock.sh release production
+
+  Release it on failure too, for example from a shell `trap` or a workflow step that always runs.
+- **A run that crashed** without releasing keeps the lock for 30 minutes (`LOCK_SECONDS`), after which the next run takes it over. To release it sooner, once you're sure that run is gone:
+
+      kubectl delete lease production-change -n production
 
 ## Release images
 
