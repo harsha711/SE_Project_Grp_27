@@ -59,3 +59,56 @@ set_service_slot() {
   kubectl patch service "$1" -n "$2" \
     -p "{\"spec\":{\"selector\":{\"slot\":\"$3\"}}}" >/dev/null
 }
+
+# One Lease per namespace, held by whoever is changing production: a release or the Ansible playbook.
+LOCK_NAME="production-change"
+# A holder that crashed without releasing keeps the lock this long. Longer than a release's rollout and SLO gate.
+LOCK_SECONDS="${LOCK_SECONDS:-1800}"
+
+lock_lease() {
+  printf 'apiVersion: coordination.k8s.io/v1\nkind: Lease\nmetadata:\n  name: %s\n  namespace: %s\n  resourceVersion: "%s"\nspec:\n  holderIdentity: "%s"\n  leaseDurationSeconds: %s\n  renewTime: "%s"\n' \
+    "$LOCK_NAME" "$1" "$3" "$2" "$LOCK_SECONDS" "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)"
+}
+
+# Takes the lock for <namespace> as <holder>, or fails straight away naming who holds it.
+# The same holder may take it again, which also renews it. kubectl create and a replace against the version
+# that was read both fail if someone else got there first, so two callers can't both succeed.
+acquire_lock() {
+  local namespace="$1" holder="$2" output current renewed seconds version expires
+  [[ "$holder" =~ ^[A-Za-z0-9._@:/-]([A-Za-z0-9._@:/\ -]{0,198}[A-Za-z0-9._@:/-])?$ ]] || fail "lock holder '$holder' must be a short plain name"
+  [[ "$LOCK_SECONDS" =~ ^[1-9][0-9]*$ ]] || fail "LOCK_SECONDS must be a whole number of seconds"
+  if output="$(lock_lease "$namespace" "$holder" "" | kubectl create -f - 2>&1)"; then return 0; fi
+  [[ "$output" == *AlreadyExists* ]] || fail "could not take the $namespace lock: $output"
+  IFS=$'\t' read -r current renewed seconds version < <(kubectl get lease "$LOCK_NAME" -n "$namespace" \
+    -o jsonpath='{.spec.holderIdentity}{"\t"}{.spec.renewTime}{"\t"}{.spec.leaseDurationSeconds}{"\t"}{.metadata.resourceVersion}{"\n"}') \
+    || fail "could not read the $namespace lock; try again"
+  if [ "$current" != "$holder" ]; then
+    # An unreadable time counts as still held, so a broken Lease is never taken over silently.
+    expires="$(( $(date -u -d "$renewed" +%s 2>/dev/null || echo 9999999999) + ${seconds:-0} ))"
+    [ "$(date -u +%s)" -ge "$expires" ] || fail "$namespace is locked by '$current' until $(date -u -d "@$expires" +%H:%M:%S) UTC. \
+If that run is no longer going: kubectl delete lease $LOCK_NAME -n $namespace"
+    log "taking over the $namespace lock that '$current' left behind"
+  fi
+  lock_lease "$namespace" "$holder" "$version" | kubectl replace -f - >/dev/null \
+    || fail "someone else took the $namespace lock first; try again"
+}
+
+# Releases the lock only if <holder> still has it.
+release_lock() {
+  local namespace="$1" holder="$2"
+  [ "$(kubectl get lease "$LOCK_NAME" -n "$namespace" --ignore-not-found -o jsonpath='{.spec.holderIdentity}')" = "$holder" ] || return 0
+  kubectl delete lease "$LOCK_NAME" -n "$namespace" >/dev/null
+}
+
+# For a script that changes or measures production. Alone, the script holds the lock until it exits, also when it
+# fails. Under LOCK_HOLDER, the caller (a release run, lock.sh) owns the lock across several scripts and releases it.
+lock_production() {
+  local namespace="$1" holder="${LOCK_HOLDER:-}"
+  if [ -n "$holder" ]; then
+    acquire_lock "$namespace" "$holder"
+    return 0
+  fi
+  holder="$(basename "$0")@$(hostname):$$"
+  acquire_lock "$namespace" "$holder"
+  trap "release_lock '$namespace' '$holder'" EXIT
+}

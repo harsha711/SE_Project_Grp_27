@@ -28,6 +28,8 @@ max_result_age=120
 
 [[ "$namespace" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || fail "namespace required, got '$namespace'"
 [ "$target" = live ] || [ "$target" = preview ] || fail "target must be live or preview, got '$target'"
+# The gate changes nothing, but another run restarting pods now would be measured as this release
+lock_production "$namespace"
 
 setting() {
   local value
