@@ -1,4 +1,4 @@
-"""Check that setup-production.sh creates slots on one fixed image tag, against a fake kubectl."""
+"""Check that setup-production.sh creates slots on one fixed image tag and updates existing slots' settings, against a fake kubectl."""
 import json
 import os
 import re
@@ -16,9 +16,17 @@ CANDIDATE = "howl2go/candidate-slot"
 SLOTS = ["backend-blue", "backend-green", "frontend-blue", "frontend-green"]
 
 # Keeps the Deployments and Service annotations in a JSON file. create makes the missing slots, like the API server.
+# A slot's value in "deployments" is its spec: what an older manifest created, or what the last patch merged in.
 FAKE_KUBECTL = """#!{0}
-import json, re, sys
+import json, re, sys, yaml
 args, state = sys.argv[1:], json.load(open("{1}"))
+def merge(old, patch):
+    if not isinstance(patch, dict) or not isinstance(old, dict):
+        return patch
+    merged = dict(old)
+    for key, value in patch.items():
+        merged.pop(key, None) if value is None else merged.update({{key: merge(old.get(key), value)}})
+    return merged
 if args[:2] == ["get", "deployment"]:
     if state.get("fail_get"):
         sys.exit("error: the server is currently unable to handle the request")
@@ -30,6 +38,18 @@ elif args[:2] == ["patch", "service"]:
     for key, value in json.loads(args[args.index("-p") + 1])["metadata"]["annotations"].items():
         assert value is None
         state["annotations"][args[2]].pop(key)
+elif args[:2] == ["create", "--dry-run=client"]:
+    if state.get("fail_read"):
+        sys.exit("error: error parsing manifest")
+    spec, pod = (lambda d: (d["spec"], d["spec"]["template"]["spec"]))(yaml.safe_load(open(args[args.index("-f") + 1])))
+    for value in [spec.get("replicas"), pod.get("imagePullSecrets"), pod.get("tolerations"), pod.get("topologySpreadConstraints")]:
+        print("" if value is None else json.dumps(value))
+elif args[:2] == ["patch", "deployment"]:
+    assert args[args.index("--type") + 1] == "merge"
+    old = state["deployments"][args[2]]
+    new = merge(old, json.loads(args[args.index("-p") + 1]))
+    state["deployments"][args[2]] = new
+    print(f"deployment.apps/{{args[2]}} patched" + (" (no change)" if new == old else ""))
 elif args[0] == "create":
     open("{2}", "w").write(sys.stdin.read())
     if state["fail_create"]:
@@ -39,7 +59,7 @@ elif args[0] == "create":
             print(f'Error from server (AlreadyExists): deployments.apps "{{name}}" already exists')
         else:
             print(f"deployment.apps/{{name}} created")
-            state["deployments"].append(name)
+            state["deployments"][name] = {{"created": True}}
 else:
     sys.exit(f"unexpected kubectl call: {{args}}")
 json.dump(state, open("{1}", "w"))
@@ -53,7 +73,7 @@ class SetupProductionTests(unittest.TestCase):
         root = Path(self.temp.name)
         self.sent = root / "sent"
         self.state = root / "state.json"
-        self.set_state(deployments=[], annotations={}, fail_create=False)
+        self.set_state(deployments={}, annotations={}, fail_create=False)
         (root / "kubectl").write_text(FAKE_KUBECTL.format(sys.executable, self.state, self.sent))
         (root / "kubectl").chmod(0o700)
         self.env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}")
@@ -79,7 +99,7 @@ class SetupProductionTests(unittest.TestCase):
     def test_a_recreated_slot_is_dropped_from_the_rollback_and_candidate_annotations(self):
         # The idle green slots were deleted to be recreated; their annotations still name them.
         annotations = {"backend": {PREVIOUS: "green", CANDIDATE: "green"}, "frontend": {PREVIOUS: "blue"}}
-        self.set_state(deployments=["backend-blue", "frontend-blue", "frontend-green"], annotations=annotations,
+        self.set_state(deployments=dict.fromkeys(["backend-blue", "frontend-blue", "frontend-green"], {}), annotations=annotations,
                        fail_create=True)
         self.assertEqual(self.run_setup("production", "1.2.0").returncode, 1)
         # Cleared even though the create failed; frontend-blue still exists, so its record stays.
@@ -93,10 +113,48 @@ class SetupProductionTests(unittest.TestCase):
             self.assertEqual(self.annotations(), {"backend": {}, "frontend": {PREVIOUS: "blue"}})
         self.assertEqual(sorted(json.loads(self.state.read_text())["deployments"]), SLOTS)
 
+    def deployments(self):
+        return json.loads(self.state.read_text())["deployments"]
+
+    def test_slots_from_older_manifests_get_the_current_settings_and_keep_their_image(self):
+        # One replica, no spread, no pull secret, and a toleration the manifests no longer have
+        old = {"spec": {"replicas": 1, "template": {
+            "metadata": {"labels": {"version": "0.9.0"}},
+            "spec": {"tolerations": [{"key": "old"}], "containers": [{"name": "app", "image": "howl2go:0.9.0"}]}}}}
+        self.set_state(deployments=dict.fromkeys(SLOTS, old), annotations={}, fail_create=False)
+        result = self.run_setup("production", "1.2.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("0 created, 4 already existed, 4 updated", result.stdout)
+        for name, slot in self.deployments().items():
+            with self.subTest(slot=name):
+                pod = slot["spec"]["template"]["spec"]
+                self.assertEqual(slot["spec"]["replicas"], 2)
+                self.assertEqual(pod["imagePullSecrets"], [{"name": "ghcr-pull"}])
+                self.assertEqual([t["key"] for t in pod["tolerations"]],
+                                 ["node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable"])
+                self.assertEqual(pod["topologySpreadConstraints"][0]["labelSelector"]["matchLabels"]["slot"],
+                                 name.split("-")[1])
+                self.assertEqual(pod["containers"], old["spec"]["template"]["spec"]["containers"])
+                self.assertEqual(slot["spec"]["template"]["metadata"], old["spec"]["template"]["metadata"])
+
+        before = self.deployments()
+        result = self.run_setup("production", "1.2.0")
+        self.assertIn("0 created, 4 already existed, 0 updated", result.stdout)
+        self.assertEqual(self.deployments(), before)
+
+    def test_an_unreadable_manifest_changes_nothing(self):
+        annotations = {"backend": {PREVIOUS: "green"}}
+        self.set_state(deployments={"backend-blue": {}}, annotations=annotations, fail_create=False, fail_read=True)
+        result = self.run_setup("production", "1.2.0")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.annotations(), annotations)
+        self.assertEqual(self.deployments(), {"backend-blue": {}})
+        self.assertFalse(self.sent.exists())
+
     def test_a_failed_slot_lookup_keeps_the_annotations(self):
         # Every slot exists; an API error must not be read as a missing slot whose records can go.
         annotations = {"backend": {PREVIOUS: "green", CANDIDATE: "green"}, "frontend": {PREVIOUS: "blue"}}
-        self.set_state(deployments=SLOTS, annotations=annotations, fail_create=False, fail_get=True)
+        self.set_state(deployments=dict.fromkeys(SLOTS, {}), annotations=annotations, fail_create=False, fail_get=True)
         result = self.run_setup("production", "1.2.0")
         self.assertEqual(result.returncode, 1)
         self.assertIn("unable to handle the request", result.stderr)

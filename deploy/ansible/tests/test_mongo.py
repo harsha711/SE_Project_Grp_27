@@ -1,4 +1,4 @@
-"""Check the database host scripts against fake nft and docker commands."""
+"""Check the database host scripts against a fake docker command."""
 import os
 from pathlib import Path
 import subprocess
@@ -7,9 +7,6 @@ import unittest
 
 
 FILES = Path(__file__).resolve().parents[1] / "roles/mongo/files"
-# `nft -a list chain` output, captured on Ubuntu 24.04: set elements in numeric order, comma and space separated
-CURRENT = ('\t\tip saddr { 10.40.131.29, 10.40.131.81 } tcp dport 27017 accept '
-           'comment "howl2go-mongo 10.40.131.29,10.40.131.81" # handle 9\n')
 
 
 class MongoScriptTests(unittest.TestCase):
@@ -17,16 +14,9 @@ class MongoScriptTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.rules = self.root / "rules"
         self.calls = self.root / "calls"
         self.env_file = self.root / "mongo.env"
         self.env_file.write_text("MONGO_INITDB_ROOT_USERNAME=howl2go\n")
-        (self.root / "nft").write_text(
-            '#!/bin/bash\n'
-            'if [[ "$1" == -a ]]; then cat "$RULES" 2>/dev/null; exit 0; fi\n'
-            'if [[ "$1" == --check ]]; then cat >/dev/null; exit 0; fi\n'
-            'cat > "$RULES.applied"\n'
-        )
         (self.root / "docker").write_text(
             '#!/bin/bash\n'
             'echo "$*" >> "$CALLS"\n'
@@ -37,87 +27,13 @@ class MongoScriptTests(unittest.TestCase):
             'if [[ "$1" == pull ]]; then exit "${PULL_RC:-0}"; fi\n'
             'if [[ "$1" == exec ]]; then echo DUMP; exit "${EXEC_RC:-0}"; fi\n'
         )
-        for tool in ("nft", "docker"):
-            (self.root / tool).chmod(0o700)
-        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", RULES=str(self.rules),
-                        CALLS=str(self.calls), HAVE="", MONGO_PEERS="10.40.131.29,10.40.131.81")
+        (self.root / "docker").chmod(0o700)
+        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
+                        CALLS=str(self.calls), HAVE="")
 
     def run_script(self, name, *args, **env):
         return subprocess.run(["bash", str(FILES / name), *args], env=dict(self.env, **env), capture_output=True,
                               text=True)
-
-    def applied(self):
-        path = Path(f"{self.rules}.applied")
-        return path.read_text().splitlines() if path.exists() else []
-
-    def test_firewall_adds_one_scoped_rule_then_does_nothing(self):
-        result = self.run_script("firewall.sh")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("FIREWALL_UPDATED", result.stdout)
-        self.assertEqual(self.applied(), [
-            'insert rule ip filter INPUT ip saddr { 10.40.131.29,10.40.131.81 } tcp dport 27017 '
-            'accept comment "howl2go-mongo 10.40.131.29,10.40.131.81"'])
-        self.rules.write_text(CURRENT)
-        result = self.run_script("firewall.sh")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("FIREWALL_UPDATED", result.stdout)
-
-    def test_firewall_replaces_older_rules_including_an_unlisted_one(self):
-        self.rules.write_text('... accept comment "howl2go-mongo" # handle 44\n'
-                              '... accept comment "howl2go-mongo 10.40.131.15" # handle 45\n'
-                              '... accept comment "howl2go-peers 10.40.131.29" # handle 46\n')
-        result = self.run_script("firewall.sh")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.applied()[:2], ["delete rule ip filter INPUT handle 44",
-                                              "delete rule ip filter INPUT handle 45"])
-        self.assertEqual(len(self.applied()), 3)
-
-    def test_firewall_removes_a_stale_rule_next_to_the_current_one(self):
-        self.rules.write_text(CURRENT +
-                              '... accept comment "howl2go-mongo 10.40.131.29,10.40.131.15" # handle 10\n'
-                              '... accept comment "vcl-mongo 10.40.131.15" # handle 11\n')
-        result = self.run_script("firewall.sh")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("FIREWALL_UPDATED", result.stdout)
-        self.assertEqual(self.applied(), [
-            "delete rule ip filter INPUT handle 9",
-            "delete rule ip filter INPUT handle 10",
-            'insert rule ip filter INPUT ip saddr { 10.40.131.29,10.40.131.81 } tcp dport 27017 '
-            'accept comment "howl2go-mongo 10.40.131.29,10.40.131.81"'])
-
-    def test_firewall_leaves_other_tags_that_share_the_prefix(self):
-        self.rules.write_text(CURRENT +
-                              '... accept comment "howl2go-mongodb-backup 10.40.131.15" # handle 12\n')
-        result = self.run_script("firewall.sh")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("FIREWALL_UPDATED", result.stdout)
-
-    def test_firewall_replaces_a_hand_edited_rule_that_keeps_the_comment(self):
-        for body in ("tcp dport 27017 accept", "ip saddr 0.0.0.0/0 accept",
-                     "ip saddr { 10.40.131.29, 10.40.131.81 } tcp dport { 22, 27017 } accept"):
-            with self.subTest(body=body):
-                self.rules.write_text(f'\t\t{body} comment "howl2go-mongo 10.40.131.29,10.40.131.81" # handle 9\n')
-                result = self.run_script("firewall.sh")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("FIREWALL_UPDATED", result.stdout)
-                self.assertEqual(self.applied()[0], "delete rule ip filter INPUT handle 9")
-
-    def test_firewall_matches_how_nft_prints_one_peer_and_unsorted_peers(self):
-        for peers, listed in (("10.40.128.86", "10.40.128.86"),
-                              ("10.40.10.1,10.40.9.1", "{ 10.40.9.1, 10.40.10.1 }")):
-            with self.subTest(peers=peers):
-                self.env["MONGO_PEERS"] = peers
-                self.rules.write_text(f'\t\tip saddr {listed} tcp dport 27017 accept comment "howl2go-mongo {peers}" # handle 3\n')
-                result = self.run_script("firewall.sh")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn("FIREWALL_UPDATED", result.stdout)
-
-    def test_firewall_rejects_invalid_peers(self):
-        for peers in ("", "10.40.131.29 } accept", "10.40.131.29,"):
-            with self.subTest(peers=peers):
-                self.env["MONGO_PEERS"] = peers
-                self.assertNotEqual(self.run_script("firewall.sh").returncode, 0)
-                self.assertEqual(self.applied(), [])
 
     def test_container_is_left_alone_when_it_matches(self):
         self.env["HAVE"] = 'true mongo:4.4 host ["--bind_ip","127.0.0.1,10.40.128.220"] volume:howl2go-mongo'
