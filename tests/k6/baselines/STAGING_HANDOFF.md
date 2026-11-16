@@ -68,3 +68,18 @@ Once the local metadata and private account file are populated, validate the
 plan and execute the baseline using the documented `perf:baseline` command.
 Missing monitoring or database confirmation remains a failed preflight, not
 permission to substitute guessed addresses or synthetic VCL results.
+
+## Retained acceptance
+
+The latest clean three-run acceptance is recorded in
+[the a48dd13 VCL results](results/vcl-2026-11-15-a48dd13.md):
+9,007 measured requests, zero failures/drops/restarts, and complete resource
+evidence. It uses a co-located VM generator and must remain separate from local
+fixtures and earlier hardware/application snapshots.
+
+After the prerequisite increments are integrated, the existing private settings,
+account file and metadata allow `npm run perf:baseline` to regenerate the JSON
+and Markdown report in a fresh run directory. Validate with `-- --plan` first.
+Do not reuse expired VM addresses, old deployment metadata or a shared database.
+The measurement is complete; dependency-ordered PR review and merge are still
+pending. No protected branch is updated by this handoff.
