@@ -225,6 +225,24 @@ class MongoScriptTests(unittest.TestCase):
                 self.assertNotEqual(self.run_script("backup.sh", str(self.root / "backups"), keep).returncode, 0)
                 self.assertFalse(self.calls.exists())
 
+    def test_backup_leaves_another_runs_unfinished_dump_alone(self):
+        backups = self.root / "backups"
+        backups.mkdir()
+        # A run started earlier, still writing.
+        (backups / ".partial").write_text("HALF")
+        (backups / ".partial.other1").write_text("HALF")
+        result = self.run_script("backup.sh", str(backups), "7")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((backups / ".partial").read_text(), "HALF")
+        self.assertEqual((backups / ".partial.other1").read_text(), "HALF")
+        [dump] = [n for n in self.backups() if n.endswith(".archive.gz")]
+        self.assertEqual((backups / dump).read_text(), "DUMP\n")
+
+    def test_failed_backup_leaves_no_unfinished_file(self):
+        self.env["EXEC_RC"] = "1"
+        self.assertNotEqual(self.run_script("backup.sh", str(self.root / "backups"), "7").returncode, 0)
+        self.assertEqual(self.backups(), [])
+
     def test_restore_reads_the_dump_and_refuses_a_missing_or_cut_off_one(self):
         dump = self.root / "dump.archive.gz"
         subprocess.run(["sh", "-c", f"echo data | gzip > {dump}"], check=True)

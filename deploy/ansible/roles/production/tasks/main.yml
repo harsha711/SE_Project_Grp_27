@@ -277,10 +277,12 @@
                         set -e
                         umask 077
                         config=$(mktemp)
-                        trap 'rm -f "$config"' EXIT
+                        # Its own file, so a Job created by hand during the nightly one can't rename its unfinished dump.
+                        partial=$(mktemp /backup/.partial.XXXXXX)
+                        trap 'rm -f "$config" "$partial"' EXIT
                         printf 'uri: "%s"\n' "$MONGODB_URI" > "$config"
-                        mongodump --quiet --config "$config" --archive=/backup/.partial --gzip
-                        mv /backup/.partial "/backup/howl2go-$(date -u +%Y%m%dT%H%M%SZ).archive.gz"
+                        mongodump --quiet --config "$config" --archive="$partial" --gzip
+                        mv "$partial" "/backup/howl2go-$(date -u +%Y%m%dT%H%M%SZ).archive.gz"
                         find /backup -maxdepth 1 -name 'howl2go-*.archive.gz' | sort -r | tail -n +8 | xargs -r rm -f --
                     volumeMounts:
                       - {name: backup, mountPath: /backup}
