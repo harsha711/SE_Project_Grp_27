@@ -258,5 +258,20 @@ class DeadlineTests(unittest.TestCase):
             self.assertIn("--request-timeout=1.000000s", run.call_args.args[0])
 
 
+class ComponentTests(unittest.TestCase):
+    def test_frontend_library_selection_preserves_backend_defaults_and_global_labels(self):
+        values=json.loads(json.dumps(inventory()).replace('backend','frontend').replace('4000','3000'))
+        original=dict(planner.LABELS)
+        self.assertEqual(planner.build_plan('fixture',values,component='frontend')['service']['port'],3000)
+        self.assertEqual(planner.LABELS,original)
+        self.assertEqual(planner.build_plan('fixture',inventory())['service']['port'],4000)
+        with self.assertRaises(planner.PlanError):planner.build_plan('fixture',values)
+
+    def test_unknown_component_is_rejected_before_inventory_collection(self):
+        with patch.object(planner.subprocess,'run') as run:
+            with self.assertRaises(planner.PlanError):planner.collect('fixture',component='production')
+            run.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

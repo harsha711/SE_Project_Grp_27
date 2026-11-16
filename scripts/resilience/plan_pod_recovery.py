@@ -38,23 +38,26 @@ def controller(obj, kind, uid):
     return len(owners) == 1 and owners[0].get("kind") == kind and owners[0].get("uid") == uid
 
 
-def backend_container(spec):
+def app_container(spec, component):
     containers = spec["containers"]
-    require(len(containers) == 1 and containers[0]["name"] == "backend",
-            "Expected exactly one backend container")
+    require(len(containers) == 1 and containers[0]["name"] == component,
+            "Expected exactly one application container")
     return containers[0]
 
 
-def build_plan(context, objects):
+def build_plan(context, objects, *, component="backend"):
     """Validate a collected snapshot without retaining environment or Secret data."""
     context_name(context)
     try:
-        return _build_plan(context, objects)
+        require(component in ("backend", "frontend"), "Unsupported application component")
+        return _build_plan(context, objects, component)
     except (KeyError, TypeError, AttributeError, IndexError) as error:
         raise PlanError("Incomplete or malformed Kubernetes inventory") from error
 
 
-def _build_plan(context, objects):
+def _build_plan(context, objects, component):
+    labels = {**LABELS, "app.kubernetes.io/component": component}
+    port = 4000 if component == "backend" else 3000
     require(isinstance(objects, list), "Inventory must be a resource list")
     groups = {kind: [] for kind in ("Deployment", "Service", "ReplicaSet", "Pod", "EndpointSlice")}
     for obj in objects:
@@ -65,10 +68,10 @@ def _build_plan(context, objects):
                     for key in ("name", "uid", "resourceVersion")), "Missing resource identity")
         groups[obj["kind"]].append(obj)
     require(len(groups["Deployment"]) == len(groups["Service"]) == 1,
-            "Expected one backend Deployment and Service")
+            "Expected one application Deployment and Service")
     deployment, service = groups["Deployment"][0], groups["Service"][0]
-    require(deployment["metadata"]["name"] == service["metadata"]["name"] == "backend",
-            "Only the staging backend is supported")
+    require(deployment["metadata"]["name"] == service["metadata"]["name"] == component,
+            "Only the selected staging component is supported")
     spec, status = deployment["spec"], deployment["status"]
     generation = deployment["metadata"]["generation"]
     require(type(generation) is int and generation > 0 and status["observedGeneration"] == generation,
@@ -76,7 +79,7 @@ def _build_plan(context, objects):
     require(spec["replicas"] == 2 and all(status.get(key) == 2 for key in
             ("replicas", "updatedReplicas", "readyReplicas", "availableReplicas")) and
             status.get("unavailableReplicas", 0) == 0, "Require a complete two-replica rollout")
-    require(spec["selector"] == {"matchLabels": LABELS} and service["spec"]["selector"] == LABELS,
+    require(spec["selector"] == {"matchLabels": labels} and service["spec"]["selector"] == labels,
             "Unexpected Deployment or Service selector")
     require(service["spec"].get("type", "ClusterIP") == "ClusterIP" and
             service["spec"].get("publishNotReadyAddresses", False) is False,
@@ -87,37 +90,37 @@ def _build_plan(context, objects):
     except ValueError as error:
         raise PlanError("Service must have an assigned ClusterIP") from error
     ports = service["spec"]["ports"]
-    require(len(ports) == 1 and ports[0]["port"] == 4000 and
+    require(len(ports) == 1 and ports[0]["port"] == port and
             ports[0]["targetPort"] == "http" and ports[0].get("protocol", "TCP") == "TCP",
-            "Unexpected backend Service port")
+            "Unexpected application Service port")
     template = spec["template"]
-    expected = backend_container(template["spec"])
+    expected = app_container(template["spec"], component)
     version = template["metadata"]["labels"]["version"]
-    require(isinstance(version, str) and version, "Backend version label is required")
-    require(any(p.get("name") == "http" and p.get("containerPort") == 4000
-                for p in expected["ports"]), "Unexpected backend container port")
+    require(isinstance(version, str) and version, "Application version label is required")
+    require(any(p.get("name") == "http" and p.get("containerPort") == port
+                for p in expected["ports"]), "Unexpected application container port")
     replicasets = {rs["metadata"]["uid"]: rs for rs in groups["ReplicaSet"]}
-    require(len(groups["Pod"]) == 2, "Require exactly two backend pods")
+    require(len(groups["Pod"]) == 2, "Require exactly two application pods")
     pods, owners, pod_ips = [], set(), {}
     for pod in groups["Pod"]:
         meta, pod_status = pod["metadata"], pod["status"]
-        require(all(meta["labels"].get(key) == value for key, value in LABELS.items()) and
-                meta["labels"].get("version") == version, "Pod labels do not match the backend")
+        require(all(meta["labels"].get(key) == value for key, value in labels.items()) and
+                meta["labels"].get("version") == version, "Pod labels do not match the selected application")
         owner = next((rs for uid, rs in replicasets.items() if controller(pod, "ReplicaSet", uid)), None)
         require(owner is not None and controller(owner, "Deployment", deployment["metadata"]["uid"]),
-                "Pod ownership does not resolve to the backend Deployment")
+                "Pod ownership does not resolve to the selected application Deployment")
         owners.add(owner["metadata"]["uid"])
         require(pod_status["phase"] == "Running" and any(
             c.get("type") == "Ready" and c.get("status") == "True" for c in pod_status["conditions"]),
-            "Backend pod is not ready")
-        container = backend_container(pod["spec"])
+            "Application pod is not ready")
+        container = app_container(pod["spec"], component)
         require(container["image"] == expected["image"] and
                 container.get("resources", {}) == expected.get("resources", {}),
-                "Backend image or resources differ from the Deployment template")
+                "Application image or resources differ from the Deployment template")
         states = pod_status["containerStatuses"]
-        require(len(states) == 1 and states[0]["name"] == "backend" and
+        require(len(states) == 1 and states[0]["name"] == component and
                 states[0].get("ready") is True and isinstance(states[0]["state"].get("running"), dict),
-                "Backend container is not running and ready")
+                "Application container is not running and ready")
         state = states[0]
         require(isinstance(state.get("imageID"), str) and state["imageID"] and
                 type(state.get("restartCount")) is int and state["restartCount"] >= 0,
@@ -128,19 +131,19 @@ def _build_plan(context, objects):
                      "restarts": state["restartCount"], "node": pod["spec"]["nodeName"]})
     require(len(owners) == 1 and len(pod_ips) == len({p["name"] for p in pods}) == 2 and
             len({p["image_id"] for p in pods}) == 1,
-            "Backend pods must have distinct UIDs and the same ReplicaSet and image ID")
+            "Application pods must have distinct UIDs and the same ReplicaSet and image ID")
     endpoints = set()
     for endpoint_slice in groups["EndpointSlice"]:
-        require(endpoint_slice["metadata"]["labels"].get("kubernetes.io/service-name") == "backend" and
+        require(endpoint_slice["metadata"]["labels"].get("kubernetes.io/service-name") == component and
                 controller(endpoint_slice, "Service", service["metadata"]["uid"]),
-                "EndpointSlice does not belong to the backend Service")
-        require(any(p.get("port") == 4000 and p.get("protocol", "TCP") == "TCP"
+                "EndpointSlice does not belong to the selected application Service")
+        require(any(p.get("port") == port and p.get("protocol", "TCP") == "TCP"
                     for p in endpoint_slice["ports"]), "Unexpected endpoint port")
         for endpoint in endpoint_slice["endpoints"]:
             ref, conditions = endpoint["targetRef"], endpoint["conditions"]
             require(ref["kind"] == "Pod" and ref["namespace"] == "staging" and
                     ref["uid"] in pod_ips and conditions.get("ready") is True and
-                    conditions.get("terminating", False) is False, "Stale or unready backend endpoint")
+                    conditions.get("terminating", False) is False, "Stale or unready application endpoint")
             require(bool(endpoint["addresses"]) and set(endpoint["addresses"]) <= pod_ips[ref["uid"]],
                     "Endpoint addresses do not match their pod")
             endpoints.add(ref["uid"])
@@ -148,9 +151,9 @@ def _build_plan(context, objects):
     pods.sort(key=lambda pod: pod["name"])
     plan = {"schema_version": 1, "context": context, "namespace": "staging",
             "execution_allowed": False, "scope": "target-inventory-only",
-            "deployment": {"name": "backend", "uid": deployment["metadata"]["uid"],
+            "deployment": {"name": component, "uid": deployment["metadata"]["uid"],
                            "generation": generation, "resource_version": deployment["metadata"]["resourceVersion"]},
-            "service": {"name": "backend", "uid": service["metadata"]["uid"], "port": 4000},
+            "service": {"name": component, "uid": service["metadata"]["uid"], "port": port},
             "image": expected["image"], "version": version, "pods": pods,
             "target": {"name": pods[0]["name"], "uid": pods[0]["uid"]},
             "not_checked": ["database identity", "API health", "baseline compatibility",
@@ -159,11 +162,13 @@ def _build_plan(context, objects):
     return plan
 
 
-def collect(context, *, deadline=None, clock=time.monotonic):
+def collect(context, *, deadline=None, clock=time.monotonic, component="backend"):
     context_name(context)
-    queries = [("deployment/backend", "service/backend"),
-               ("replicasets,pods", "-l", SELECTOR),
-               ("endpointslices", "-l", "kubernetes.io/service-name=backend")]
+    require(component in ("backend", "frontend"), "Unsupported application component")
+    selector = ",".join(f"{key}={value}" for key, value in {**LABELS, "app.kubernetes.io/component": component}.items())
+    queries = [(f"deployment/{component}", f"service/{component}"),
+               ("replicasets,pods", "-l", selector),
+               ("endpointslices", "-l", f"kubernetes.io/service-name={component}")]
     objects = []
     for query in queries:
         remaining = float("inf") if deadline is None else deadline - clock()

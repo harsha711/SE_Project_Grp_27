@@ -49,3 +49,8 @@ python3 -m unittest discover -s scripts/resilience/tests -v
 The tests use synthetic inventory and a local kubectl fixture; they are not
 evidence of a live recovery experiment. The self-hosted resilience CI workflow
 runs these checks without cluster access or package downloads.
+
+The library accepts explicit `backend` or `frontend` component selection for
+consumers that need the corresponding two-replica Service/owner checks. Selectors
+are local to each call; unknown components are refused. The CLI remains backend
+planning only, read-only, and fixed to `staging`.
