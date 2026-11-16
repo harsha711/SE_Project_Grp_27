@@ -17,7 +17,11 @@ This uses the staging files merged in PR #42. The playbook checks for the commit
 
 The role pins K3s to `v1.37.2+k3s1`. The release's installer verifies the downloaded binary against the release checksums. A different existing K3s version is rejected instead of upgraded. See [K3s configuration](https://docs.k3s.io/installation/configuration).
 
-VCL's native nftables rules cannot be parsed by the iptables backend used by K3s. The role selects host legacy iptables, as described in [K3s known issues](https://docs.k3s.io/known-issues), and preserves the existing VCL nftables rules. It adds four native rules: API/kubelet access on ports 6443/10250 from `cni0` pods in `10.42.0.0/16`, forwarding to/from that pod bridge, and ports 6443/tcp, 10250/tcp and 8472/udp (flannel VXLAN) from the cluster nodes' private IPs. The node list is stored in `/etc/howl2go/k3s-peers` and in the rule's comment, so a changed list replaces the old rule. A startup service restores these scoped rules after reboot. It does not open external ports. Review and authorize these persistent firewall changes before running the playbook.
+VCL's native nftables rules cannot be parsed by the iptables backend used by K3s. The role selects host legacy iptables, as described in [K3s known issues](https://docs.k3s.io/known-issues), and preserves the existing VCL nftables rules. It adds four native rules: API/kubelet access on ports 6443/10250 from `cni0` pods in `10.42.0.0/16`, forwarding to/from that pod bridge, and ports 6443/tcp, 10250/tcp and 8472/udp (flannel VXLAN) from the cluster nodes' private IPs. The node list is stored in `/etc/howl2go/k3s-peers` and in the rule's comment. A startup service restores these scoped rules after reboot.
+
+The cluster nodes and the `db` host share one script, `files/firewall.sh`. Each rule is found by its comment and compared in full with the rule the run wants. If it differs, or if more than one rule carries the comment, every rule with that comment is replaced in one nftables transaction. A changed node list, a rule left by an earlier run and a rule edited by hand are all repaired by the next run. Rules with other comments are never touched.
+
+The node list is every cluster node in the inventory, not only the hosts in the run. With `--limit`, the run reads the addresses of the nodes it leaves out, so their access stays in every rule; if one of them can't be reached, the run stops before changing anything. A `--limit` run that includes the `db` host has to include at least one cluster node. It does not open external ports. Review and authorize these persistent firewall changes before running the playbook.
 
 ## Provision a new reservation
 
@@ -134,8 +138,7 @@ The staging deploy task uses `no_log` to protect the optional key. Inspect pod l
 ANSIBLE_LOCAL_TEMP=/tmp/howl2go-ansible-local \
   ansible-playbook -i localhost, deploy/ansible/site.yml --syntax-check
 bash -n deploy/ansible/files/images.sh
-bash -n deploy/ansible/roles/k3s/files/firewall.sh
-bash -n deploy/ansible/roles/mongo/files/firewall.sh
+bash -n deploy/ansible/files/firewall.sh
 bash -n deploy/ansible/roles/mongo/files/mongo.sh
 python3 -m unittest discover -s deploy/ansible/tests -v
 ```
