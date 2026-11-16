@@ -1,0 +1,22 @@
+---
+# Run from a play's rescue. The production play releases the lock itself; an earlier play that fails stops the run
+# before it gets there, so it releases the lock here instead of leaving it held until it expires.
+# The server holds the lock and the revision, also when this runs on another host.
+- name: Release the production lock this run took
+  vars:
+    lock_server: "{{ groups['server'][0] if 'server' in groups else groups['all'][0] }}"
+  when: hostvars[lock_server].production_lock_taken.rc | default(1) == 0
+  ansible.builtin.command:
+    argv: [bash, "/opt/howl2go/{{ hostvars[lock_server].source_revision.stdout }}/scripts/release/lock.sh", release, production]
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+    PATH: "/usr/local/bin:/usr/bin:/bin"
+    LOCK_HOLDER: "{{ hostvars[lock_server].production_lock_holder }}"
+  delegate_to: "{{ lock_server }}"
+  run_once: true
+  changed_when: false
+
+- name: Stop the run
+  ansible.builtin.fail:
+    # Hosts stopped because another host failed have no failed task of their own.
+    msg: "{{ ansible_failed_task.name | default('A task on another host') }} failed; its error is above."

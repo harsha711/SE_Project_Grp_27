@@ -41,7 +41,7 @@ If the new version misbehaves after the switch:
 
 ## One change at a time
 
-Only one run may change production at a time. `setup-production.sh`, `deploy-candidate.sh`, `slo-gate.sh`, `switch-slot.sh`, `rollback.sh` and the Ansible playbook's production play all take the same lock first: a Lease named `production-change` in the namespace. Whoever arrives second fails straight away, names the holder and changes nothing. Without this, a playbook run that restarts the backend while a candidate is under the gate would be measured as the release.
+Only one run may change production at a time. `setup-production.sh`, `deploy-candidate.sh`, `slo-gate.sh`, `switch-slot.sh`, `rollback.sh` and the Ansible playbook all take the same lock first: a Lease named `production-change` in the namespace. Whoever arrives second fails straight away, names the holder and changes nothing. Without this, a playbook run that restarts the backend while a candidate is under the gate would be measured as the release.
 
 - **A script run on its own** holds the lock until it exits, also when it fails.
 - **A whole release** should hold it from the first step to the last, so nothing slips in between the traffic and the gate. Set the same `LOCK_HOLDER` for every step, and make it name this run, not only the version: a second run with the same holder would get in too.
@@ -56,6 +56,7 @@ Only one run may change production at a time. `setup-production.sh`, `deploy-can
 
       kubectl delete lease production-change -n production
 
+- **Nothing renews the lock while a step runs.** Each script and each `lock.sh acquire` under the same `LOCK_HOLDER` renews it for another 30 minutes, so a run is safe as long as no single step takes that long; a playbook run takes about 6 to 17 minutes in all. A process that is stopped for longer, for example a suspended laptop, can resume after another run has taken the lock over, and nothing stops it.
 - **Releasing checks the version it read**, so a lock that expired and was taken over in the meantime stays with its new holder.
 
 ## Release images

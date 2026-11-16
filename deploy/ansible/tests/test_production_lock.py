@@ -141,19 +141,33 @@ class ProductionLockTests(unittest.TestCase):
 
 
 class PlaybookLockHolderTests(unittest.TestCase):
-    def test_each_playbook_run_takes_and_releases_the_lock_under_its_own_name(self):
+    def setUp(self):
         import yaml
-        site = yaml.safe_load((RELEASE.parents[1] / "deploy/ansible/site.yml").read_text())
-        play = next(p for p in site if p["name"] == "Deploy production against the database host")
-        names = [t["name"] for t in play["tasks"]]
-        self.assertLess(names.index("Name this run's lock holder"), names.index("Take the production lock"))
-        holder = play["tasks"][names.index("Name this run's lock holder")]["ansible.builtin.set_fact"]["production_lock_holder"]
+        self.site = yaml.safe_load((RELEASE.parents[1] / "deploy/ansible/site.yml").read_text())
+
+    def play(self, name):
+        return next(p for p in self.site if p["name"] == name)
+
+    def test_the_lock_is_taken_before_the_first_change_under_this_runs_own_name(self):
+        block = self.play("Provision VCL staging")["tasks"][0]
+        names = [t["name"] for t in block["block"]]
+        self.assertLess(names.index("Name this run's lock holder"), names.index("Take the production lock before changing any host"))
+        self.assertLess(names.index("Take the production lock before changing any host"), names.index("Install the K3s platform"))
+        holder = block["block"][names.index("Name this run's lock holder")]["ansible.builtin.set_fact"]["production_lock_holder"]
         # A commit alone would let two runs of it share the lock.
         self.assertIn("now(", holder)
         self.assertIn("random", holder)
-        take = play["tasks"][names.index("Take the production lock")]
-        release = play["tasks"][names.index("Deploy production under the lock")]["always"][0]
-        for task in (take, release):
+        take = block["block"][names.index("Take the production lock before changing any host")]
+        self.assertEqual(take["environment"]["LOCK_HOLDER"], "{{ production_lock_holder }}")
+
+    def test_every_play_releases_the_lock_when_it_fails(self):
+        for name in ("Provision VCL staging", "Provision the production database host"):
+            with self.subTest(play=name):
+                [block] = self.play(name)["tasks"]
+                self.assertEqual(block["rescue"][0]["ansible.builtin.include_tasks"], "tasks/release-lock-after-failure.yml")
+        [block] = self.play("Deploy production against the database host")["tasks"]
+        self.assertEqual(block["block"][0]["name"], "Take the production lock")
+        for task in (block["block"][0], block["always"][0]):
             self.assertEqual(task["environment"]["LOCK_HOLDER"], "{{ production_lock_holder }}")
 
 
