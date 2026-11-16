@@ -358,3 +358,18 @@ The server, agent and `db` reservations from the runs above. The runs used a thr
 - A repeat run reported `changed=0` on all three hosts, so the user and its password are left alone once they match.
 
 Not tested on VCL: a changed or lost password file, and a blank `db` host. The role tests cover the first.
+
+### VCL results, 2026-11-16, lost, edited and hand-changed credentials
+
+Four new reservations: server, agent, `db` and a spare. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#173 to #177), so the recap counts cover all of them. The first round used that commit before the fixes added the same day. During the second round VCL re-provisioned the server reservation as a blank VM and the agent became unreachable, so the cluster was rebuilt from blank VMs (the server and two new agents) against the existing `db` host, on the commit with all the fixes.
+
+First round:
+
+- **Lost `app.env`:** the run generated a new password and updated the user and `MONGODB_URI`. All four backend pods were replaced and readiness answered 200. The old password was refused and the new one accepted.
+- **Edited root `mongo.env`:** the run stopped at "Require MongoDB to accept the root credentials" with recovery instructions, the production play never started, and production was unchanged. With the original file back, the next run reported `changed=0`.
+- **Blank `db` host:** both the first build and the move to a new reservation set the user up from scratch.
+
+Second round, with the password and role check:
+
+- **Password and role changed by hand:** as root on the `db` host, the user's password was set to a random value and a `read` role on `admin` was added. The password in `app.env` was refused, and a restarted backend slot couldn't become ready while its old pods kept serving. The next run reported `changed=1`, from the user task only, with no password in its output. Afterwards the password in `app.env` worked, the only role was `readWrite` on `howl2go`, the backend slot became ready, and the next run reported `changed=0`.
+- **Server lost:** the credentials live on the `db` host, so the rebuild recreated `backend-secrets` from them. The existing password kept working, and nothing changed on the user.
