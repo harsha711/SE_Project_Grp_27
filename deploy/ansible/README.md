@@ -347,3 +347,15 @@ Revision `be8b0f2` ran against the two reservations from the "production on a co
 | Same revision, repeated | 68.85 s | `changed=0` on both, `failed=0` | Staging stayed on the commit; idempotency confirmed |
 
 Production kept `debd4e5` on green and `79edd26` on blue, and a cart created earlier still resolved.
+
+### VCL results, 2026-11-15, existing slots and Traefik brought to the repository's settings
+
+The server, agent and `db` reservations from the runs above. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#131 to #136), so the recap counts cover all of them. The cluster had been built before replicas were spread across nodes: each production slot had 1 replica, Traefik had 1, and the backend was live on green and the frontend on blue.
+
+| Run | Elapsed | Recap (server / agent / db) | Interpretation |
+| --- | --- | --- | --- |
+| First run on the old cluster | 760.26 s | `changed=14` / `changed=6` / `changed=9`, all `failed=0` | All four slots went to 2 replicas on different nodes and Traefik to 2 replicas. Each slot kept its image and `version` label, and both Services kept their live slot |
+| Repeated | 250.92 s | `changed=0` on all three, `failed=0` | Idempotency confirmed |
+| After `kubectl scale deployment backend-blue --replicas=1` and deleting the `traefik` HelmChartConfig | 242.83 s, then 154.92 s | Traefik task `changed`, then the production setup task `changed` | The Traefik config was back after the first run. That run was stopped before production on purpose (a held production lock, #133); the next one returned `backend-blue` to 2 replicas |
+
+Not tested on VCL: a slot whose `imagePullSecrets` or tolerations had been edited. The script tests cover them.
