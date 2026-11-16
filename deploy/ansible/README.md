@@ -6,7 +6,11 @@ This uses the staging files merged in PR #42. The playbook checks for the commit
 
 ## Prerequisites
 
-- On the controller: Git, Python 3 and `ansible-core` 2.17 or newer. No Ansible collections are needed.
+- On the controller: Git, [uv](https://docs.astral.sh/uv/), and the pinned `ansible-core` 2.17.14 on Python 3.13. No Ansible collections are needed. Install it with:
+
+  ```sh
+  uv tool install --python 3.13 ansible-core --with-requirements deploy/ansible/requirements.txt
+  ```
 - On VCL: a fresh Ubuntu 24.04 amd64 reservation with Python 3, SSH access and sudo. Allow at least 2 CPUs, 4 GB RAM and 20 GB free disk; more memory helps the frontend image build.
 - The controller must reach SSH on the VM, using the campus network or VPN when needed. The VM needs outbound access to Ubuntu packages, GitHub, Docker Hub and npm. Allow inbound port 80 from the machine viewing staging. The Kubernetes API and admin kubeconfig do not need to be exposed.
 - Commit the source you want to deploy. `git archive HEAD` transfers only committed application, CSV and staging files, so the VM needs no GitHub credentials. Uncommitted edits and local `.env` files are not transferred.
@@ -82,7 +86,7 @@ Then pass `-i <inventory-file>` instead of the inline host. Exactly one host goe
 
 If you replace an agent reservation, the old node stays in the cluster as NotReady. The playbook waits only for the nodes in the inventory, so the run still passes, but delete the old node with `sudo k3s kubectl delete node <old-node-name>` on the server so pods still bound to it are cleaned up instead of waiting out the eviction timeout.
 
-Every node builds and imports the `:dev` images itself, since there is no registry, so pods can run on any node. The deploy and checks run on the server. A failure on any node stops the run on all of them before the deployed revision is recorded.
+Every node builds and imports the images itself, tagged only with the deployed commit, since there is no registry, so pods can run on any node. The deploy and checks run on the server. A failure on any node stops the run on all of them before the deployed revision is recorded.
 
 ## Production with a database host
 
@@ -106,7 +110,7 @@ After the cluster play, two more plays run:
 
 MongoDB uses host networking rather than a published port. Docker accepts a published port in its own forwarding rules before the INPUT chain is checked, so a port published that way is reachable from any VCL address even with a scoped INPUT rule. With host networking, the scoped rule and VCL's final reject are what decide.
 
-Without a `db` group these plays do nothing. Images are built and imported on each node, not pulled from a registry, so a node that joins after production's first deploy doesn't have that commit's image and can't run its slots until they are released from a registry (#80).
+Without a `db` group these plays do nothing. Images are built and imported on each node, not pulled from a registry, so a node that joins after production's first deploy doesn't have that commit's image and can't run its slots until they are released from a registry (#80). Because each slot's two replicas must run on different nodes, the replica placed on that node stays in `ImagePullBackOff`: a restart or rollout of the slot times out, and the release SLO gate fails on its missing-pod check. Until the first release from the registry, copy the image to the new node (`docker save` on an old node, `k3s ctr images import` on the new one), or provision every node before production's first deploy.
 
 ### Backups
 
@@ -138,7 +142,7 @@ ssh "$VCL_USER@<server-vm-ip>" "rm ~/$dump"
 
 Run the same command with the same commit and VM, saving the output to `/tmp/howl2go-provision-second.log`. Compare the recap and record the two `real` times. The second run should report `changed=0` and `failed=0`; do not call it idempotent until the actual VM output confirms this. Temporary controller archive creation/removal and read-only checks do not count as target changes.
 
-Images are rebuilt when the deployed commit changes. After import, the application pods restart so the existing `:dev` tags take effect. The successful revision is written to `/opt/howl2go/deployed-revision` only after the application checks pass. After manually resetting Docker or K3s's image store, remove that marker before rerunning. Check mode is unsupported because it cannot validate a cluster that has not been provisioned.
+Images are rebuilt when the deployed commit changes. `deploy.sh` runs with `IMAGE_TAG` set to that commit, so staging rolls to the new images, and a rerun of the same commit leaves the pods alone. The run fails if either staging Deployment names any other image. The successful revision is written to `/opt/howl2go/deployed-revision` only after the application checks pass. After manually resetting Docker or K3s's image store, remove that marker before rerunning. Check mode is unsupported because it cannot validate a cluster that has not been provisioned.
 
 The kubeconfig remains root-readable on the VM. To inspect a failure:
 
@@ -274,6 +278,25 @@ Checked after the first run:
 
 Not tested: a connection from a VCL address outside the node list, since no such host was available, and a run against a blank `db` reservation.
 
+### VCL results, 2026-11-12, replicas spread across nodes
+
+The same three reservations ran revision `d660b8b`. Traefik runs 2 replicas, the frontend, backend and each production slot run 2 replicas required on different nodes, and pods on a lost node are replaced after 30 s. The playbook created the Traefik change and updated staging. The four production slot Deployments were then applied by hand with `kubectl apply`, since `setup-production.sh` leaves existing slots alone; their image and version label matched the running pods.
+
+Before the test, every component had one replica on each node. One production frontend request returned 504 straight after the production rollout; the next ten returned 200.
+
+**Losing the agent node, repeated.** K3s was stopped on the agent with `k3s-killall.sh` while a probe on the server checked the staging and production frontends through ingress and both backends' readiness through their Services, about once a second. Each failed request is a 2 s timeout.
+
+| | Failed after the kill | Failures between | Before #90 |
+| --- | --- | --- | --- |
+| Staging frontend | 8 of 410 | 7 s and 53 s | down until 372 s |
+| Production frontend | 6 of 410 | 7 s and 50 s | down until 353 s |
+| Production backend | 3 of 410 | 20 s and 50 s | down until 351 s |
+| Staging backend | 409 of 410 | throughout | down throughout |
+
+The remaining failures fall inside the window before the agent was marked NotReady, when the Services still sent some requests to its pods. Replacement pods started on the server after the 30 s toleration. The staging backend stays down because staging's MongoDB volume is on the agent; production uses the database host.
+
+After the agent was restarted it became Ready and the staging backend recovered, but every application and Traefik pod stayed on the server. Kubernetes does not move running pods back, so the cluster has no spread again until pods are recreated, for example by the next rollout. Losing the server, the only control-plane node, was not tested.
+
 ### VCL results, 2026-11-13, joining and losing an agent
 
 Revision `a3c0270` ran against a server provisioned earlier that day and a second Ubuntu 24.04.5 reservation joining as an agent.
@@ -341,3 +364,14 @@ The production reservations above plus one Ubuntu 24.04.5 agent reservation, so 
 Production's Secret, slots and menu item IDs were unchanged throughout, and the cart resolved to the same item after every run.
 
 Not tested on VCL: a database container whose data is outside the `howl2go-mongo` volume, since that would mean replacing the live database. The script tests cover it.
+
+### VCL results, 2026-11-14, staging on the commit tag without `:dev`
+
+Revision `be8b0f2` ran against the two reservations from the "production on a commit tag" runs above. Before it, staging ran `:dev` images built from a throwaway test commit (#94 merged with the menu import branch), live production green ran `debd4e5` and idle blue ran `79edd26`.
+
+| Run | Elapsed | Recap (db / server) | Interpretation |
+| --- | --- | --- | --- |
+| New revision | 274.33 s | `changed=0` / `changed=6`, both `failed=0` | Images built and imported under `be8b0f2` only; staging's backend and frontend rolled to `howl2go-*:be8b0f2…` with a matching `version` label |
+| Same revision, repeated | 68.85 s | `changed=0` on both, `failed=0` | Staging stayed on the commit; idempotency confirmed |
+
+Production kept `debd4e5` on green and `79edd26` on blue, and a cart created earlier still resolved.
