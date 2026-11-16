@@ -14,7 +14,10 @@
     k3s_is_server: "{{ inventory_hostname == k3s_server_host }}"
     k3s_node_ip: "{{ hostvars[inventory_hostname]['ansible_' + k3s_node_iface].ipv4.address | default('') }}"
     k3s_server_ip: "{{ hostvars[k3s_server_host]['ansible_' + k3s_node_iface].ipv4.address }}"
-    k3s_peers: "{{ ansible_play_hosts_all | map('extract', hostvars, ['ansible_' + k3s_node_iface, 'ipv4', 'address']) | join(',') }}"
+    # Every cluster node in the inventory, not only the hosts in this run: a --limit run must not drop the others
+    # from the firewall rules. Sorted, so the rule and its config file don't change between runs.
+    k3s_nodes: "{{ groups['all'] | difference(groups['db'] | default([])) }}"
+    k3s_peers: "{{ k3s_nodes | map('extract', hostvars, ['ansible_' + k3s_node_iface, 'ipv4', 'address']) | sort | join(',') }}"
   pre_tasks:
     - name: Validate the target before changing it
       ansible.builtin.assert:
