@@ -347,3 +347,14 @@ Revision `be8b0f2` ran against the two reservations from the "production on a co
 | Same revision, repeated | 68.85 s | `changed=0` on both, `failed=0` | Staging stayed on the commit; idempotency confirmed |
 
 Production kept `debd4e5` on green and `79edd26` on blue, and a cart created earlier still resolved.
+
+### VCL results, 2026-11-15, the limited database user
+
+The server, agent and `db` reservations from the runs above. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#131 to #136), so the recap counts cover all of them. The cluster had been built before replicas were spread across nodes: each production slot had 1 replica, Traefik had 1, and the backend was live on green and the frontend on blue.
+
+- **First run:** the `howl2go_app` user was created with only `readWrite` on `howl2go`, its password in a root-only file on the `db` host. `MONGODB_URI` in `backend-secrets` changed from the root login to `howl2go_app`, and both backend slots restarted once and became ready.
+- **Afterwards:** the backend's readiness check answered 200, the playbook's menu count, which now logs in as this user, passed, and a dump taken through `MONGODB_URI` completed.
+- **What the login can do:** from a backend pod, with its own `MONGODB_URI`, counting the menu worked, and dropping another database, writing to another database, creating a user and listing users were each refused as `Unauthorized`.
+- A repeat run reported `changed=0` on all three hosts, so the user and its password are left alone once they match.
+
+Not tested on VCL: a changed or lost password file, and a blank `db` host. The role tests cover the first.
