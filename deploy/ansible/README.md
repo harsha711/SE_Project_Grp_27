@@ -110,7 +110,7 @@ Add a third reservation in a `db` group. It stays out of the cluster:
 After the cluster play, two more plays run:
 
 - **On the `db` host:** Docker runs `mongo:4.4` with authentication, listening only on the private IP and localhost. The root password is generated once into `/opt/howl2go-db/mongo.env` (root-only) and kept on later runs. Each run logs in with it before production is touched; if the file was lost or edited, the run stops there, because the data volume keeps the original password, which is still in the production `MONGODB_URI`. One nftables rule, tagged `howl2go-mongo` with the node list, lets only the cluster nodes reach port 27017, and a startup service restores it after reboot. Only rules with that tag are replaced; an untagged rule for 27017 added by hand stays until you delete it.
-- **On the server:** before anything changes, the run stops if an existing production slot runs a tag that moves between builds (`:dev`, `:latest` or no tag), naming them. Delete the idle ones and rerun to recreate them on this commit; for a live one, release a fixed tag to the idle slot and switch first. `backend-secrets` is created in `production` once, with the database URI and generated JWT and session secrets, sent through stdin so no value appears in process arguments or logs. If the database host's address changes, only `MONGODB_URI` is updated. Each backend slot records the Secret version it was started with and restarts whenever the Secret has changed since: after this run's update, on the rerun after a run that updated it and then failed, or after a hand edit. The first run that records the version restarts both backend slots once. `scripts/release/setup-production.sh` creates any missing slots, Services and ingress, with new slots on this commit's image tag. Existing slots keep their image, so a restart re-runs the same code; production changes version only through a release. The menu is seeded with the staging seed Job only while production has no menu items, running the live backend slot's image. The run then checks backend readiness through the live `backend` Service and the frontend through the catch-all ingress.
+- **On the server:** before anything changes, the run stops if an existing production slot runs a tag that moves between builds (`:dev`, `:latest` or no tag), naming them. Delete the idle ones and rerun to recreate them on this commit; for a live one, release a fixed tag to the idle slot and switch first. `backend-secrets` is created in `production` once, with the database URI and generated JWT and session secrets, sent through stdin so no value appears in process arguments or logs. If the database host's address changes, only `MONGODB_URI` is updated. Each backend slot records the Secret version it was started with and restarts whenever the Secret has changed since: after this run's update, on the rerun after a run that updated it and then failed, or after a hand edit. The first run that records the version restarts both backend slots once. `scripts/release/setup-production.sh` creates any missing slots, Services and ingress, with new slots on this commit's image tag. Existing slots keep their image, so a restart re-runs the same code; production changes version only through a release. Their replicas, pull secret, tolerations and node spread are brought to the current manifests, so a production built by an older commit ends up with the same shape as a new one. The menu is seeded with the staging seed Job only while production has no menu items, running the live backend slot's image. The run then checks backend readiness through the live `backend` Service and the frontend through the catch-all ingress.
 
 MongoDB uses host networking rather than a published port. Docker accepts a published port in its own forwarding rules before the INPUT chain is checked, so a port published that way is reachable from any VCL address even with a scoped INPUT rule. With host networking, the scoped rule and VCL's final reject are what decide.
 
@@ -350,6 +350,35 @@ Revision `be8b0f2` ran against the two reservations from the "production on a co
 | Same revision, repeated | 68.85 s | `changed=0` on both, `failed=0` | Staging stayed on the commit; idempotency confirmed |
 
 Production kept `debd4e5` on green and `79edd26` on blue, and a cart created earlier still resolved.
+
+### VCL results, 2026-11-15, existing slots and Traefik brought to the repository's settings
+
+The server, agent and `db` reservations from the runs above. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#131 to #136), so the recap counts cover all of them. The cluster had been built before replicas were spread across nodes: each production slot had 1 replica, Traefik had 1, and the backend was live on green and the frontend on blue.
+
+| Run | Elapsed | Recap (server / agent / db) | Interpretation |
+| --- | --- | --- | --- |
+| First run on the old cluster | 760.26 s | `changed=14` / `changed=6` / `changed=9`, all `failed=0` | All four slots went to 2 replicas on different nodes and Traefik to 2 replicas. Each slot kept its image and `version` label, and both Services kept their live slot |
+| Repeated | 250.92 s | `changed=0` on all three, `failed=0` | Idempotency confirmed |
+| After `kubectl scale deployment backend-blue --replicas=1` and deleting the `traefik` HelmChartConfig | 242.83 s, then 154.92 s | Traefik task `changed`, then the production setup task `changed` | The Traefik config was back after the first run. That run was stopped before production on purpose (a held production lock, #133); the next one returned `backend-blue` to 2 replicas |
+
+Not tested on VCL: a slot whose `imagePullSecrets` or tolerations had been edited. The script tests cover them.
+
+### VCL results, 2026-11-16, fresh builds and the monitoring round trip
+
+Four new reservations: server, agent, `db` and a spare. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#173 to #177), so the recap counts cover all of them. The first round used that commit before the fixes added the same day. During the second round VCL re-provisioned the server reservation as a blank VM and the agent became unreachable, so the cluster was rebuilt from blank VMs (the server and two new agents) against the existing `db` host, on the commit with all the fixes.
+
+| Run | Elapsed | Recap | Interpretation |
+| --- | --- | --- | --- |
+| First build from blank server, agent and `db` | 742.88 s | `failed=0` on all three | |
+| Repeated | 163.62 s | `changed=0` on all three | Idempotency confirmed |
+| After `monitoring/install.sh` (Helm 3.19.0, 59.91 s) | 175.78 s | `changed=0` on all three | The Traefik HelmChartConfig kept its resourceVersion and values, so the monitoring install and the playbook don't undo each other |
+| Rebuild: blank server and two new agents, existing `db` host | 1018.32 s | `failed=0` on all four | Each production slot's two replicas ran on different nodes. `howl2go.test` and `staging.howl2go.test` answered 200 |
+| Repeated | 242.50 s | `changed=0` on all four | |
+| After `monitoring/install.sh` on the rebuilt cluster (77 s) | 243.88 s | `changed=0` on all three | Same round trip, on the fixed commit |
+
+Draining one of the three nodes kept production answering 200, and each slot stayed spread over the two nodes left.
+
+Not tested on VCL: a slot whose `imagePullSecrets` or tolerations had been edited. The script tests cover them.
 
 ### VCL results, 2026-11-15, firewall rules from the inventory
 
