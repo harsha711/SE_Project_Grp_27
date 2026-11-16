@@ -1,0 +1,11 @@
+# Controller packages, pinned to the set the playbook and its tests are run with.
+# ansible-core 2.19 rejects conditionals that 2.17 accepts, so the version must not float.
+ansible-core==2.17.14
+cffi==2.1.1
+cryptography==50.0.2
+jinja2==3.1.6
+markupsafe==3.0.4
+packaging==26.3
+pycparser==3.12
+pyyaml==6.0.3
+resolvelib==1.0.1

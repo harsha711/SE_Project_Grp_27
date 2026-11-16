@@ -18,6 +18,11 @@
       - k3s_node_ip | length > 0
     fail_msg: Use a blank VM or explicitly match k3s_version, and set k3s_node_iface to the private interface.
 
+# The database play opens MongoDB to these addresses. A fact, unlike k3s_node_iface, outlives this play.
+- name: Record the node's private address for the database host
+  ansible.builtin.set_fact:
+    k3s_node_address: "{{ k3s_node_ip }}"
+
 - name: Install provisioning and image build tools
   ansible.builtin.apt:
     name: [ca-certificates, curl, docker.io, nftables, openssl]
@@ -102,6 +107,19 @@
 - name: Set up the K3s server
   when: k3s_is_server
   block:
+    - name: Create the K3s server manifests directory
+      ansible.builtin.file:
+        path: /var/lib/rancher/k3s/server/manifests
+        state: directory
+        mode: '0700'
+
+    # The cluster's only Traefik config, shared with monitoring/install.sh, read from the deployed commit.
+    - name: Run two Traefik replicas on different nodes
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.pipe', 'git -C ' ~ (source_root | quote) ~ ' show HEAD:monitoring/traefik-metrics.yaml') ~ '\n' }}"
+        dest: /var/lib/rancher/k3s/server/manifests/traefik-config.yaml
+        mode: '0600'
+
     - name: Install the K3s server with Traefik and local storage
       ansible.builtin.command: /bin/sh /var/tmp/howl2go-k3s-install.sh
       environment:
@@ -185,6 +203,12 @@
 
     - name: Wait for the bundled ingress controller to be installed
       ansible.builtin.command: /usr/local/bin/k3s kubectl wait --for=create deployment/traefik -n kube-system --timeout=300s
+      changed_when: false
+
+    # The chart upgrade runs asynchronously, so a plain rollout check could pass on the old single replica.
+    - name: Wait for both Traefik replicas
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, wait, '--for=jsonpath={.status.readyReplicas}=2', deployment/traefik, '-n', kube-system, '--timeout=300s']
       changed_when: false
 
     - name: Verify ingress readiness before deploying the application

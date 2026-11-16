@@ -1,0 +1,17 @@
+---
+# The password goes in on stdin, so it never appears in a process argument.
+- name: Count the production menu items
+  ansible.builtin.command:
+    argv: [docker, exec, '-i', howl2go-mongo, mongo, '--quiet', '--norc']
+    stdin: |
+      if (!db.getSiblingDB('admin').auth({{ hostvars[db_host].mongo_user | to_json }}, {{ hostvars[db_host].mongo_password | to_json }})) quit(3);
+      print('COUNT=' + db.getSiblingDB('howl2go').fastfooditems.countDocuments({}));
+  delegate_to: "{{ db_host }}"
+  register: menu_count
+  changed_when: false
+  failed_when: menu_count.rc != 0 or menu_count.stdout is not search('COUNT=[0-9]+')
+  no_log: true
+
+- name: Keep the menu item count
+  ansible.builtin.set_fact:
+    menu_items: "{{ menu_count.stdout | regex_search('COUNT=([0-9]+)', '\\1') | first | int }}"
