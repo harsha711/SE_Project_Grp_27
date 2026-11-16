@@ -458,4 +458,15 @@ Second round, with the per-run temporary file:
 - **Retention with the script:** 9 runs a second apart into a scratch directory with a limit of 7 kept the newest 7.
 - **Two Jobs from the `mongo-backup` CronJob at once:** both completed, the dump passed `gzip -t`, and no temporary file was left.
 
-Not tested on VCL: the timer and the CronJob firing on their own schedule.
+Not tested on VCL: the timer and the CronJob firing at their real times, 03:00 and 03:30 UTC (see the next section for both firing at moved times).
+
+### VCL results, 2026-11-16, the schedules firing and a damaged dump
+
+The same reservations, later that day, on a throwaway commit combining #173 to #177 with the restore check.
+
+- **The timer by itself:** with `OnCalendar` in the installed timer edited by hand to 21:54 UTC, it fired at 21:54:02 and wrote `howl2go-20261116T215403Z.archive.gz` (40 250 bytes), which passed `gzip -t`. The next playbook run put the timer file back, and `systemctl list-timers` showed the next run at 03:00 UTC.
+- **The CronJob by itself:** with its schedule patched to `55 21 * * *`, the CronJob created a Job at 21:55:00 that completed and wrote `howl2go-20261116T215500Z.archive.gz` on the server, passing `gzip -t`. The next playbook run set the schedule back to `30 3 * * *`.
+- **A damaged dump inside a valid gzip:** the newest dump was unpacked, cut to two thirds (276 807 of 415 211 bytes) and packed again, so it passed `gzip -t`. `howl2go-mongo-restore` stopped with exit code 1 and "the howl2go database was left as it was": the menu (1146 items), its IDs and the user count were unchanged, and no `howl2go_restore_check` database was left. The whole dump then restored with exit code 0, with the same counts and IDs and no check database left.
+- **Run from a script on stdin:** the first version of the check read the caller's stdin while dropping the check copy, which swallowed the rest of a script fed through `ssh … bash -s`. The fixed version ran the same script to the end.
+
+Not tested on VCL: the timer and the CronJob firing at 03:00 and 03:30 UTC, and a dump with damage that still parses (the archive format has no checksum, so such a dump would restore).
