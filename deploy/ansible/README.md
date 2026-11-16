@@ -526,3 +526,17 @@ Second round, with a holder per run:
 - **Two playbook runs started together:** one passed with `changed=0`. The other failed on the `db` host when both ran `systemctl daemon-reload` at once ("Transport endpoint is not connected"), and stopped with `changed=0` before the production play, so the lock wasn't contested.
 
 Not tested on VCL: a run killed while it was writing to production (the kill landed during a read), and a lock that expires after the full 1800 s.
+
+### VCL results, 2026-11-16, a run killed after the seed, and the lock from the start of the run
+
+The same reservations, later that day. The first three runs used the combined commit with the lock still taken in the production play; the rest used the commit that takes it before the first change.
+
+- **Killed after the seed loaded the menu:** a run was killed after its seed Job had loaded the menu and before it recorded the seed as finished, so the `menu-seed-pending` ConfigMap and the Lease were both left behind. The next run, started 25 minutes later, failed at "Take the production lock" naming that run and "until 22:19:31 UTC". Before failing, though, it had already changed 8 tasks on the other hosts and the server, such as the K3s agent joining and the firewall rules: the gap the next change closes.
+- **Full 1800 s expiry:** a run started at 22:19:45, after the Lease ran out, took it over, seeded again because the marker was still there, and removed the marker and the Lease. The menu kept its 1146 items and their IDs, and a user added before the kill was still there. The next run reported `changed=0` on all four hosts.
+- **Lock taken before the first change:** a normal run took the lock right after copying the source, before the K3s role, and passed in 392 s.
+- **Lock held by someone else:** with the lock held by hand, the Traefik HelmChartConfig deleted (Traefik down to 1 replica) and the application user's `app.env` removed on the `db` host, a run stopped at "Take the production lock before changing any host" after 13 s with `changed=0` on all four hosts. The `db` play never started, Traefik stayed at 1 replica, `app.env` stayed missing, and the production Secret kept its version. `setup-production.sh` run by hand stopped the same way, and no Deployment changed.
+- **After the lock was released:** a release by the wrong holder changed nothing; the real holder's release removed the Lease. The next run, under the lock, restored Traefik to 2 ready replicas, generated a new `app.env`, updated the user and `MONGODB_URI`, and restarted the backend slots, which became ready; the frontend answered 200 through ingress. The run after reported `changed=0` on all four hosts.
+- **A failure in the `db` play:** with a wrong root password in `mongo.env`, the run stopped at "Require MongoDB to accept the root credentials", released the lock from the server in its rescue, and left no Lease. `changed=0` on all four hosts.
+- **`setup-production.sh` on its own with the lock free:** it reported "0 created, 9 already existed, 0 updated", changed no Deployment and left no Lease.
+
+Not tested on VCL: a release taking the lock over from a run whose step lasted longer than 1800 s (nothing renews the lock during a step; see `scripts/release/README.md`), and a failure in the cluster play after the lock was taken (the rescue is the same as the `db` play's).
