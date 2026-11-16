@@ -27,7 +27,9 @@ def merge(old, patch):
     for key, value in patch.items():
         merged.pop(key, None) if value is None else merged.update({{key: merge(old.get(key), value)}})
     return merged
-if args[:2] == ["get", "deployment"]:
+if args == ["create", "-f", "-"] or args[:2] == ["get", "lease"]:
+    sys.stdin.read() if args[0] == "create" else None  # the production lock, which is free
+elif args[:2] == ["get", "deployment"]:
     if state.get("fail_get"):
         sys.exit("error: the server is currently unable to handle the request")
     print("deployment.apps/" + args[2] if args[2] in state["deployments"] else "", end="")

@@ -68,6 +68,8 @@
   environment:
     KUBECONFIG: /etc/rancher/k3s/k3s.yaml
     PATH: "/usr/local/bin:/usr/bin:/bin"
+    # The script takes the production lock; this run already holds it under this name.
+    LOCK_HOLDER: "{{ production_lock_holder }}"
   register: production_setup
   changed_when: production_setup.stdout is search('\] [1-9][0-9]* created|, [1-9][0-9]* updated')
 

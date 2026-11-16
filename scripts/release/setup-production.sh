@@ -31,6 +31,9 @@ stray="$(grep -E '^ *(image|version):' <<<"$rendered" |
   grep -Ev -e "^ *image: howl2go-[a-z]+:$re\$" -e "^ *version: \"$re\"\$" || true)"
 [ -z "$stray" ] || fail "manifest lines not rewritten to $tag: $stray"
 
+# Before the first call to the cluster: the slot patches below restart pods a release may be measuring.
+lock_production "$namespace"
+
 # Read before anything changes, so a manifest that can't be parsed changes nothing. Client-side: nothing is created.
 # The image and the version label are left out, so a release stays the only way a slot changes code.
 declare -A settings

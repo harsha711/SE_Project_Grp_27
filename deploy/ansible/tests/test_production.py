@@ -96,6 +96,8 @@ import json, os, sys
 from pathlib import Path
 if Path(os.environ["FAIL_SETUP"]).exists():
     sys.exit(1)
+# The run already holds the production lock, so the script must work under its name.
+assert os.environ["LOCK_HOLDER"] == "ansible-playbook test", os.environ.get("LOCK_HOLDER")
 state = Path(os.environ["STATE"])
 data = json.loads(state.read_text())
 for name in ("backend-blue", "backend-green", "frontend-blue", "frontend-green"):
@@ -132,7 +134,8 @@ class ProductionRerunTests(unittest.TestCase):
         shutil.copy(TASKS / "count.yml", root / "count.yml")
         (root / "play.yml").write_text(yaml.safe_dump([{
             "hosts": "localhost", "gather_facts": False,
-            "vars": {"db_host": "db1", "revision_dir": str(root), "source_revision": {"stdout": REVISION}},
+            "vars": {"db_host": "db1", "revision_dir": str(root), "source_revision": {"stdout": REVISION},
+                     "production_lock_holder": "ansible-playbook test"},
             "tasks": [{"ansible.builtin.include_tasks": str(root / "main.yml")}]}]))
         seed = root / "deploy/staging/seed/seed-job.yaml"
         seed.parent.mkdir(parents=True)

@@ -74,7 +74,7 @@ class ProductionLockTests(unittest.TestCase):
                               capture_output=True, text=True)
 
     def test_every_script_fails_before_touching_production_while_another_run_holds_the_lock(self):
-        for args in SCRIPTS + (("lock.sh", "acquire", "production"),):
+        for args in SCRIPTS + (("setup-production.sh", "production", "1.2.0"), ("lock.sh", "acquire", "production")):
             with self.subTest(script=args[0]):
                 self.held_by("ansible-playbook abc123")
                 result = self.run_script(*args, LOCK_HOLDER="release 42" if args[0] == "lock.sh" else "")
