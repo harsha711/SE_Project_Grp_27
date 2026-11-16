@@ -139,7 +139,7 @@ class ProductionRerunTests(unittest.TestCase):
         shutil.copy(Path(__file__).resolve().parents[2] / "staging/seed/seed-job.yaml", seed)
         (root / "inventory").write_text(
             "localhost ansible_connection=local\n"
-            "db1 ansible_connection=local mongo_user=howl2go mongo_password=pw mongo_bind_ip=10.40.128.20\n")
+            "db1 ansible_connection=local mongo_app_user=howl2go mongo_app_password=pw mongo_bind_ip=10.40.128.20\n")
         self.cmd = ["ansible-playbook", "-i", str(root / "inventory"), str(root / "play.yml")]
         self.env = dict(os.environ, STATE=str(self.state), ANSIBLE_NOCOLOR="1", FAIL_SETUP=str(self.fail_setup),
                         PATH=f"{root}:{os.environ['PATH']}")

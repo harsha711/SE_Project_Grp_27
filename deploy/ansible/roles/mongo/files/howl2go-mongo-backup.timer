@@ -1,0 +1,10 @@
+[Unit]
+Description=Dump the HOWL2GO production database every night
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 UTC
+# Runs at the next boot if the VM was off at 03:00.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -2,7 +2,7 @@
 - name: Build the production database URI
   ansible.builtin.set_fact:
     production_mongo_uri: >-
-      mongodb://{{ hostvars[db_host].mongo_user }}:{{ hostvars[db_host].mongo_password }}@{{
+      mongodb://{{ hostvars[db_host].mongo_app_user }}:{{ hostvars[db_host].mongo_app_password }}@{{
       hostvars[db_host].mongo_bind_ip }}:27017/howl2go?authSource=admin
   no_log: true
 
@@ -53,7 +53,8 @@
   when: production_secret.stdout == ''
   no_log: true
 
-# A replacement database reservation gets a new address; the other secrets stay.
+# A replacement database reservation gets a new address, and a production built on the root login moves to the
+# application user here; the other secrets stay.
 - name: Point an existing Secret at this database host
   ansible.builtin.command:
     argv: [/usr/local/bin/k3s, kubectl, patch, secret, backend-secrets, '-n', production, '--type', merge, '--patch-file', /dev/stdin]
@@ -61,14 +62,14 @@
   when: production_secret.stdout != '' and (production_secret.stdout.split(' ') + [''])[1] | b64decode != production_mongo_uri
   no_log: true
 
-- name: Create any missing production slots, Services and ingress
+- name: Create any missing production slots, Services and ingress, and update the settings of existing slots
   ansible.builtin.command:
     argv: [bash, "{{ revision_dir }}/scripts/release/setup-production.sh", production, "{{ source_revision.stdout }}"]
   environment:
     KUBECONFIG: /etc/rancher/k3s/k3s.yaml
     PATH: "/usr/local/bin:/usr/bin:/bin"
   register: production_setup
-  changed_when: production_setup.stdout is search('\] [1-9][0-9]* created')
+  changed_when: production_setup.stdout is search('\] [1-9][0-9]* created|, [1-9][0-9]* updated')
 
 - name: Read the production Secret version
   ansible.builtin.command:
@@ -224,3 +225,70 @@
   retries: 12
   delay: 5
   until: production_ingress.status | default(0) == 200
+
+# A dump kept only on the db host is lost with that reservation, so the server keeps its own copies.
+- name: Create the root-only backup directory on the server
+  ansible.builtin.file:
+    path: /var/backups/howl2go-mongo
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+# Reads the database the same way the backend does, through MONGODB_URI. The firewall already lets cluster nodes in.
+- name: Schedule the nightly database copy on the server
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, apply, '-n', production, '-f', '-']
+    stdin: "{{ cronjob | to_json }}"
+  vars:
+    cronjob:
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: mongo-backup
+        labels: {app.kubernetes.io/name: howl2go, app.kubernetes.io/component: mongo-backup}
+      spec:
+        schedule: '30 3 * * *'
+        timeZone: Etc/UTC
+        concurrencyPolicy: Forbid
+        successfulJobsHistoryLimit: 1
+        failedJobsHistoryLimit: 1
+        jobTemplate:
+          spec:
+            backoffLimit: 1
+            activeDeadlineSeconds: 1800
+            template:
+              metadata:
+                labels: {app.kubernetes.io/name: howl2go, app.kubernetes.io/component: mongo-backup}
+              spec:
+                restartPolicy: Never
+                # The copy must stay on the server, where this run created the directory.
+                nodeSelector: {node-role.kubernetes.io/control-plane: 'true'}
+                containers:
+                  - name: mongodump
+                    image: "{{ mongo_image }}"
+                    env:
+                      - name: MONGODB_URI
+                        valueFrom: {secretKeyRef: {name: backend-secrets, key: MONGODB_URI}}
+                    # The URI holds the password, so mongodump reads it from a file, not its arguments.
+                    command:
+                      - sh
+                      - '-c'
+                      - |
+                        set -e
+                        umask 077
+                        config=$(mktemp)
+                        # Its own file, so a Job created by hand during the nightly one can't rename its unfinished dump.
+                        partial=$(mktemp /backup/.partial.XXXXXX)
+                        trap 'rm -f "$config" "$partial"' EXIT
+                        printf 'uri: "%s"\n' "$MONGODB_URI" > "$config"
+                        mongodump --quiet --config "$config" --archive="$partial" --gzip
+                        mv "$partial" "/backup/howl2go-$(date -u +%Y%m%dT%H%M%SZ).archive.gz"
+                        find /backup -maxdepth 1 -name 'howl2go-*.archive.gz' | sort -r | tail -n +8 | xargs -r rm -f --
+                    volumeMounts:
+                      - {name: backup, mountPath: /backup}
+                volumes:
+                  - name: backup
+                    hostPath: {path: /var/backups/howl2go-mongo, type: Directory}
+  register: backup_cronjob
+  changed_when: backup_cronjob.stdout is search('(created|configured)$')
