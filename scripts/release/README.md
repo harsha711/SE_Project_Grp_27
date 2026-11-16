@@ -56,6 +56,8 @@ Only one run may change production at a time. `deploy-candidate.sh`, `slo-gate.s
 
       kubectl delete lease production-change -n production
 
+- **Releasing checks the version it read**, so a lock that expired and was taken over in the meantime stays with its new holder.
+
 ## Release images
 
 `build-images.sh` builds the backend and frontend from the committed files of one commit (`git archive`), so local edits never end up in an image. Both images are tagged with the commit's full SHA, and labelled with it (`org.opencontainers.image.revision`) and with the repository (`org.opencontainers.image.source`, which GHCR uses to link the package to the repository). Log in to the registry first. A tag that is already in the registry isn't built or pushed again, so one SHA always means the same image. Run one build per commit at a time: two runs that start together can both push. Outside GitHub Actions, set `GITHUB_REPOSITORY=<owner>/<repo>` to add the source label. It prints the digest of each image it pushes, which is what `kubectl get pods -o jsonpath='{..imageID}'` shows for the pods running it.

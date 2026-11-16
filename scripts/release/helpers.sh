@@ -93,11 +93,17 @@ If that run is no longer going: kubectl delete lease $LOCK_NAME -n $namespace"
     || fail "someone else took the $namespace lock first; try again"
 }
 
-# Releases the lock only if <holder> still has it.
+# Releases the lock only if <holder> still has it. The delete names the version that was read, so a lock that expired
+# and was taken over in between stays with its new holder.
 release_lock() {
-  local namespace="$1" holder="$2"
-  [ "$(kubectl get lease "$LOCK_NAME" -n "$namespace" --ignore-not-found -o jsonpath='{.spec.holderIdentity}')" = "$holder" ] || return 0
-  kubectl delete lease "$LOCK_NAME" -n "$namespace" >/dev/null
+  local namespace="$1" holder="$2" current="" version="" output
+  IFS=$'\t' read -r current version < <(kubectl get lease "$LOCK_NAME" -n "$namespace" --ignore-not-found \
+    -o jsonpath='{.spec.holderIdentity}{"\t"}{.metadata.resourceVersion}{"\n"}') || true
+  [ -n "$current" ] && [ "$current" = "$holder" ] || return 0
+  output="$(printf '{"kind":"DeleteOptions","apiVersion":"v1","preconditions":{"resourceVersion":"%s"}}' "$version" |
+    kubectl delete --raw "/apis/coordination.k8s.io/v1/namespaces/$namespace/leases/$LOCK_NAME" -f - 2>&1)" && return 0
+  [[ "$output" == *Conflict* ]] || fail "could not release the $namespace lock: $output"
+  log "the $namespace lock changed hands before '$holder' released it; left it with its new holder"
 }
 
 # For a script that changes or measures production. Alone, the script holds the lock until it exits, also when it

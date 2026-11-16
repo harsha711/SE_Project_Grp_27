@@ -25,12 +25,18 @@ if args[:1] in (["create"], ["replace"]):
     state["lease"] = dict(new["spec"], version=str(int(lease["version"]) + 1 if lease else 1))
 elif args[:2] == ["get", "lease"]:
     if "--ignore-not-found" in args:
-        print(lease.get("holderIdentity", ""), end="")
+        print(lease["holderIdentity"] + "\\t" + lease["version"] if lease else "")
+        if state.get("taken_over_after_read"):
+            # Another run takes the lock over between this read and the delete.
+            state["lease"] = dict(lease, holderIdentity="release 43", version=str(int(lease["version"]) + 1))
     elif not lease:
         sys.exit("Error from server (NotFound)")
     else:
         print("\\t".join([lease["holderIdentity"], lease["renewTime"], str(lease["leaseDurationSeconds"]), lease["version"]]))
-elif args[:2] == ["delete", "lease"]:
+elif args[:2] == ["delete", "--raw"]:
+    assert args[2] == "/apis/coordination.k8s.io/v1/namespaces/production/leases/production-change", args
+    if json.load(sys.stdin)["preconditions"]["resourceVersion"] != lease.get("version"):
+        sys.exit("Error from server (Conflict): the ResourceVersion in the precondition does not match")
     state["lease"] = {{}}
 else:
     state["other"].append(args[:2])
@@ -111,6 +117,15 @@ class ProductionLockTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("taking over", result.stdout)
         self.assertEqual(self.data()["lease"]["holderIdentity"], "release 42")
+
+    def test_a_lock_taken_over_while_being_released_stays_with_its_new_holder(self):
+        self.held_by("release 42")
+        state = self.data()
+        self.state.write_text(json.dumps(dict(state, taken_over_after_read=True)))
+        result = self.run_script("lock.sh", "release", "production", LOCK_HOLDER="release 42")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("changed hands", result.stdout)
+        self.assertEqual(self.data()["lease"]["holderIdentity"], "release 43")
 
     def test_a_lock_with_an_unreadable_time_stays_held(self):
         self.held_by("release 41", renewed="soon")
