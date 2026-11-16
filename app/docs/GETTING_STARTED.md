@@ -329,9 +329,9 @@ heart healthy low fat meal
    ```
 
 2. **Verify MongoDB connection**
-3. **Clear existing data and retry:**
+3. **Retry:** the import reads the whole CSV before writing, and only changes items that differ from it, so
+   re-running is safe. Don't clear the collection first: that gives every item a new ID and breaks saved carts.
    ```bash
-   mongo howl2go --eval "db.fastfooditems.deleteMany({})"
    npm run import:fastfood
    ```
 
