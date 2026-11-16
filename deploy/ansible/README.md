@@ -413,7 +413,6 @@ Four new reservations: server, agent, `db` and a spare. The runs used a throwawa
 Draining one of the three nodes kept production answering 200, and each slot stayed spread over the two nodes left.
 
 Not tested on VCL: a slot whose `imagePullSecrets` or tolerations had been edited. The script tests cover them.
-
 ### VCL results, 2026-11-15, firewall rules from the inventory
 
 The server, agent and `db` reservations from the runs above. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#131 to #136), so the recap counts cover all of them. The cluster had been built before replicas were spread across nodes: each production slot had 1 replica, Traefik had 1, and the backend was live on green and the frontend on blue.
@@ -433,7 +432,6 @@ Four new reservations: server, agent, `db` and a spare. The runs used a throwawa
 - **Node removed:** before the run, the node to be removed could connect to the server's 6443 and 10250 and to MongoDB's 27017. It was drained, then the playbook ran with an inventory without it: `failed=0` and `changed=2` on each host, all from the firewall tasks. No rule on any host named the removed node afterwards, and it could no longer connect to 6443 or 10250 on either remaining node, or to 27017. After its `k3s-agent` was stopped and the node deleted, the next run reported `changed=0` (240.79 s), and production, staging and preview answered 200.
 
 Not tested on VCL: removing a node in another order, for example deleting it before the run.
-
 ### VCL results, 2026-11-15, backups and a restore
 
 The server, agent and `db` reservations from the runs above. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#131 to #136), so the recap counts cover all of them. The cluster had been built before replicas were spread across nodes: each production slot had 1 replica, Traefik had 1, and the backend was live on green and the frontend on blue.
@@ -448,19 +446,6 @@ The server, agent and `db` reservations from the runs above. The runs used a thr
 Not tested on VCL: the timer firing by itself at 03:00 UTC, the 7-dump limit, and a restore onto a new `db` reservation (the database was dropped on the same host instead).
 
 ### VCL results, 2026-11-16, retention, a new `db` host and overlapping backups
-
-### VCL results, 2026-11-15, the limited database user
-
-The server, agent and `db` reservations from the runs above. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#131 to #136), so the recap counts cover all of them. The cluster had been built before replicas were spread across nodes: each production slot had 1 replica, Traefik had 1, and the backend was live on green and the frontend on blue.
-
-- **First run:** the `howl2go_app` user was created with only `readWrite` on `howl2go`, its password in a root-only file on the `db` host. `MONGODB_URI` in `backend-secrets` changed from the root login to `howl2go_app`, and both backend slots restarted once and became ready.
-- **Afterwards:** the backend's readiness check answered 200, the playbook's menu count, which now logs in as this user, passed, and a dump taken through `MONGODB_URI` completed.
-- **What the login can do:** from a backend pod, with its own `MONGODB_URI`, counting the menu worked, and dropping another database, writing to another database, creating a user and listing users were each refused as `Unauthorized`.
-- A repeat run reported `changed=0` on all three hosts, so the user and its password are left alone once they match.
-
-Not tested on VCL: a changed or lost password file, and a blank `db` host. The role tests cover the first.
-
-### VCL results, 2026-11-16, lost, edited and hand-changed credentials
 
 Four new reservations: server, agent, `db` and a spare. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#173 to #177), so the recap counts cover all of them. The first round used that commit before the fixes added the same day. During the second round VCL re-provisioned the server reservation as a blank VM and the agent became unreachable, so the cluster was rebuilt from blank VMs (the server and two new agents) against the existing `db` host, on the commit with all the fixes.
 
@@ -478,6 +463,22 @@ Second round, with the per-run temporary file:
 - **Two Jobs from the `mongo-backup` CronJob at once:** both completed, the dump passed `gzip -t`, and no temporary file was left.
 
 Not tested on VCL: the timer and the CronJob firing on their own schedule.
+### VCL results, 2026-11-15, the limited database user
+
+The server, agent and `db` reservations from the runs above. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#131 to #136), so the recap counts cover all of them. The cluster had been built before replicas were spread across nodes: each production slot had 1 replica, Traefik had 1, and the backend was live on green and the frontend on blue.
+
+- **First run:** the `howl2go_app` user was created with only `readWrite` on `howl2go`, its password in a root-only file on the `db` host. `MONGODB_URI` in `backend-secrets` changed from the root login to `howl2go_app`, and both backend slots restarted once and became ready.
+- **Afterwards:** the backend's readiness check answered 200, the playbook's menu count, which now logs in as this user, passed, and a dump taken through `MONGODB_URI` completed.
+- **What the login can do:** from a backend pod, with its own `MONGODB_URI`, counting the menu worked, and dropping another database, writing to another database, creating a user and listing users were each refused as `Unauthorized`.
+- A repeat run reported `changed=0` on all three hosts, so the user and its password are left alone once they match.
+
+Not tested on VCL: a changed or lost password file, and a blank `db` host. The role tests cover the first.
+
+### VCL results, 2026-11-16, lost, edited and hand-changed credentials
+
+Four new reservations: server, agent, `db` and a spare. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#173 to #177), so the recap counts cover all of them. The first round used that commit before the fixes added the same day. During the second round VCL re-provisioned the server reservation as a blank VM and the agent became unreachable, so the cluster was rebuilt from blank VMs (the server and two new agents) against the existing `db` host, on the commit with all the fixes.
+
+First round:
 
 - **Lost `app.env`:** the run generated a new password and updated the user and `MONGODB_URI`. All four backend pods were replaced and readiness answered 200. The old password was refused and the new one accepted.
 - **Edited root `mongo.env`:** the run stopped at "Require MongoDB to accept the root credentials" with recovery instructions, the production play never started, and production was unchanged. With the original file back, the next run reported `changed=0`.
