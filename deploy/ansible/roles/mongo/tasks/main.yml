@@ -40,14 +40,35 @@
     chdir: "{{ mongo_dir }}"
     creates: "{{ mongo_dir }}/mongo.env"
 
+# The backend logs in as this user, which can only read and write the howl2go database. A pod on any cluster node
+# can reach port 27017, so the password that ends up in the cluster must not be the root one.
+- name: Generate the application user's password once
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    printf 'MONGO_APP_USERNAME=howl2go_app\nMONGO_APP_PASSWORD=%s\n' "$(openssl rand -hex 24)" > app.env.tmp
+    mv app.env.tmp app.env
+  args:
+    chdir: "{{ mongo_dir }}"
+    creates: "{{ mongo_dir }}/app.env"
+
+- name: Read the application user's credentials
+  ansible.builtin.slurp:
+    src: "{{ mongo_dir }}/app.env"
+  register: mongo_app_env
+  no_log: true
+
 - name: Read the root credentials
   ansible.builtin.slurp:
     src: "{{ mongo_dir }}/mongo.env"
   register: mongo_env
   no_log: true
 
-- name: Keep the credentials for the production Secret
+# Only the application user's credentials go into the production Secret. The root ones are used by this role alone.
+- name: Keep the credentials for this role and the production Secret
   ansible.builtin.set_fact:
+    mongo_app_user: "{{ mongo_app_env.content | b64decode | regex_search('(?m)^MONGO_APP_USERNAME=(\\S+)$', '\\1') | first | default('') }}"
+    mongo_app_password: "{{ mongo_app_env.content | b64decode | regex_search('(?m)^MONGO_APP_PASSWORD=(\\S+)$', '\\1') | first | default('') }}"
     mongo_user: "{{ mongo_env.content | b64decode | regex_search('(?m)^MONGO_INITDB_ROOT_USERNAME=(\\S+)$', '\\1') | first | default('') }}"
     mongo_password: "{{ mongo_env.content | b64decode | regex_search('(?m)^MONGO_INITDB_ROOT_PASSWORD=(\\S+)$', '\\1') | first | default('') }}"
     mongo_bind_ip: "{{ hostvars[inventory_hostname]['ansible_' + mongo_iface].ipv4.address }}"
@@ -58,7 +79,10 @@
     that:
       - mongo_user is match('^[A-Za-z0-9_]+$')
       - mongo_password is match('^[0-9a-f]{32,}$')
-    fail_msg: "{{ mongo_dir }}/mongo.env needs a plain user name and a hex password of at least 32 characters."
+      - mongo_app_user is match('^[A-Za-z0-9_]+$')
+      - mongo_app_user != mongo_user
+      - mongo_app_password is match('^[0-9a-f]{32,}$')
+    fail_msg: "{{ mongo_dir }}/mongo.env and app.env each need a plain user name and a hex password of at least 32 characters, with different user names."
   no_log: true
 
 - name: Create the firewall configuration directory
@@ -106,7 +130,7 @@
   changed_when: "'MONGO_STARTED' in mongo_container.stdout"
 
 # The data volume keeps the password it was created with. Logging in, not just pinging, catches a lost or edited
-# mongo.env here, before the production play copies that password over the working one in backend-secrets.
+# mongo.env here, before the application user is changed or production is touched.
 - name: Wait for MongoDB to accept the root credentials
   ansible.builtin.command:
     argv: [docker, exec, '-i', howl2go-mongo, mongo, '--quiet', '--norc']
@@ -125,5 +149,26 @@
   ansible.builtin.assert:
     that: mongo_auth.rc == 0 and 'AUTH_OK' in mongo_auth.stdout
     fail_msg: >-
-      MongoDB is not up or rejects the password in {{ mongo_dir }}/mongo.env. If the file was lost or edited, restore
-      the password from MONGODB_URI in the production backend-secrets; the data volume still expects it.
+      MongoDB is not up or rejects the password in {{ mongo_dir }}/mongo.env. If the file was lost or edited, put
+      the original password back; the data volume still expects it. It is not stored anywhere else.
+
+# Run on every pass, so a user whose password or roles were changed by hand goes back to what app.env says.
+- name: Give the application user read and write access to the howl2go database only
+  ansible.builtin.command:
+    argv: [docker, exec, '-i', howl2go-mongo, mongo, '--quiet', '--norc']
+    stdin: |
+      const admin = db.getSiblingDB('admin');
+      if (!admin.auth({{ mongo_user | to_json }}, {{ mongo_password | to_json }})) quit(3);
+      const name = {{ mongo_app_user | to_json }};
+      const wanted = { pwd: {{ mongo_app_password | to_json }}, roles: [{ role: 'readWrite', db: 'howl2go' }] };
+      if (admin.getUser(name)) {
+        admin.updateUser(name, wanted);
+      } else {
+        admin.createUser(Object.assign({ user: name }, wanted));
+        print('USER_CREATED');
+      }
+      print('USER_OK');
+  register: mongo_app
+  changed_when: "'USER_CREATED' in mongo_app.stdout"
+  failed_when: mongo_app.rc != 0 or 'USER_OK' not in mongo_app.stdout
+  no_log: true

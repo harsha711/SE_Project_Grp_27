@@ -2,7 +2,7 @@
 - name: Build the production database URI
   ansible.builtin.set_fact:
     production_mongo_uri: >-
-      mongodb://{{ hostvars[db_host].mongo_user }}:{{ hostvars[db_host].mongo_password }}@{{
+      mongodb://{{ hostvars[db_host].mongo_app_user }}:{{ hostvars[db_host].mongo_app_password }}@{{
       hostvars[db_host].mongo_bind_ip }}:27017/howl2go?authSource=admin
   no_log: true
 
@@ -53,7 +53,8 @@
   when: production_secret.stdout == ''
   no_log: true
 
-# A replacement database reservation gets a new address; the other secrets stay.
+# A replacement database reservation gets a new address, and a production built on the root login moves to the
+# application user here; the other secrets stay.
 - name: Point an existing Secret at this database host
   ansible.builtin.command:
     argv: [/usr/local/bin/k3s, kubectl, patch, secret, backend-secrets, '-n', production, '--type', merge, '--patch-file', /dev/stdin]
