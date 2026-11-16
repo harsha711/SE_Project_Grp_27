@@ -127,7 +127,7 @@ A release takes about 15 minutes per component, twice that when a check runs aga
 
     scripts/release/tests/run.sh
 
-Each `*.test.sh` in `tests/` also runs on its own, and each exits 1 if any of its checks fails. The whole run takes about 4 minutes, most of it one traffic case that waits for the Job's deadline.
+Each `*.test.sh` in `tests/` also runs on its own, and each exits 1 if any of its checks fails. CI runs them on pushes and pull requests that change `scripts/release/` (`.github/workflows/release-scripts.yml`). The whole run takes about 4 minutes, most of it one traffic case that waits for the Job's deadline.
 
 -   `slo-gate.test.sh` gives the gate Prometheus values, pod histories and traffic results, and checks the exit code and that the result file is valid JSON whose `passed` matches it
 -   `synthetic-traffic.test.sh` plays the k6 Job's outcomes and checks the exit codes: 0 for passing traffic, 1 for failing traffic or refused input, 2 when the traffic couldn't be run or read
