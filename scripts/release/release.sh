@@ -218,23 +218,33 @@ if [ "$live_version" = "$version" ] && [ "$(slot_image "$component" "$live" "$na
 fi
 
 # Versions only move forward: going back is done with rollback.sh, or by reverting the change and releasing that.
-# Versions end in their commit (1.3.0-495ed83). When a version has no commit, or the commits aren't in this
+# Versions end in their commit (1.3.0-495ed83). Only a commit that is in the live one's history is older and
+# refused. When neither commit is in the other's history (live came from a branch main doesn't have yet, such
+# as a dev commit production was set up with), the version has no commit, or the commits aren't in this
 # checkout, the order can't be checked and the release goes ahead.
 live_commit="${live_version##*-}"
 new_commit="${version##*-}"
 if [[ "$live_commit" =~ ^[0-9a-f]{7,40}$ && "$new_commit" =~ ^[0-9a-f]{7,40}$ ]]; then
-  ancestor=0
+  order=unknown
   if git -C "$here" rev-parse --verify --quiet "$live_commit^{commit}" >/dev/null 2>&1 \
     && git -C "$here" rev-parse --verify --quiet "$new_commit^{commit}" >/dev/null 2>&1; then
-    git -C "$here" merge-base --is-ancestor "$live_commit" "$new_commit" || ancestor=$?
-  else
-    ancestor=128
+    # merge-base --is-ancestor exits 0 for yes, 1 for no and anything else for an error
+    rc=0
+    git -C "$here" merge-base --is-ancestor "$live_commit" "$new_commit" || rc=$?
+    if [ "$rc" = 0 ]; then
+      order=newer
+    elif [ "$rc" = 1 ]; then
+      rc=0
+      git -C "$here" merge-base --is-ancestor "$new_commit" "$live_commit" || rc=$?
+      if [ "$rc" = 0 ]; then order=older; elif [ "$rc" = 1 ]; then order=unrelated; fi
+    fi
   fi
-  case "$ancestor" in
-    0) ;;
-    1)
+  case "$order" in
+    newer) ;;
+    older)
       result=refused
-      stop "$version is older than or not descended from the live $live_version. To go back, use rollback.sh, or revert the change and release that" ;;
+      stop "$version is older than the live $live_version. To go back, use rollback.sh, or revert the change and release that" ;;
+    unrelated) log "can't check that $version comes after the live $live_version: neither commit is in the other's history, for example when the live one came from a branch main doesn't have yet" ;;
     *) log "can't check that $version comes after the live $live_version: their commits aren't in this checkout" ;;
   esac
 fi

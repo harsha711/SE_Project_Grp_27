@@ -39,6 +39,20 @@ copy="$tmp/release"
 mkdir -p "$copy"
 cp "$release_dir/release.sh" "$release_dir/helpers.sh" "$copy/"
 
+# The copy is its own git repository, so release.sh's check of the version order has commits to compare:
+# base, then after_base, and a sibling that also starts at base. Its git-dir must be its own .git, never
+# a repository the temp folder happens to be inside.
+git init -q "$copy"
+[ "$(git -C "$copy" rev-parse --git-dir)" = .git ] || { echo "the temp copy isn't its own git repository, stopping" >&2; exit 1; }
+commit() { # commit <message> [parent]: an empty throwaway commit in the copy
+  env GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com \
+    git -C "$copy" -c commit.gpgsign=false commit-tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904 -m "$1" ${2:+-p "$2"}
+}
+git -C "$copy" hash-object -t tree -w /dev/null >/dev/null
+base="$(commit base)"
+after_base="$(commit after "$base")"
+sibling="$(commit sibling "$base")"
+
 cat > "$copy/deploy-candidate.sh" <<'EOF'
 s="$STATE"; echo "deploy-candidate.sh $*" >> "$s/calls"
 live="$(cat "$s/svc-$1")"; candidate=green; [ "$live" = blue ] || candidate=blue
@@ -92,7 +106,7 @@ release() {
   export STATE="$tmp/$name"
   mkdir -p "$STATE"
   echo blue > "$STATE/svc-backend"
-  echo 1.0.0-aaaaaaa > "$STATE/version-backend-blue"
+  echo "${LIVE_VERSION:-1.0.0-aaaaaaa}" > "$STATE/version-backend-blue"
   echo registry/howl2go-backend:aaaaaaa > "$STATE/image-backend-blue"
   echo 0.9.0-9999999 > "$STATE/version-backend-green"
   echo registry/howl2go-backend:9999999 > "$STATE/image-backend-green"
@@ -112,6 +126,7 @@ users_on() { expect "$name: users on" "$1" "$(cat "$STATE/svc-backend")"; }
 replicas() { expect "$name: $1 replicas" "$2" "$(cat "$STATE/replicas-backend-$1")"; }
 lock_is() { expect "$name: lock" "$1" "$([ -f "$STATE/lock" ] && echo kept || echo removed)"; }
 calls() { expect "$name: $1 calls" "$2" "$(grep -c "^$1" "$STATE/calls")"; }
+logged() { expect "$name: logged '$1'" yes "$(grep -qF "$1" "$STATE/log" && echo yes || echo no)"; }
 
 name=healthy; release "$name"
 exited 0; result_is released; users_on green; replicas green 2; replicas blue 2; lock_is removed
@@ -146,6 +161,16 @@ exited 1; result_is rolled_back; users_on blue; replicas green 0; lock_is remove
 
 name=switch-fails-and-rollback-fails; release "$name" STUB_SWITCH=fails-after-moving-users STUB_ROLLBACK=fails
 exited 1; result_is error; users_on green; replicas green 2; replicas blue 2; lock_is kept
+
+# The version order, from the copy's commits: only an older commit is refused
+name=older-commit; LIVE_VERSION="1.0.0-${after_base:0:7}" VERSION="1.1.0-${base:0:7}" release "$name"
+exited 1; result_is refused; calls deploy-candidate.sh 0; users_on blue; lock_is removed
+
+name=newer-commit; LIVE_VERSION="1.0.0-${base:0:7}" VERSION="1.1.0-${after_base:0:7}" release "$name"
+exited 0; result_is released; users_on green
+
+name="sibling-commit"; LIVE_VERSION="1.0.0-${sibling:0:7}" VERSION="1.1.0-${after_base:0:7}" release "$name"
+exited 0; result_is released; users_on green; logged "neither commit is in the other's history"
 
 # The Service can't be read during cleanup: nothing may be scaled to 0 on a guess
 name=switch-fails-then-one-read-fails; release "$name" STUB_SWITCH=fails-then-one-read-fails

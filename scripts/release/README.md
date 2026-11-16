@@ -105,7 +105,7 @@ Each source misses something the others catch. Traefik doesn't count its own 503
 
 1.  Checks its input first: `FOOD_ITEM_ID` for the backend, and `TRAFFIC_SECONDS` from 330 to 3600, since the gate needs the traffic to cover its 5 minute window plus 30 seconds. Then takes the `release-lock` ConfigMap in the namespace, so only one release runs there at a time. A second one stops and says which release holds the lock. A lock left by a run that was killed outright is removed with `kubectl delete configmap release-lock -n <namespace>`
 2.  Does nothing when that image and version are already live
-3.  Refuses a version whose commit is older than the live one, or not in its history, since going back is done with `rollback.sh`, or by reverting the change and releasing that. When a version names no commit, or the commits aren't in the checkout, the order can't be checked and the release goes ahead
+3.  Refuses a version whose commit is older than the live one (in the live commit's history), since going back is done with `rollback.sh`, or by reverting the change and releasing that. When neither commit is in the other's history, for example when production was set up from a `dev` commit that `main` doesn't have yet, when a version names no commit, or when the commits aren't in the checkout, the order can't be checked and the release goes ahead
 4.  Checks that the live slot has a ready pod, then runs `deploy-candidate.sh`
 5.  Sends test traffic to the preview Service and runs the gate (`TRAFFIC_SECONDS`, 360 by default). If either exits 2, nothing was measured, so the pair runs once more. Anything else that isn't a pass rejects the candidate: users stay on the live slot
 6.  Runs `switch-slot.sh`, then the same traffic and gate against the live Service. If that fails, or still can't measure after the second try, it runs `rollback.sh`
@@ -131,4 +131,4 @@ Each `*.test.sh` in `tests/` also runs on its own, and each exits 1 if any of it
 
 -   `slo-gate.test.sh` gives the gate Prometheus values, pod histories and traffic results, and checks the exit code and that the result file is valid JSON whose `passed` matches it
 -   `synthetic-traffic.test.sh` plays the k6 Job's outcomes and checks the exit codes: 0 for passing traffic, 1 for failing traffic or refused input, 2 when the traffic couldn't be run or read
--   `release.test.sh` runs `release.sh` with stand-ins for the scripts it calls and a cluster kept in files, and checks which slot users end on, which slot is scaled to 0, the result and when the lock stays
+-   `release.test.sh` runs `release.sh` with stand-ins for the scripts it calls, a cluster kept in files and a throwaway git repository for the version order, and checks which slot users end on, which slot is scaled to 0, the result and when the lock stays
