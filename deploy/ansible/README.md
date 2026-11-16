@@ -347,3 +347,13 @@ Revision `be8b0f2` ran against the two reservations from the "production on a co
 | Same revision, repeated | 68.85 s | `changed=0` on both, `failed=0` | Staging stayed on the commit; idempotency confirmed |
 
 Production kept `debd4e5` on green and `79edd26` on blue, and a cart created earlier still resolved.
+
+### VCL results, 2026-11-15, the production lock
+
+The server, agent and `db` reservations from the runs above. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#131 to #136), so the recap counts cover all of them. The cluster had been built before replicas were spread across nodes: each production slot had 1 replica, Traefik had 1, and the backend was live on green and the frontend on blue.
+
+- **Normal runs:** the playbook took the `production-change` Lease before the production role and removed it afterwards. No Lease was left after a passing run, and a repeat run reported `changed=0`.
+- **Lock held by someone else:** with the lock taken by hand as `manual-test`, a second `lock.sh acquire` and `rollback.sh backend production` both stopped with exit code 1 and named the holder and the expiry time. A playbook run failed at "Take the production lock" before any production task, left a slot that had been scaled to 1 replica as it was, and left the other holder's lock in place.
+- **Release by the wrong holder:** `lock.sh release` as another holder changed nothing. After the real holder released it, the next playbook run passed.
+
+Not tested on VCL: two runs started in the same second, and a lock that expires after 1800 s. The script tests cover both.
