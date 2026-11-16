@@ -15,14 +15,14 @@ manifests="$(dirname "$0")/../../deploy/production"
 # The pattern also keeps the tag a valid label value with nothing for sed to interpret.
 [[ "$tag" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$ ]] ||
   fail "image tag must be 1-63 letters, digits, '.', '_' or '-', starting and ending alphanumeric"
-[[ "$tag" != dev && "$tag" != latest ]] || fail "image tag '$tag' moves between builds; pass a commit or release tag"
+[[ "$tag" != dev && "$tag" != latest && "$tag" != SET-BY-DEPLOY ]] || fail "image tag '$tag' moves between builds; pass a commit or release tag"
 
 # Rendered before any kubectl call, so a manifest the pattern misses changes nothing.
 rendered="$(for manifest in "$manifests"/*.yaml; do
-  sed -e "s/^\( *image: howl2go-[a-z]*\):dev\$/\1:$tag/" -e "s/^\( *version:\) dev\$/\1 \"$tag\"/" "$manifest"
+  sed -e "s/^\( *image: howl2go-[a-z]*\):SET-BY-DEPLOY\$/\1:$tag/" -e "s/^\( *version:\) SET-BY-DEPLOY\$/\1 \"$tag\"/" "$manifest"
   echo ---
 done)"
-# CRLF, a quoted image or a registry prefix would slip past the pattern and quietly keep :dev.
+# CRLF, a quoted image or a registry prefix would slip past the pattern and keep the placeholder.
 # Whole-line matches, so a hardcoded tag that merely starts with this one (1.2.0-old for 1.2.0) is caught too.
 # '.' is the only character the tag pattern allows that a regex treats specially.
 re="${tag//./\\.}"

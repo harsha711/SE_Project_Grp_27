@@ -1,22 +1,27 @@
 #!/usr/bin/env bash
 # Deploys staging to the cluster kubectl points at. Safe to re-run.
 # Optional: GROQ_API_KEY in the environment is stored in backend-secrets on the first run.
-# Optional: IMAGE_TAG picks the image tag and version label for the app and seed (default dev).
+# Required: IMAGE_TAG, the image tag and version label for the app and seed, such as the commit SHA.
 set -euo pipefail
 cd "$(dirname "$0")"
 ns=staging
-tag="${IMAGE_TAG:-dev}"
+tag="${IMAGE_TAG:-}"
+# A tag that names one build, so a restart can't pick up different code and the version label says what runs.
+if [[ -z "$tag" || "$tag" == dev || "$tag" == latest || "$tag" == SET-BY-DEPLOY ]]; then
+  echo "Set IMAGE_TAG to the build to deploy, such as the commit SHA; '${tag}' doesn't name one build" >&2
+  exit 2
+fi
 # Also a valid label value, and leaves nothing for sed to interpret. Quoted below so 1234567 stays a string.
 if [[ ! "$tag" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$ ]]; then
   echo "IMAGE_TAG must be 1-63 letters, digits, '.', '_' or '-', starting and ending alphanumeric" >&2
   exit 2
 fi
-# The manifests name the :dev images; rewriting them on every run keeps a re-run from reverting to dev.
+# The manifests carry a placeholder tag; rewriting it on every run keeps a re-run on the tag it was given.
 render() {
   local out
-  out="$(sed -e "s/^\( *image: howl2go-[a-z]*\):dev\$/\1:$tag/" -e "s/^\( *version:\) dev\$/\1 \"$tag\"/" "$1")"
-  # CRLF, a quoted image or a registry prefix slips past the pattern and would quietly keep :dev.
-  if [[ "$tag" != dev ]] && grep 'image:.*howl2go-' <<<"$out" | grep -qv ":${tag//./\\.}\$"; then
+  out="$(sed -e "s/^\( *image: howl2go-[a-z]*\):SET-BY-DEPLOY\$/\1:$tag/" -e "s/^\( *version:\) SET-BY-DEPLOY\$/\1 \"$tag\"/" "$1")"
+  # CRLF, a quoted image or a registry prefix slips past the pattern and would deploy an image that doesn't exist.
+  if grep -q SET-BY-DEPLOY <<<"$out" || grep 'image:.*howl2go-' <<<"$out" | grep -qv ":${tag//./\\.}\$"; then
     echo "$1: an image line wasn't rewritten to :$tag" >&2
     return 1
   fi
@@ -73,7 +78,7 @@ fi
 seed_failed="$(kubectl get job seed-fastfood -n "$ns" -o 'jsonpath={.status.conditions[?(@.type=="Failed")].status}')"
 if [[ "$seed_failed" == True ]]; then
   echo 'Seed Job failed. Inspect: kubectl logs job/seed-fastfood -n staging' >&2
-  echo 'After fixing the cause, run: kubectl delete job/seed-fastfood -n staging && deploy/staging/deploy.sh' >&2
+  echo "After fixing the cause, run: kubectl delete job/seed-fastfood -n staging && IMAGE_TAG=$tag deploy/staging/deploy.sh" >&2
   exit 1
 fi
 kubectl wait --for=condition=complete job/seed-fastfood -n "$ns" --timeout=180s
