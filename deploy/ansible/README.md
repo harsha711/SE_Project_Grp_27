@@ -86,7 +86,7 @@ Then pass `-i <inventory-file>` instead of the inline host. Exactly one host goe
 
 If you replace an agent reservation, the old node stays in the cluster as NotReady. The playbook waits only for the nodes in the inventory, so the run still passes, but delete the old node with `sudo k3s kubectl delete node <old-node-name>` on the server so pods still bound to it are cleaned up instead of waiting out the eviction timeout.
 
-Every node builds and imports the `:dev` images itself, since there is no registry, so pods can run on any node. The deploy and checks run on the server. A failure on any node stops the run on all of them before the deployed revision is recorded.
+Every node builds and imports the images itself, tagged only with the deployed commit, since there is no registry, so pods can run on any node. The deploy and checks run on the server. A failure on any node stops the run on all of them before the deployed revision is recorded.
 
 ## Production with a database host
 
@@ -116,7 +116,7 @@ Without a `db` group these plays do nothing. Images are built and imported on ea
 
 Run the same command with the same commit and VM, saving the output to `/tmp/howl2go-provision-second.log`. Compare the recap and record the two `real` times. The second run should report `changed=0` and `failed=0`; do not call it idempotent until the actual VM output confirms this. Temporary controller archive creation/removal and read-only checks do not count as target changes.
 
-Images are rebuilt when the deployed commit changes. After import, the application pods restart so the existing `:dev` tags take effect. The successful revision is written to `/opt/howl2go/deployed-revision` only after the application checks pass. After manually resetting Docker or K3s's image store, remove that marker before rerunning. Check mode is unsupported because it cannot validate a cluster that has not been provisioned.
+Images are rebuilt when the deployed commit changes. `deploy.sh` runs with `IMAGE_TAG` set to that commit, so staging rolls to the new images, and a rerun of the same commit leaves the pods alone. The run fails if either staging Deployment names any other image. The successful revision is written to `/opt/howl2go/deployed-revision` only after the application checks pass. After manually resetting Docker or K3s's image store, remove that marker before rerunning. Check mode is unsupported because it cannot validate a cluster that has not been provisioned.
 
 The kubeconfig remains root-readable on the VM. To inspect a failure:
 
@@ -317,3 +317,14 @@ The production reservations above plus one Ubuntu 24.04.5 agent reservation, so 
 Production's Secret, slots and menu item IDs were unchanged throughout, and the cart resolved to the same item after every run.
 
 Not tested on VCL: a database container whose data is outside the `howl2go-mongo` volume, since that would mean replacing the live database. The script tests cover it.
+
+### VCL results, 2026-11-14, staging on the commit tag without `:dev`
+
+Revision `be8b0f2` ran against the two reservations from the "production on a commit tag" runs above. Before it, staging ran `:dev` images built from a throwaway test commit (#94 merged with the menu import branch), live production green ran `debd4e5` and idle blue ran `79edd26`.
+
+| Run | Elapsed | Recap (db / server) | Interpretation |
+| --- | --- | --- | --- |
+| New revision | 274.33 s | `changed=0` / `changed=6`, both `failed=0` | Images built and imported under `be8b0f2` only; staging's backend and frontend rolled to `howl2go-*:be8b0f2…` with a matching `version` label |
+| Same revision, repeated | 68.85 s | `changed=0` on both, `failed=0` | Staging stayed on the commit; idempotency confirmed |
+
+Production kept `debd4e5` on green and `79edd26` on blue, and a cart created earlier still resolved.

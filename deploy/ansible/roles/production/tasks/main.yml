@@ -163,15 +163,16 @@
       ansible.builtin.set_fact:
         seed_job: >-
           {{ seed_manifest.content | b64decode
-             | regex_replace('(?m)^( *image:) howl2go-backend:dev$', '\1 ' ~ live_backend_image.stdout)
+             | regex_replace('(?m)^( *image:) howl2go-backend:SET-BY-DEPLOY$', '\1 ' ~ live_backend_image.stdout)
              | regex_replace('(?m)^( *)containers:$', '\1imagePullSecrets:\n\1  - name: ghcr-pull\n\1containers:') }}
 
-    # Checked before the Job exists: a manifest the patterns miss would seed with :dev or without the pull Secret.
+    # Checked before the Job exists: a manifest the patterns miss would name an image that doesn't exist, or lack
+    # the pull Secret.
     - name: Require the seed Job to use the live backend image
       ansible.builtin.assert:
         that:
           - "('image: ' ~ live_backend_image.stdout) in seed_job"
-          - "'image: howl2go-backend:dev' not in seed_job"
+          - "'SET-BY-DEPLOY' not in seed_job"
           # A block scalar: unquoted, the ': ' in the pattern makes this item a mapping, which ansible-core 2.19 rejects.
           - >-
             seed_job is search('(?m)^ *imagePullSecrets:\n *- name: ghcr-pull\n *containers:$')
