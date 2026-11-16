@@ -225,9 +225,6 @@ class MongoScriptTests(unittest.TestCase):
                 self.assertNotEqual(self.run_script("backup.sh", str(self.root / "backups"), keep).returncode, 0)
                 self.assertFalse(self.calls.exists())
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_restore_reads_the_dump_and_refuses_a_missing_or_cut_off_one(self):
         dump = self.root / "dump.archive.gz"
         subprocess.run(["sh", "-c", f"echo data | gzip > {dump}"], check=True)
@@ -242,3 +239,7 @@ if __name__ == "__main__":
             with self.subTest(path=path):
                 self.assertNotEqual(self.run_script("restore.sh", path).returncode, 0)
                 self.assertFalse(self.calls.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
