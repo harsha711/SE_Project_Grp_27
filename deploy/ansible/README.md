@@ -375,3 +375,16 @@ Revision `be8b0f2` ran against the two reservations from the "production on a co
 | Same revision, repeated | 68.85 s | `changed=0` on both, `failed=0` | Staging stayed on the commit; idempotency confirmed |
 
 Production kept `debd4e5` on green and `79edd26` on blue, and a cart created earlier still resolved.
+
+### VCL results, 2026-11-15, backups and a restore
+
+The server, agent and `db` reservations from the runs above. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#131 to #136), so the recap counts cover all of them. The cluster had been built before replicas were spread across nodes: each production slot had 1 replica, Traefik had 1, and the backend was live on green and the frontend on blue.
+
+- **First run:** the MongoDB container was replaced by the pinned `mongo:4.4.30` image with its data intact (1146 menu items afterwards, and a dump of the same size as one taken by hand before the run), and the run took the first dump on the `db` host: one 39 695 byte `howl2go-<UTC time>.archive.gz` in a root-only directory, with the timer waiting for 03:00 UTC.
+- **Server copy:** a Job created from the `mongo-backup` CronJob completed in 98 s (most of it the first image pull) and wrote a 39 701 byte dump to the server, which passed `gzip -t`.
+- **Restore:** with all 1146 menu items deleted and a collection added by hand, `howl2go-mongo-restore` on the newest dump brought back 1146 items with the same first `_id`, and left the hand-added collection alone. The backend's readiness check answered 200 afterwards.
+- **Restore from the server copy after losing the database:** with a test user and a test cart added, a new server dump was taken, the whole `howl2go` database was dropped, and the dump was copied across and restored with the commands above. The menu (1146 items, same first `_id`), the user and the cart were back, and readiness answered 200.
+- **Bad input:** a missing file and a dump cut to 1000 bytes were both refused with exit code 2, and the database was unchanged.
+- A repeat run reported `changed=0` on all three hosts.
+
+Not tested on VCL: the timer firing by itself at 03:00 UTC, the 7-dump limit, and a restore onto a new `db` reservation (the database was dropped on the same host instead).
