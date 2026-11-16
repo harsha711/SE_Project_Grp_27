@@ -240,5 +240,23 @@ print(json.dumps({'kind':'List','items':[x for x in json.loads((root/'data.json'
                 self.assertEqual(call[-2:], ["-o", "json"])
 
 
+class DeadlineTests(unittest.TestCase):
+    def test_expired_inventory_deadline_never_calls_kubectl(self):
+        with patch.object(planner.subprocess, "run") as run:
+            with self.assertRaises(planner.PlanError):
+                planner.collect("fixture-context", deadline=1, clock=lambda: 1)
+            run.assert_not_called()
+
+    def test_slow_first_read_does_not_start_another_read(self):
+        times = iter([0, 2])
+        with patch.object(planner.subprocess, "run") as run:
+            run.return_value.stdout = '{"kind":"List","items":[]}'
+            with self.assertRaises(planner.PlanError):
+                planner.collect("fixture-context", deadline=1, clock=lambda: next(times))
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.kwargs["timeout"], 1)
+            self.assertIn("--request-timeout=1.000000s", run.call_args.args[0])
+
+
 if __name__ == "__main__":
     unittest.main()

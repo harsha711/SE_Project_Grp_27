@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 
 
 LABELS = {"app.kubernetes.io/name": "howl2go",
@@ -158,17 +159,22 @@ def _build_plan(context, objects):
     return plan
 
 
-def collect(context):
+def collect(context, *, deadline=None, clock=time.monotonic):
     context_name(context)
     queries = [("deployment/backend", "service/backend"),
                ("replicasets,pods", "-l", SELECTOR),
                ("endpointslices", "-l", "kubernetes.io/service-name=backend")]
     objects = []
     for query in queries:
+        remaining = float("inf") if deadline is None else deadline - clock()
+        require(remaining >= 0.001, "Staging inventory deadline exceeded")
+        request_timeout = "10s" if deadline is None else f"{min(10, remaining):.6f}s"
         command = ["kubectl", "--context", context, "--namespace", "staging",
-                   "--request-timeout=10s", "get", *query, "-o", "json"]
+                   f"--request-timeout={request_timeout}", "get", *query, "-o", "json"]
         try:
-            result = subprocess.run(command, capture_output=True, text=True, check=True, timeout=20)
+            result = subprocess.run(command, capture_output=True, text=True, check=True,
+                                    timeout=min(20, remaining))
+            require(deadline is None or clock() <= deadline, "Staging inventory deadline exceeded")
             data = json.loads(result.stdout)
             require(isinstance(data, dict) and data.get("kind") in ("List", "EndpointSliceList") and
                     isinstance(data.get("items"), list), "kubectl returned an invalid resource list")
