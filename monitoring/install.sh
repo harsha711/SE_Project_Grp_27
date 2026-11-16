@@ -13,8 +13,9 @@ if [ -n "${GRAFANA_ADMIN_PASSWORD+set}" ]; then
   password="$GRAFANA_ADMIN_PASSWORD"
   # helm and kubectl don't need it in their environment
   unset GRAFANA_ADMIN_PASSWORD
-  # Letters and digits only: Grafana expands ${...} and $__env{...} inside the value
-  if ! [[ "$password" =~ ^[A-Za-z0-9]{12,}$ ]]; then
+  # Letters and digits only: Grafana expands ${...} and $__env{...} inside the value. Checked in the C locale,
+  # since in others, such as en_US.UTF-8, the range A-Z also matches accented letters.
+  if ! ( LC_ALL=C; [[ "$password" =~ ^[A-Za-z0-9]{12,}$ ]] ); then
     echo "ERROR: GRAFANA_ADMIN_PASSWORD must be at least 12 letters and digits, with no spaces or line endings." >&2
     exit 1
   fi
