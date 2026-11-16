@@ -17,8 +17,9 @@ restore() {
     mongorestore --quiet --username "$MONGO_INITDB_ROOT_USERNAME" --authenticationDatabase admin --config "$config" \
       --nsInclude "howl2go.*" --drop --archive --gzip "$@"' sh "$@" < "$dump"
 }
+# No -i: the pipe is inside the container, and -i would read whatever the caller has on stdin, such as a script.
 drop_check_copy() {
-  docker exec -i howl2go-mongo sh -c '
+  docker exec howl2go-mongo sh -c '
     printf "if (!db.getSiblingDB(\"admin\").auth(\"%s\", \"%s\")) quit(3); db.getSiblingDB(\"howl2go_restore_check\").dropDatabase();\n" \
       "$MONGO_INITDB_ROOT_USERNAME" "$MONGO_INITDB_ROOT_PASSWORD" | mongo --quiet --norc >/dev/null' ||
     echo "Could not drop the howl2go_restore_check database; drop it by hand" >&2

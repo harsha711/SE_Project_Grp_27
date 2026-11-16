@@ -182,6 +182,7 @@ class MongoScriptTests(unittest.TestCase):
         self.assertEqual(calls.count("mongorestore"), 2)
         self.assertLess(calls.index("--nsTo howl2go_restore_check.*"), calls.rindex("mongorestore"))
         self.assertEqual(calls.count("dropDatabase"), 1)
+        self.assertIn("exec howl2go-mongo sh -c", calls)
         self.calls.unlink()
         # A dump mongorestore can't read stops at the separate database, which is still dropped.
         result = self.run_script("restore.sh", str(dump), EXEC_RC="1")
