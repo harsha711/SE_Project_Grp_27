@@ -116,6 +116,8 @@ Without a `db` group these plays do nothing. Images are built and imported on ea
 
 Run the same command with the same commit and VM, saving the output to `/tmp/howl2go-provision-second.log`. Compare the recap and record the two `real` times. The second run should report `changed=0` and `failed=0`; do not call it idempotent until the actual VM output confirms this. Temporary controller archive creation/removal and read-only checks do not count as target changes.
 
+Run one playbook at a time against the same hosts. The production lock covers only the production play; two runs started together can collide on a shared host, for example in `systemctl daemon-reload`, and the one that fails stops before production.
+
 Images are rebuilt when the deployed commit changes. `deploy.sh` runs with `IMAGE_TAG` set to that commit, so staging rolls to the new images, and a rerun of the same commit leaves the pods alone. The run fails if either staging Deployment names any other image. The successful revision is written to `/opt/howl2go/deployed-revision` only after the application checks pass. After manually resetting Docker or K3s's image store, remove that marker before rerunning. Check mode is unsupported because it cannot validate a cluster that has not been provisioned.
 
 The kubeconfig remains root-readable on the VM. To inspect a failure:
@@ -357,3 +359,21 @@ The server, agent and `db` reservations from the runs above. The runs used a thr
 - **Release by the wrong holder:** `lock.sh release` as another holder changed nothing. After the real holder released it, the next playbook run passed.
 
 Not tested on VCL: two runs started in the same second, and a lock that expires after 1800 s. The script tests cover both.
+
+### VCL results, 2026-11-16, killed and concurrent runs
+
+Four new reservations: server, agent, `db` and a spare. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#173 to #177), so the recap counts cover all of them. The first round used that commit before the fixes added the same day. During the second round VCL re-provisioned the server reservation as a blank VM and the agent became unreachable, so the cluster was rebuilt from blank VMs (the server and two new agents) against the existing `db` host, on the commit with all the fixes.
+
+First round:
+
+- **Held lock:** with the lock taken by hand as `manual-test`, `deploy-candidate.sh`, `switch-slot.sh`, `slo-gate.sh` and `rollback.sh` each stopped with exit code 1 naming the holder. Production was unchanged, and the lock stayed with its holder.
+- **Expiry:** a lock taken with a 20 s duration blocked another holder before it expired and was taken over afterwards.
+- **Same holder name:** a lock taken by hand with the name the playbook used, `ansible-playbook <commit>`, let a run straight through, and that run then released it. The playbook now names each run separately.
+
+Second round, with a holder per run:
+
+- **Killed run:** a run was killed with `SIGKILL` inside the production role, so its release step never ran, and the Lease stayed with that run for 1800 s. The next run failed only at "Take the production lock", with `changed=0` and production answering 200, and printed "production is locked by '<holder>' until <time> UTC. If that run is no longer going: kubectl delete lease production-change -n production". After that command the next run reported `changed=0` and removed its Lease.
+- **Racing acquires:** in 5 rounds of two `lock.sh acquire production` calls started together, exactly one won each round (each side won at least once), and the other named the winner.
+- **Two playbook runs started together:** one passed with `changed=0`. The other failed on the `db` host when both ran `systemctl daemon-reload` at once ("Transport endpoint is not connected"), and stopped with `changed=0` before the production play, so the lock wasn't contested.
+
+Not tested on VCL: a run killed while it was writing to production (the kill landed during a read), and a lock that expires after the full 1800 s.
