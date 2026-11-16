@@ -120,3 +120,14 @@ A release takes about 15 minutes per component, twice that when a check runs aga
 `changed-components.sh` decides what a release needs: it compares the commit being released with the commit in the live version label, so a version that was rejected or rolled back counts as not released yet. A component whose live version names no commit this repository knows, such as `dev`, is always printed.
 
 `release-version.sh` asks GitHub which pull request brought the commit in. A merged release branch named `release/vX.Y.Z` or `release-X.Y.Z` gives `X.Y.Z-<short sha>`, anything else the short sha alone. It needs `GITHUB_TOKEN` and `GITHUB_REPOSITORY`, which GitHub Actions sets, and falls back to the short sha without them.
+
+## Tests
+
+`tests/run.sh` runs the tests for `slo-gate.sh` and `synthetic-traffic.sh`. They use a fake `kubectl` from a temp folder, so they need no cluster, only bash, GNU `date` and `node`:
+
+    scripts/release/tests/run.sh
+
+Each `*.test.sh` in `tests/` also runs on its own, and each exits 1 if any of its checks fails. The whole run takes about 4 minutes, most of it one traffic case that waits for the Job's deadline.
+
+-   `slo-gate.test.sh` gives the gate Prometheus values, pod histories and traffic results, and checks the exit code and that the result file is valid JSON whose `passed` matches it
+-   `synthetic-traffic.test.sh` plays the k6 Job's outcomes and checks the exit codes: 0 for passing traffic, 1 for failing traffic or refused input, 2 when the traffic couldn't be run or read
