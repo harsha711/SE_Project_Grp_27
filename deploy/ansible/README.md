@@ -110,7 +110,7 @@ After the cluster play, two more plays run:
 
 MongoDB uses host networking rather than a published port. Docker accepts a published port in its own forwarding rules before the INPUT chain is checked, so a port published that way is reachable from any VCL address even with a scoped INPUT rule. With host networking, the scoped rule and VCL's final reject are what decide.
 
-Without a `db` group these plays do nothing. Images are built and imported on each node, not pulled from a registry, so a node that joins after production's first deploy doesn't have that commit's image and can't run its slots until they are released from a registry (#80).
+Without a `db` group these plays do nothing. Images are built and imported on each node, not pulled from a registry, so a node that joins after production's first deploy doesn't have that commit's image and can't run its slots until they are released from a registry (#80). Because each slot's two replicas must run on different nodes, the replica placed on that node stays in `ImagePullBackOff`: a restart or rollout of the slot times out, and the release SLO gate fails on its missing-pod check. Until the first release from the registry, copy the image to the new node (`docker save` on an old node, `k3s ctr images import` on the new one), or provision every node before production's first deploy.
 
 ## Repeat and record idempotency
 
@@ -249,6 +249,25 @@ Checked after the first run:
 - The password and URI do not appear in either run's output.
 
 Not tested: a connection from a VCL address outside the node list, since no such host was available, and a run against a blank `db` reservation.
+
+### VCL results, 2026-11-12, replicas spread across nodes
+
+The same three reservations ran revision `d660b8b`. Traefik runs 2 replicas, the frontend, backend and each production slot run 2 replicas required on different nodes, and pods on a lost node are replaced after 30 s. The playbook created the Traefik change and updated staging. The four production slot Deployments were then applied by hand with `kubectl apply`, since `setup-production.sh` leaves existing slots alone; their image and version label matched the running pods.
+
+Before the test, every component had one replica on each node. One production frontend request returned 504 straight after the production rollout; the next ten returned 200.
+
+**Losing the agent node, repeated.** K3s was stopped on the agent with `k3s-killall.sh` while a probe on the server checked the staging and production frontends through ingress and both backends' readiness through their Services, about once a second. Each failed request is a 2 s timeout.
+
+| | Failed after the kill | Failures between | Before #90 |
+| --- | --- | --- | --- |
+| Staging frontend | 8 of 410 | 7 s and 53 s | down until 372 s |
+| Production frontend | 6 of 410 | 7 s and 50 s | down until 353 s |
+| Production backend | 3 of 410 | 20 s and 50 s | down until 351 s |
+| Staging backend | 409 of 410 | throughout | down throughout |
+
+The remaining failures fall inside the window before the agent was marked NotReady, when the Services still sent some requests to its pods. Replacement pods started on the server after the 30 s toleration. The staging backend stays down because staging's MongoDB volume is on the agent; production uses the database host.
+
+After the agent was restarted it became Ready and the staging backend recovered, but every application and Traefik pod stayed on the server. Kubernetes does not move running pods back, so the cluster has no spread again until pods are recreated, for example by the next rollout. Losing the server, the only control-plane node, was not tested.
 
 ### VCL results, 2026-11-13, joining and losing an agent
 
