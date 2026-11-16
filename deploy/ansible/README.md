@@ -350,3 +350,13 @@ Revision `be8b0f2` ran against the two reservations from the "production on a co
 | Same revision, repeated | 68.85 s | `changed=0` on both, `failed=0` | Staging stayed on the commit; idempotency confirmed |
 
 Production kept `debd4e5` on green and `79edd26` on blue, and a cart created earlier still resolved.
+
+### VCL results, 2026-11-15, firewall rules from the inventory
+
+The server, agent and `db` reservations from the runs above. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#131 to #136), so the recap counts cover all of them. The cluster had been built before replicas were spread across nodes: each production slot had 1 replica, Traefik had 1, and the backend was live on green and the frontend on blue.
+
+- **First run:** each host ended with one rule, tagged with the sorted node list (`howl2go-peers 10.40.128.220,10.40.131.29` on the nodes, `howl2go-mongo …` on the `db` host). A repeat run reported `changed=0` on all three hosts.
+- **Stale rules:** a rule tagged `howl2go-peers 10.9.9.9` added by hand on the agent, and one tagged `howl2go-mongo 10.9.9.9` on the `db` host, were both removed by the next run (`changed=1` on each host), and the correct rules stayed.
+- **`--limit` without the agent:** a run limited to the server and the `db` host kept both node addresses in the server's rule and in the MongoDB rule, with `changed=0` for the firewall tasks.
+
+Not tested on VCL: a reboot of a node, and an inventory with a node removed. The script tests cover a shorter node list.
