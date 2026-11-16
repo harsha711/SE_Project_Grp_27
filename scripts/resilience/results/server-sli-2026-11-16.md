@@ -12,7 +12,9 @@ These read-only supplements assess the exact deployed `a48dd13` recording rules 
 | mongo-pause | 47.500 | 464.783 | passed | client availability missed |
 | provider | 47.537 | 479.660 | passed | retryable status missed |
 
-The process case aborted at its client failure budget and has no complete post window. No complete server SLO pass is claimed for that aborted attempt. Its partial observations and verified cleanup are retained separately in #163.
+| process repeat | 47.537 | 479.714 | passed | passed; earlier abort retained |
+
+The earlier process attempt aborted at its client failure budget and has no complete post window. No server SLO pass is claimed for that older attempt. The fully timed repeat has complete controls and its own supplement; both outcomes remain in #163.
 
 The MongoDB case is the key scope difference: **309 of 975 client requests failed and 126 iterations were dropped** in its defined fault interval, while matched-route server histograms passed. Connection failures, dropped work and pre-route session-store errors are outside those route-class measurements. Server success cannot replace client availability checks.
 
