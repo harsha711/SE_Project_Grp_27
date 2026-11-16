@@ -1,7 +1,8 @@
 name: Production release
 # Merging a release branch into main deploys it. Each component whose code changed since the version that's
 # live goes through scripts/release/release.sh: blue/green with test traffic, the SLO gate and automatic
-# rollback. CI ran lint and tests on the release PR, and runs them again on this push.
+# rollback. Lint and tests gate the merge: main only accepts a pull request once backend-test, frontend-test
+# and semgrep pass on it. CI runs them again on this push, but this workflow doesn't wait for that run.
 on:
     push:
         branches: [main]

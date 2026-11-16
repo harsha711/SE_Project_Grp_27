@@ -6,7 +6,7 @@ Production runs each component in two slots, blue and green (see `deploy/product
 
 1.  Feature branches go into `dev` through pull requests, where CI runs lint, tests and Semgrep (see [CI.md](CI.md)).
 2.  A release starts as a branch from `dev` named `release/vX.Y.Z`. Fixes found while testing it go onto that branch.
-3.  The release branch goes into `main` through a pull request. CI runs the lint and test gates on that pull request, and again on the push to `main`.
+3.  The release branch goes into `main` through a pull request. `main` only accepts it once CI's lint and test gates (`backend-test`, `frontend-test` and `semgrep`) pass on that pull request. CI runs them again on the push to `main`, but the release doesn't wait for that run.
 4.  Merging into `main` starts `.github/workflows/production.yml`, which releases every component whose code changed (below).
 5.  Once the release has gone live (the production run below passed), `main` goes back into `dev` through a pull request and the release is published with `gh release create vX.Y.Z --target main --generate-notes`.
 
@@ -14,7 +14,7 @@ A hotfix branches from `main`, goes into `main` through a pull request, which re
 
 Staging is the `staging` namespace on the same cluster, with its own frontend, backend and MongoDB. It's deployed by the Ansible playbook (`deploy/ansible/README.md`) from the commit it's run at, and it's where a release candidate is tested before it goes to `main`.
 
-The preview a release goes through is something else: it's the idle slot in `production`, with production's configuration and database, which only the release's test traffic reaches. Staging shows the code works; the preview shows this deployment works in production before users are moved to it.
+The preview a release goes through is something else: it's the idle slot in `production`, with production's configuration and database. It's meant for the release's test traffic only, but it isn't closed off yet: the ingress routes `preview.howl2go.test` to it, and the cluster's firewall forwards traffic to pods from any source, so a request from another machine on the network reaches it during a release. Such requests count toward the frontend's gate, whose numbers come from Traefik's preview Service, and they write to production's database. [#135](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/135) tracks closing it. Staging shows the code works; the preview shows this deployment works in production before users are moved to it.
 
 ## What production.yml does
 
@@ -28,7 +28,7 @@ When both components changed, the backend goes first and the frontend starts onl
 
 The version is `X.Y.Z-<short sha>` when the commit came from a merged `release/vX.Y.Z` branch, and the short sha otherwise. Only one release runs at a time. A newer push waits for the running one instead of cancelling it. GitHub keeps one waiting run, so after several pushes only the newest waits, and it holds the changes of the ones before it. A run on `main` can be started again by hand from the Actions tab.
 
-The deploy jobs need a self-hosted runner on the machine that runs K3s: the CI runner can't reach the cluster's API. A runner only connects out to GitHub, so nothing has to be opened on that machine. It runs releases with the cluster's kubeconfig, so it must never run pull-request code. Register it with `--no-default-labels --labels deploy`: without the default `self-hosted` label, the CI workflows' jobs can't land on it, and only this workflow's `runs-on: deploy` jobs do. Until one is registered, leave `PRODUCTION_RELEASES` off (below) and run a release by hand on the cluster's machine with the same scripts:
+The deploy jobs need a self-hosted runner on the machine that runs K3s: the CI runner can't reach the cluster's API. A runner only connects out to GitHub, so nothing has to be opened on that machine. It runs releases with the cluster's kubeconfig, so it must never run pull-request code. Register it with `--no-default-labels --labels deploy`: without the default `self-hosted` label, the CI workflows' jobs can't land on it. That keeps CI off it, but it isn't a hard boundary: a workflow file pushed to any branch of this repository can ask for `runs-on: deploy` and would run with the cluster's kubeconfig. That's acceptable only because the repository is private and only collaborators can push to it, so anyone with push access can reach production through this runner. Until one is registered, leave `PRODUCTION_RELEASES` off (below) and run a release by hand on the cluster's machine with the same scripts:
 
     git checkout <commit>
     version="$(scripts/release/release-version.sh)"
@@ -58,7 +58,7 @@ The gate reads Prometheus, so the monitoring stack (`monitoring/install.sh`) has
 | Situation | What to do |
 | --- | --- |
 | A release is misbehaving after it finished | `scripts/release/rollback.sh <component> production`. The previous slot is still running, so users move back in seconds |
-| A release is still running | Nothing: its live check rolls back on its own. Cancelling the workflow rolls back if users were already switched, and otherwise retires the candidate |
+| A release is still running | Nothing: its live check rolls back on its own. Cancelling the workflow, or reaching its time limit, rolls back if users were already switched, and otherwise retires the candidate, if that finishes in time: GitHub sends SIGINT, SIGTERM about 7.5 s later and SIGKILL about 2.5 s after that, which can't be caught. A slow cleanup can be cut off before it removes the release lock. Then check which slot users are on (`scripts/release/active-slot.sh <component> production`) and remove the lock with `kubectl delete configmap release-lock -n production` |
 | A release was rejected or rolled back | Users stay on the previous version, but `main` holds the change that failed, so the next release would carry it too. When the cause is clear and the fix small, fix it forward with a hotfix branch into `main`. When it isn't, revert the merge (`git revert -m 1 <merge commit>`) through a pull request and fix it on a normal branch afterwards. Either one is released through the same checks |
 | A change has to be undone for good | `git revert` it on a hotfix branch and release that. Versions only move forward: `release.sh` refuses a version older than the live one, and every release passes the same checks |
 
