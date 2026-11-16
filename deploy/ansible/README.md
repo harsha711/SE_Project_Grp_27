@@ -360,3 +360,13 @@ The server, agent and `db` reservations from the runs above. The runs used a thr
 - **`--limit` without the agent:** a run limited to the server and the `db` host kept both node addresses in the server's rule and in the MongoDB rule, with `changed=0` for the firewall tasks.
 
 Not tested on VCL: a reboot of a node, and an inventory with a node removed. The script tests cover a shorter node list.
+
+### VCL results, 2026-11-16, reboots and a removed node
+
+Four new reservations: server, agent, `db` and a spare. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#173 to #177), so the recap counts cover all of them. The first round used that commit before the fixes added the same day. During the second round VCL re-provisioned the server reservation as a blank VM and the agent became unreachable, so the cluster was rebuilt from blank VMs (the server and two new agents) against the existing `db` host, on the commit with all the fixes.
+
+- **Reboot:** the agent and the `db` host were rebooted. The tagged rules on both were identical afterwards, MongoDB came back, the backend pods were ready again within 30 s of the hosts returning, and the next run reported `changed=0` (177.54 s).
+- **Rebuild:** the MongoDB rule on the `db` host still named the agent that had gone (`10.40.131.29`). The first run on the new nodes replaced it with the three new addresses.
+- **Node removed:** before the run, the node to be removed could connect to the server's 6443 and 10250 and to MongoDB's 27017. It was drained, then the playbook ran with an inventory without it: `failed=0` and `changed=2` on each host, all from the firewall tasks. No rule on any host named the removed node afterwards, and it could no longer connect to 6443 or 10250 on either remaining node, or to 27017. After its `k3s-agent` was stopped and the node deleted, the next run reported `changed=0` (240.79 s), and production, staging and preview answered 200.
+
+Not tested on VCL: removing a node in another order, for example deleting it before the run.
