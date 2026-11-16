@@ -359,3 +359,20 @@ The server, agent and `db` reservations from the runs above. The runs used a thr
 | After `kubectl scale deployment backend-blue --replicas=1` and deleting the `traefik` HelmChartConfig | 242.83 s, then 154.92 s | Traefik task `changed`, then the production setup task `changed` | The Traefik config was back after the first run. That run was stopped before production on purpose (a held production lock, #133); the next one returned `backend-blue` to 2 replicas |
 
 Not tested on VCL: a slot whose `imagePullSecrets` or tolerations had been edited. The script tests cover them.
+
+### VCL results, 2026-11-16, fresh builds and the monitoring round trip
+
+Four new reservations: server, agent, `db` and a spare. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#173 to #177), so the recap counts cover all of them. The first round used that commit before the fixes added the same day. During the second round VCL re-provisioned the server reservation as a blank VM and the agent became unreachable, so the cluster was rebuilt from blank VMs (the server and two new agents) against the existing `db` host, on the commit with all the fixes.
+
+| Run | Elapsed | Recap | Interpretation |
+| --- | --- | --- | --- |
+| First build from blank server, agent and `db` | 742.88 s | `failed=0` on all three | |
+| Repeated | 163.62 s | `changed=0` on all three | Idempotency confirmed |
+| After `monitoring/install.sh` (Helm 3.19.0, 59.91 s) | 175.78 s | `changed=0` on all three | The Traefik HelmChartConfig kept its resourceVersion and values, so the monitoring install and the playbook don't undo each other |
+| Rebuild: blank server and two new agents, existing `db` host | 1018.32 s | `failed=0` on all four | Each production slot's two replicas ran on different nodes. `howl2go.test` and `staging.howl2go.test` answered 200 |
+| Repeated | 242.50 s | `changed=0` on all four | |
+| After `monitoring/install.sh` on the rebuilt cluster (77 s) | 243.88 s | `changed=0` on all three | Same round trip, on the fixed commit |
+
+Draining one of the three nodes kept production answering 200, and each slot stayed spread over the two nodes left.
+
+Not tested on VCL: a slot whose `imagePullSecrets` or tolerations had been edited. The script tests cover them.
