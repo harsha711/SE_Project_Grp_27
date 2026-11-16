@@ -28,7 +28,7 @@ const report = {
 };
 writeFileSync(summaryPath, `${JSON.stringify(report, null, 2)}\n`);
 
-let status = 1;
+let status;
 try {
   if (process.argv.length !== 2) throw new Error('Configure the smoke test with environment variables; no arguments are accepted');
   const config = readConfig(process.env);
