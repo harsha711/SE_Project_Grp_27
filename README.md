@@ -149,7 +149,7 @@ graph LR
 ## 🛠️ Tech Stack
 
 **Frontend**
-- Next.js 15 with App Router
+- Next.js 16 with App Router
 - React 19 with TypeScript
 - Tailwind CSS 4
 - Framer Motion for animations
