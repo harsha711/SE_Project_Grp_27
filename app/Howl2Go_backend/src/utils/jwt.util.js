@@ -69,9 +69,9 @@ export const verifyToken = (token, isRefreshToken = false) => {
     });
   } catch (error) {
     if (error.name === 'TokenExpiredError') {
-      throw new Error('Token has expired');
+      throw new Error('Token has expired', { cause: error });
     } else if (error.name === 'JsonWebTokenError') {
-      throw new Error('Invalid token');
+      throw new Error('Invalid token', { cause: error });
     } else {
       throw error;
     }

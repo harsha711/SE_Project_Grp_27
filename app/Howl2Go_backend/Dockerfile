@@ -1,5 +1,5 @@
 # Backend Dockerfile for Howl2Go
-FROM node:22-alpine
+FROM node:22.23.5-alpine3.24
 
 # Set production mode early so npm and frameworks can optimize
 ENV NODE_ENV=production

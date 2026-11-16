@@ -1,0 +1,129 @@
+---
+- name: Validate the database host inputs before changing it
+  ansible.builtin.assert:
+    that:
+      - mongo_bind_ip is match('^[0-9]+(\.[0-9]+){3}$')
+      - mongo_peers is match('^[0-9]+(\.[0-9]+){3}(,[0-9]+(\.[0-9]+){3})*$')
+    fail_msg: Set mongo_iface to the private interface and run the cluster play first, so its node addresses are known.
+  vars:
+    mongo_bind_ip: "{{ hostvars[inventory_hostname]['ansible_' + mongo_iface].ipv4.address | default('') }}"
+
+- name: Install the container runtime and firewall tools
+  ansible.builtin.apt:
+    name: [docker.io, nftables, openssl]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Start Docker
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Create the root-only credentials directory
+  ansible.builtin.file:
+    path: "{{ mongo_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+# Hex needs no escaping in MONGODB_URI. printf is a shell builtin, so the password never becomes a process argument.
+- name: Generate the root credentials once
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    printf 'MONGO_INITDB_ROOT_USERNAME=howl2go\nMONGO_INITDB_ROOT_PASSWORD=%s\n' "$(openssl rand -hex 24)" > mongo.env.tmp
+    mv mongo.env.tmp mongo.env
+  args:
+    chdir: "{{ mongo_dir }}"
+    creates: "{{ mongo_dir }}/mongo.env"
+
+- name: Read the root credentials
+  ansible.builtin.slurp:
+    src: "{{ mongo_dir }}/mongo.env"
+  register: mongo_env
+  no_log: true
+
+- name: Keep the credentials for the production Secret
+  ansible.builtin.set_fact:
+    mongo_user: "{{ mongo_env.content | b64decode | regex_search('(?m)^MONGO_INITDB_ROOT_USERNAME=(\\S+)$', '\\1') | first | default('') }}"
+    mongo_password: "{{ mongo_env.content | b64decode | regex_search('(?m)^MONGO_INITDB_ROOT_PASSWORD=(\\S+)$', '\\1') | first | default('') }}"
+    mongo_bind_ip: "{{ hostvars[inventory_hostname]['ansible_' + mongo_iface].ipv4.address }}"
+  no_log: true
+
+- name: Require URI-safe credentials
+  ansible.builtin.assert:
+    that:
+      - mongo_user is match('^[A-Za-z0-9_]+$')
+      - mongo_password is match('^[0-9a-f]{32,}$')
+    fail_msg: "{{ mongo_dir }}/mongo.env needs a plain user name and a hex password of at least 32 characters."
+  no_log: true
+
+- name: Create the firewall configuration directory
+  ansible.builtin.file:
+    path: /etc/howl2go
+    state: directory
+    mode: '0755'
+
+- name: Record the cluster nodes allowed to reach MongoDB
+  ansible.builtin.copy:
+    content: "MONGO_PEERS={{ mongo_peers }}\n"
+    dest: /etc/howl2go/mongo-peers
+    mode: '0644'
+
+- name: Install the scoped MongoDB firewall rule
+  ansible.builtin.copy:
+    src: firewall.sh
+    dest: /usr/local/sbin/howl2go-mongo-firewall
+    mode: '0700'
+
+- name: Apply the MongoDB firewall rule
+  ansible.builtin.command: /usr/local/sbin/howl2go-mongo-firewall
+  environment:
+    MONGO_PEERS: "{{ mongo_peers }}"
+  register: mongo_firewall
+  changed_when: "'FIREWALL_UPDATED' in mongo_firewall.stdout"
+
+- name: Install the firewall startup service
+  ansible.builtin.copy:
+    src: howl2go-mongo-firewall.service
+    dest: /etc/systemd/system/howl2go-mongo-firewall.service
+    mode: '0644'
+
+- name: Enable the firewall rule across reboots
+  ansible.builtin.systemd_service:
+    name: howl2go-mongo-firewall
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Start MongoDB on the private address
+  ansible.builtin.script:
+    cmd: "mongo.sh {{ mongo_bind_ip }} {{ mongo_image }} {{ mongo_dir }}/mongo.env"
+  register: mongo_container
+  changed_when: "'MONGO_STARTED' in mongo_container.stdout"
+
+# The data volume keeps the password it was created with. Logging in, not just pinging, catches a lost or edited
+# mongo.env here, before the production play copies that password over the working one in backend-secrets.
+- name: Wait for MongoDB to accept the root credentials
+  ansible.builtin.command:
+    argv: [docker, exec, '-i', howl2go-mongo, mongo, '--quiet', '--norc']
+    stdin: |
+      if (!db.getSiblingDB('admin').auth({{ mongo_user | to_json }}, {{ mongo_password | to_json }})) quit(3);
+      print('AUTH_OK');
+  register: mongo_auth
+  changed_when: false
+  failed_when: false
+  retries: 24
+  delay: 5
+  until: mongo_auth.rc == 0 and 'AUTH_OK' in mongo_auth.stdout
+  no_log: true
+
+- name: Require MongoDB to accept the root credentials
+  ansible.builtin.assert:
+    that: mongo_auth.rc == 0 and 'AUTH_OK' in mongo_auth.stdout
+    fail_msg: >-
+      MongoDB is not up or rejects the password in {{ mongo_dir }}/mongo.env. If the file was lost or edited, restore
+      the password from MONGODB_URI in the production backend-secrets; the data volume still expects it.

@@ -1,6 +1,7 @@
 ---
 - name: Provision VCL staging
-  hosts: all
+  # The database host stays outside the cluster.
+  hosts: all:!db
   become: true
   gather_facts: true
   # A node that fails must not leave the others recording a successful deploy.
@@ -13,19 +14,19 @@
     k3s_is_server: "{{ inventory_hostname == k3s_server_host }}"
     k3s_node_ip: "{{ hostvars[inventory_hostname]['ansible_' + k3s_node_iface].ipv4.address | default('') }}"
     k3s_server_ip: "{{ hostvars[k3s_server_host]['ansible_' + k3s_node_iface].ipv4.address }}"
-    # Every node imports its own copy of the images, so a rebuild on any node restarts the pods.
-    images_changed_anywhere: "{{ ansible_play_hosts | map('extract', hostvars, 'images') | selectattr('changed') | list | length > 0 }}"
     k3s_peers: "{{ ansible_play_hosts_all | map('extract', hostvars, ['ansible_' + k3s_node_iface, 'ipv4', 'address']) | join(',') }}"
   pre_tasks:
     - name: Validate the target before changing it
       ansible.builtin.assert:
         that:
           - groups['all'] | length == 1 or groups['server'] | default([]) | length == 1
+          - groups['db'] | default([]) | length <= 1
+          - groups['db'] | default([]) | intersect(groups['server'] | default([])) | length == 0
           - ansible_distribution == 'Ubuntu'
           - ansible_distribution_version == '24.04'
           - ansible_architecture == 'x86_64'
           - not ansible_check_mode
-        fail_msg: Use dedicated Ubuntu 24.04 amd64 VCL VMs, with exactly one in the server group when there are several. Check mode is unsupported.
+        fail_msg: Use dedicated Ubuntu 24.04 amd64 VCL VMs, with exactly one in the server group when there are several and at most one separate db host. Check mode is unsupported.
 
     - name: Read the committed source revision on the controller
       ansible.builtin.command:
@@ -69,7 +70,9 @@
               - app/Howl2Go_frontend
               - app/data/fast-food/FastFoodNutritionMenuV3.csv
               - deploy/staging
+              - deploy/production
               - deploy/namespaces.yaml
+              - scripts/release
           run_once: true
           delegate_to: localhost
           become: false
@@ -106,29 +109,6 @@
           register: images
           changed_when: "'IMAGES_IMPORTED' in images.stdout"
 
-        - name: Find existing application deployments after importing new images
-          ansible.builtin.command:
-            argv:
-              - /usr/local/bin/k3s
-              - kubectl
-              - get
-              - deployments
-              - '-n'
-              - staging
-              - '-l'
-              - app.kubernetes.io/name=howl2go,app.kubernetes.io/component in (backend,frontend)
-              - '-o'
-              - name
-          when: k3s_is_server and images_changed_anywhere
-          register: existing_apps
-          changed_when: false
-
-        - name: Restart existing application pods before checking new image health
-          ansible.builtin.command:
-            argv: [/usr/local/bin/k3s, kubectl, rollout, restart, "{{ item }}", '-n', staging]
-          loop: "{{ existing_apps.stdout_lines | default([]) }}"
-          when: k3s_is_server and images_changed_anywhere
-
         - name: Deploy staging without logging the optional Groq key
           when: k3s_is_server
           ansible.builtin.command:
@@ -137,6 +117,8 @@
             KUBECONFIG: /etc/rancher/k3s/k3s.yaml
             PATH: "/usr/local/bin:{{ ansible_env.PATH }}"
             GROQ_API_KEY: "{{ lookup('ansible.builtin.env', 'GROQ_API_KEY') }}"
+            # Each node imported this revision's tag, so a new revision rolls the pods and a rerun keeps them
+            IMAGE_TAG: "{{ source_revision.stdout }}"
           register: deployment
           changed_when: "deployment.stdout is search('(?m) (created|configured)$')"
           no_log: true
@@ -147,6 +129,16 @@
             argv: [/usr/local/bin/k3s, kubectl, rollout, status, "deployment/{{ item }}", '-n', staging, '--timeout=180s']
           loop: [backend, frontend]
           changed_when: false
+
+        - name: Require staging to run this revision's images
+          when: k3s_is_server
+          ansible.builtin.command:
+            argv: [/usr/local/bin/k3s, kubectl, get, deployment, backend, frontend, '-n', staging, '-o', 'jsonpath={.items[*].spec.template.spec.containers[0].image}']
+          register: staging_images
+          changed_when: false
+          failed_when: >-
+            staging_images.rc != 0 or staging_images.stdout.split() | sort !=
+            ['howl2go-backend:' ~ source_revision.stdout, 'howl2go-frontend:' ~ source_revision.stdout]
 
         - name: Verify the frontend through ingress
           when: k3s_is_server
@@ -218,3 +210,38 @@
           delegate_to: localhost
           become: false
           changed_when: false
+
+- name: Provision the production database host
+  hosts: db
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+  vars:
+    # The cluster play records each node's private address, on the interface K3s uses. difference() has no fixed
+    # order, so the list is sorted to keep the firewall rule and its config file unchanged on a repeat run.
+    mongo_peers: "{{ groups['all'] | difference(groups['db']) | map('extract', hostvars, 'k3s_node_address') | sort | join(',') }}"
+  pre_tasks:
+    - name: Validate the database host before changing it
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == 'Ubuntu'
+          - ansible_distribution_version == '24.04'
+          - ansible_architecture == 'x86_64'
+        fail_msg: Use a dedicated Ubuntu 24.04 amd64 VCL VM for the database.
+  roles:
+    - mongo
+
+- name: Deploy production against the database host
+  hosts: server
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    db_host: "{{ groups['db'][0] }}"
+    revision_dir: "/opt/howl2go/{{ source_revision.stdout }}"
+  pre_tasks:
+    - name: Skip production when the inventory has no database host
+      ansible.builtin.meta: end_play
+      when: groups['db'] | default([]) | length == 0
+  roles:
+    - production
