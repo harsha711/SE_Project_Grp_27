@@ -11,7 +11,6 @@ These read-only supplements assess the exact deployed `a48dd13` recording rules 
 | network-latency | 48.619 | 492.197 | passed | passed |
 | mongo-pause | 47.500 | 464.783 | passed | client availability missed |
 | provider | 47.537 | 479.660 | passed | retryable status missed |
-
 | process repeat | 47.537 | 479.714 | passed | passed; earlier abort retained |
 
 The earlier process attempt aborted at its client failure budget and has no complete post window. No server SLO pass is claimed for that older attempt. The fully timed repeat has complete controls and its own supplement; both outcomes remain in #163.
