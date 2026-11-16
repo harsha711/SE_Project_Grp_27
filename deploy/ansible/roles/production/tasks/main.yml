@@ -61,14 +61,14 @@
   when: production_secret.stdout != '' and (production_secret.stdout.split(' ') + [''])[1] | b64decode != production_mongo_uri
   no_log: true
 
-- name: Create any missing production slots, Services and ingress
+- name: Create any missing production slots, Services and ingress, and update the settings of existing slots
   ansible.builtin.command:
     argv: [bash, "{{ revision_dir }}/scripts/release/setup-production.sh", production, "{{ source_revision.stdout }}"]
   environment:
     KUBECONFIG: /etc/rancher/k3s/k3s.yaml
     PATH: "/usr/local/bin:/usr/bin:/bin"
   register: production_setup
-  changed_when: production_setup.stdout is search('\] [1-9][0-9]* created')
+  changed_when: production_setup.stdout is search('\] [1-9][0-9]* created|, [1-9][0-9]* updated')
 
 - name: Read the production Secret version
   ansible.builtin.command:
