@@ -388,3 +388,22 @@ The server, agent and `db` reservations from the runs above. The runs used a thr
 - A repeat run reported `changed=0` on all three hosts.
 
 Not tested on VCL: the timer firing by itself at 03:00 UTC, the 7-dump limit, and a restore onto a new `db` reservation (the database was dropped on the same host instead).
+
+### VCL results, 2026-11-16, retention, a new `db` host and overlapping backups
+
+Four new reservations: server, agent, `db` and a spare. The runs used a throwaway integration commit that combined this change with the other production-safety changes (#173 to #177), so the recap counts cover all of them. The first round used that commit before the fixes added the same day. During the second round VCL re-provisioned the server reservation as a blank VM and the agent became unreachable, so the cluster was rebuilt from blank VMs (the server and two new agents) against the existing `db` host, on the commit with all the fixes.
+
+First round:
+
+- **Retention:** of 9 dumps, the newest 7 were kept, all passing `gzip -t`, with no temporary file left. systemd refuses more than 5 starts of the service within 10 s, so a burst of manual starts needs pauses.
+- **Restore onto a new `db` reservation:** a test user and cart were added on the first `db` host and a dump taken. The playbook then moved production to the spare reservation (new MongoDB, new password, `MONGODB_URI` updated, menu seeded). Restoring the dump there brought back the original menu IDs, the user and the cart. The backend's own login read them, and readiness answered 200.
+- **Restore twice:** restoring the same dump twice in a row left `dbHash` unchanged each time.
+- **Reboot of the `db` host:** the container and the timer came back, and the data was intact.
+
+Second round, with the per-run temporary file:
+
+- **Overlapping backups on the `db` host:** `systemctl start howl2go-mongo-backup.service` and 8 direct runs of `howl2go-mongo-backup` started together. All 9 succeeded, no temporary file was left, and every archive passed `gzip -t`. All 9 finished in the same second and so wrote the same name; each rename replaced a complete dump with another complete one.
+- **Retention with the script:** 9 runs a second apart into a scratch directory with a limit of 7 kept the newest 7.
+- **Two Jobs from the `mongo-backup` CronJob at once:** both completed, the dump passed `gzip -t`, and no temporary file was left.
+
+Not tested on VCL: the timer and the CronJob firing on their own schedule.
