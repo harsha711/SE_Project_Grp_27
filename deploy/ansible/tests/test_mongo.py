@@ -174,6 +174,23 @@ class MongoScriptTests(unittest.TestCase):
                 self.assertNotEqual(self.run_script("restore.sh", path).returncode, 0)
                 self.assertFalse(self.calls.exists())
 
+    def test_restore_tries_the_dump_on_a_separate_database_before_replacing_the_live_one(self):
+        dump = self.root / "dump.archive.gz"
+        subprocess.run(["sh", "-c", f"echo data | gzip > {dump}"], check=True)
+        self.assertEqual(self.run_script("restore.sh", str(dump)).returncode, 0)
+        calls = self.calls.read_text()
+        self.assertEqual(calls.count("mongorestore"), 2)
+        self.assertLess(calls.index("--nsTo howl2go_restore_check.*"), calls.rindex("mongorestore"))
+        self.assertEqual(calls.count("dropDatabase"), 1)
+        self.calls.unlink()
+        # A dump mongorestore can't read stops at the separate database, which is still dropped.
+        result = self.run_script("restore.sh", str(dump), EXEC_RC="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("left as it was", result.stderr)
+        calls = self.calls.read_text()
+        self.assertEqual(calls.count("mongorestore"), 1)
+        self.assertEqual(calls.count("dropDatabase"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
