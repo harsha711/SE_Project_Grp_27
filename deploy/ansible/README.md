@@ -21,7 +21,7 @@ VCL's native nftables rules cannot be parsed by the iptables backend used by K3s
 
 The cluster nodes and the `db` host share one script, `files/firewall.sh`. Each rule is found by its comment and compared in full with the rule the run wants. If it differs, or if more than one rule carries the comment, every rule with that comment is replaced in one nftables transaction. A changed node list, a rule left by an earlier run and a rule edited by hand are all repaired by the next run. Rules with other comments are never touched.
 
-The node list is every cluster node in the inventory, not only the hosts in the run. With `--limit`, the run reads the addresses of the nodes it leaves out, so their access stays in every rule; if one of them can't be reached, the run stops before changing anything. A `--limit` run that includes the `db` host has to include at least one cluster node. It does not open external ports. Review and authorize these persistent firewall changes before running the playbook.
+The node list is every cluster node in the inventory, not only the hosts in the run. With `--limit`, the run reads the addresses of the nodes it leaves out, so their access stays in every rule; if one of them can't be reached, the run stops before changing anything. A `--limit` run that includes the `db` host has to include at least one cluster node; otherwise it stops before changing the `db` host. It does not open external ports. Review and authorize these persistent firewall changes before running the playbook.
 
 ## Provision a new reservation
 
@@ -129,14 +129,14 @@ Production's data has two nightly copies, each keeping the newest 7 dumps of the
 - **On the `db` host,** at 03:00 UTC: the `howl2go-mongo-backup.timer` systemd timer runs `mongodump --archive --gzip` inside the MongoDB container and writes to `/var/backups/howl2go-mongo` (root-only). The first playbook run on a host takes one dump straight away, so a broken backup fails the run.
 - **On the K3s server,** at 03:30 UTC: the `mongo-backup` CronJob in `production` reads the database through `MONGODB_URI` and writes to `/var/backups/howl2go-mongo` on the server. This is the copy that survives losing the `db` reservation.
 
-Neither passes the password as an argument; mongodump reads it from a temporary file. A dump is named `howl2go-<UTC time>.archive.gz` only once it is complete. To check them:
+Neither passes the password as an argument; mongodump reads it from a temporary file. A dump is named `howl2go-<UTC time>.archive.gz` only once it is complete. A dump is taken while the backend keeps writing and isn't a snapshot of one moment, so a cart written during it may refer to a change the dump missed; MongoDB runs as a single server here, which has no oplog to make a consistent dump from. To check them:
 
 ```bash
 ssh -t "$VCL_USER@<db-vm-ip>" 'sudo ls -l /var/backups/howl2go-mongo; systemctl list-timers howl2go-mongo-backup.timer'
 ssh -t "$VCL_USER@<server-vm-ip>" 'sudo ls -l /var/backups/howl2go-mongo; sudo k3s kubectl get cronjob,jobs -n production -l app.kubernetes.io/component=mongo-backup'
 ```
 
-**Restoring onto a new `db` host.** Run the playbook with the new reservation in `db` first. That creates a new password, points `MONGODB_URI` at the new host and seeds an empty menu. Then copy the newest server dump across and restore it:
+**Restoring onto a new `db` host.** First copy the newest server dump somewhere outside `/var/backups/howl2go-mongo`: the server's nightly copy keeps only the newest 7 and doesn't care which host they came from, so after a week on the new host the old host's data is gone. Then run the playbook with the new reservation in `db`. That creates a new password, points `MONGODB_URI` at the new host and seeds an empty menu. Then copy the newest server dump across and restore it:
 
 ```bash
 dump=howl2go-<UTC time>.archive.gz   # from the ls above
@@ -146,7 +146,7 @@ ssh -t "$VCL_USER@<db-vm-ip>" "sudo howl2go-mongo-restore ~/$dump && rm ~/$dump"
 ssh "$VCL_USER@<server-vm-ip>" "rm ~/$dump"
 ```
 
-`howl2go-mongo-restore` checks the archive is complete, then replaces each collection in the dump (`--drop`), so the seeded menu is replaced by the saved one with its original IDs and saved carts keep working. A collection that isn't in the dump is left as it is. To restore on the same host after a bad write, use a dump from `/var/backups/howl2go-mongo` on the `db` host directly.
+`howl2go-mongo-restore` checks the archive is complete and restores it into a separate `howl2go_restore_check` database first, so a dump that can't be read stops there with `howl2go` left as it was. It then replaces each collection in the dump (`--drop`) and drops the check copy, so the seeded menu is replaced by the saved one with its original IDs and saved carts keep working. A collection that isn't in the dump is left as it is. To restore on the same host after a bad write, use a dump from `/var/backups/howl2go-mongo` on the `db` host directly.
 
 ## Repeat and record idempotency
 

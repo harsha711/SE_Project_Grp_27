@@ -231,6 +231,13 @@
           - ansible_distribution_version == '24.04'
           - ansible_architecture == 'x86_64'
         fail_msg: Use a dedicated Ubuntu 24.04 amd64 VCL VM for the database.
+
+    # The cluster play reads every node's address, also those a --limit leaves out, but it doesn't run when the
+    # limit has no cluster node. Stopping here keeps the firewall from being built from a partial list.
+    - name: Require every cluster node's private address
+      ansible.builtin.assert:
+        that: groups['all'] | difference(groups['db']) | map('extract', hostvars) | selectattr('k3s_node_address', 'undefined') | list | length == 0
+        fail_msg: A --limit run that includes the db host has to include at least one cluster node.
   roles:
     - mongo
 
