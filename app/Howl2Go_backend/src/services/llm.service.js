@@ -161,7 +161,7 @@ User request: ${userPrompt}
             };
         } catch (error) {
             console.error("LLM Service Error:", error);
-            throw new Error(`Failed to parse query: ${error.message}`);
+            throw new Error(`Failed to parse query: ${error.message}`, { cause: error });
         }
     }
 

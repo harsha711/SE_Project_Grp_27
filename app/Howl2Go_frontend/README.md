@@ -1,6 +1,6 @@
 # Howl2Go Frontend
 
-**Modern Next.js 15 application with AI-powered food search**
+**Modern Next.js 16 application with AI-powered food search**
 
 [![Next.js](https://img.shields.io/badge/Next.js-15-black?logo=next.js)](https://nextjs.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react)](https://reactjs.org/)
@@ -32,7 +32,7 @@ Open [http://localhost:3000](http://localhost:3000) to view the app.
 
 ```
 Howl2Go_frontend/
-├── app/                    # Next.js 15 app directory
+├── app/                    # Next.js 16 app directory
 │   ├── page.tsx           # Home page with search
 │   ├── search/            # Search results page
 │   ├── cart/              # Shopping cart
@@ -50,7 +50,7 @@ Howl2Go_frontend/
 ## Key Features
 
 -   🎨 **Beautiful Dark Theme** - Modern burnt orange and dark gray color scheme
--   ⚡ **Lightning Fast** - Next.js 15 with optimized rendering
+-   ⚡ **Lightning Fast** - Next.js 16 with optimized rendering
 -   📱 **Fully Responsive** - Mobile-first design with Tailwind CSS
 -   🎬 **Smooth Animations** - Framer Motion for delightful UX
 -   🔍 **Smart Search** - AI-powered natural language search
@@ -59,7 +59,7 @@ Howl2Go_frontend/
 
 ## Tech Stack
 
--   **Framework:** Next.js 15 (App Router)
+-   **Framework:** Next.js 16 (App Router)
 -   **UI Library:** React 19
 -   **Language:** TypeScript 5
 -   **Styling:** Tailwind CSS 4
@@ -229,7 +229,7 @@ Part of Howl2Go project - CSC-519-Project-HOWL2GO
 
 ---
 
-**Built with Next.js 15 • React 19 • TypeScript**
+**Built with Next.js 16 • React 19 • TypeScript**
 
 ---
 

@@ -26,6 +26,20 @@ export const config = {
   },
 };
 
+// Without these a production server would sign sessions with the fallback above, which is public in this repo,
+// fail every login, or sign refresh tokens with the access token key
+const PRODUCTION_SECRETS = ['JWT_SECRET', 'JWT_REFRESH_SECRET', 'SESSION_SECRET'];
+
+/**
+ * Names the signing secrets a production server is missing; other environments keep their fallbacks.
+ * @param {NodeJS.ProcessEnv} environment
+ * @returns {string[]} Missing or blank secret names
+ */
+export const missingProductionSecrets = (environment = process.env) =>
+  environment.NODE_ENV === 'production'
+    ? PRODUCTION_SECRETS.filter((key) => !environment[key]?.trim())
+    : [];
+
 /**
  * Get environment variable with optional default value
  * @param {string} key - Environment variable key
