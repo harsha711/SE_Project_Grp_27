@@ -243,5 +243,26 @@
     - name: Skip production when the inventory has no database host
       ansible.builtin.meta: end_play
       when: groups['db'] | default([]) | length == 0
-  roles:
-    - production
+  tasks:
+    # One production change at a time: a release under its SLO gate must not have this run restart the backend,
+    # and two runs must not both seed the menu. Fails straight away while a release or another run holds the lock.
+    - name: Take the production lock
+      ansible.builtin.command:
+        argv: [bash, "{{ revision_dir }}/scripts/release/lock.sh", acquire, production]
+      environment: &production_lock
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        PATH: "/usr/local/bin:/usr/bin:/bin"
+        LOCK_HOLDER: "ansible-playbook {{ source_revision.stdout }}"
+      changed_when: false
+
+    - name: Deploy production under the lock
+      block:
+        - name: Deploy production
+          ansible.builtin.include_role:
+            name: production
+      always:
+        - name: Release the production lock
+          ansible.builtin.command:
+            argv: [bash, "{{ revision_dir }}/scripts/release/lock.sh", release, production]
+          environment: *production_lock
+          changed_when: false
