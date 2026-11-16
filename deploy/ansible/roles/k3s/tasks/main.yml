@@ -1,4 +1,22 @@
 ---
+# A --limit run leaves cluster nodes out of the play, but their addresses still belong in every node's firewall
+# rules and in the database host's. An unreachable node stops the run here, before anything changes.
+- name: Read the facts of the cluster nodes left out of this run
+  ansible.builtin.setup:
+    gather_subset: [network]
+  delegate_to: "{{ item }}"
+  delegate_facts: true
+  run_once: true
+  loop: "{{ k3s_nodes | difference(ansible_play_hosts_all) }}"
+
+- name: Record their private addresses for the database host
+  ansible.builtin.set_fact:
+    k3s_node_address: "{{ hostvars[item]['ansible_' + k3s_node_iface].ipv4.address }}"
+  delegate_to: "{{ item }}"
+  delegate_facts: true
+  run_once: true
+  loop: "{{ k3s_nodes | difference(ansible_play_hosts_all) }}"
+
 - name: Check for an existing K3s installation
   ansible.builtin.stat:
     path: /usr/local/bin/k3s
