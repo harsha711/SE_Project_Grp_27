@@ -123,7 +123,7 @@ A release takes about 15 minutes per component, twice that when a check runs aga
 
 ## Tests
 
-`tests/run.sh` runs the tests for `slo-gate.sh` and `synthetic-traffic.sh`. They use a fake `kubectl` from a temp folder, so they need no cluster, only bash, GNU `date` and `node`:
+`tests/run.sh` runs the tests for `slo-gate.sh`, `synthetic-traffic.sh` and `release.sh`. They use a fake `kubectl` from a temp folder, so they need no cluster, only bash, GNU `date` and `node`:
 
     scripts/release/tests/run.sh
 
@@ -131,3 +131,4 @@ Each `*.test.sh` in `tests/` also runs on its own, and each exits 1 if any of it
 
 -   `slo-gate.test.sh` gives the gate Prometheus values, pod histories and traffic results, and checks the exit code and that the result file is valid JSON whose `passed` matches it
 -   `synthetic-traffic.test.sh` plays the k6 Job's outcomes and checks the exit codes: 0 for passing traffic, 1 for failing traffic or refused input, 2 when the traffic couldn't be run or read
+-   `release.test.sh` runs `release.sh` with stand-ins for the scripts it calls and a cluster kept in files, and checks which slot users end on, which slot is scaled to 0, the result and when the lock stays
