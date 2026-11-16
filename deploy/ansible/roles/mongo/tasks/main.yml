@@ -152,7 +152,8 @@
       MongoDB is not up or rejects the password in {{ mongo_dir }}/mongo.env. If the file was lost or edited, put
       the original password back; the data volume still expects it. It is not stored anywhere else.
 
-# Run on every pass, so a user whose password or roles were changed by hand goes back to what app.env says.
+# Checked on every pass, so a user whose password or roles were changed by hand goes back to what app.env says, and
+# the run reports that as a change instead of rewriting the user every time.
 - name: Give the application user read and write access to the howl2go database only
   ansible.builtin.command:
     argv: [docker, exec, '-i', howl2go-mongo, mongo, '--quiet', '--norc']
@@ -161,14 +162,21 @@
       if (!admin.auth({{ mongo_user | to_json }}, {{ mongo_password | to_json }})) quit(3);
       const name = {{ mongo_app_user | to_json }};
       const wanted = { pwd: {{ mongo_app_password | to_json }}, roles: [{ role: 'readWrite', db: 'howl2go' }] };
-      if (admin.getUser(name)) {
-        admin.updateUser(name, wanted);
-      } else {
+      const user = admin.getUser(name);
+      if (!user) {
         admin.createUser(Object.assign({ user: name }, wanted));
-        print('USER_CREATED');
+        print('USER_CHANGED');
+      } else {
+        const roles = user.roles.map(r => r.role + '@' + r.db).sort().join(',');
+        // A separate connection, so trying the password doesn't log this one out of the root user.
+        const passwordOk = new Mongo('127.0.0.1').getDB('admin').auth(name, wanted.pwd);
+        if (roles !== 'readWrite@howl2go' || !passwordOk) {
+          admin.updateUser(name, wanted);
+          print('USER_CHANGED');
+        }
       }
       print('USER_OK');
   register: mongo_app
-  changed_when: "'USER_CREATED' in mongo_app.stdout"
+  changed_when: "'USER_CHANGED' in mongo_app.stdout"
   failed_when: mongo_app.rc != 0 or 'USER_OK' not in mongo_app.stdout
   no_log: true
