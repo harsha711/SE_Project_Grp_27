@@ -57,7 +57,8 @@ spec:
             summary: 'Backend in {{ $labels.namespace }} core p95 is {{ $value | humanizeDuration }} (SLO 300ms)'
             description: 'Version {{ $labels.version }}. Password routes are left out; see BackendAuthLatencyHigh.'
 
-        # The password routes are counted with the core routes for the 100 request minimum, as in the gate
+        # Needs the 100 core requests the gate needs, and also 20 on the password routes themselves: real
+        # logins are few, and with only one or two in the window a single slow one would set the p95 alone
         - alert: BackendAuthLatencyHigh
           expr: |
             (
@@ -67,6 +68,11 @@ spec:
               sli:latency_p95:rate5m{namespace="staging", route_class="auth"} > 1
             )
             and on (namespace, slot, version) (sli:request_rate:rate5m{route_class="core"} * 300 >= 100)
+            and on (namespace, slot, version) (
+              sum by (namespace, slot, version) (
+                rate(http_server_request_duration_seconds_count{route=~"/api/users/(login|register|change-password)"}[5m])
+              ) * 300 >= 20
+            )
           for: 5m
           labels:
             severity: '{{ if eq $labels.namespace "production" }}critical{{ else }}warning{{ end }}'

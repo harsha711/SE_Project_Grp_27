@@ -392,3 +392,30 @@ tests:
     alert_rule_test:
       - eval_time: 12m
         alertname: BackendAuthLatencyHigh
+
+  - name: two slow logins among 100 fast core requests do not fire auth latency
+    interval: 15s
+    input_series:
+      - series: 'kube_endpointslice_endpoints{namespace="production", endpointslice="backend-x7k2p", targetref_name="backend-blue-6d9f-abcde", ready="true"}'
+        values: '1x60'
+      # cart: 1500 fast requests in 5 minutes
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/cart", status_code="200", le="0.05"}'
+        values: '0+75x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/cart", status_code="200", le="+Inf"}'
+        values: '0+75x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/cart", status_code="200"}'
+        values: '0+75x60'
+      # login: 2 in 5 minutes, both between 1 and 2.5 s
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200", le="1"}'
+        values: '0x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200", le="2.5"}'
+        values: '0+0.1x60'
+      - series: 'http_server_request_duration_seconds_bucket{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200", le="+Inf"}'
+        values: '0+0.1x60'
+      - series: 'http_server_request_duration_seconds_count{namespace="production", component="backend", slot="blue", version="1.1.0", route="/api/users/login", status_code="200"}'
+        values: '0+0.1x60'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: BackendAuthLatencyHigh
+      - eval_time: 12m
+        alertname: BackendLatencyHigh
