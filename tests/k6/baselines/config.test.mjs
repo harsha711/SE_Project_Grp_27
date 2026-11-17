@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, existsSync } from 'node:fs';
+import { writeFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { readBaselineConfig, httpUrl, publicConfig } from '../../../scripts/performance/lib/baseline-config.mjs';
 import { durationSeconds, scenariosFor, expectedRequestsFor, measurement, MIX } from './config.mjs';
 import { fixture, root } from './test-fixtures.mjs';
@@ -106,4 +108,27 @@ test('summary retains observed elapsed time independently of the throughput wind
   assert.equal(result.scheduled_seconds, 300);
   assert.equal(result.measured_seconds, 300);
   assert.equal(result.achieved_rps, 20 / 300);
+});
+
+
+test('configuration fixtures work from a checkout containing spaces and URL-special characters', t => {
+  const f = fixture(t);
+  const checkout = join(f.directory, 'checkout with spaces #fixture');
+  for (const name of ['tests/k6/baselines/config.mjs', 'tests/k6/baselines/test-fixtures.mjs',
+    'tests/k6/baselines/profiles.json', 'scripts/performance/lib/baseline-config.mjs']) {
+    const destination = join(checkout, name);
+    mkdirSync(dirname(destination), { recursive: true });
+    copyFileSync(join(root, name), destination);
+  }
+  const code = `import assert from 'node:assert/strict';
+    import { fixture, root } from './tests/k6/baselines/test-fixtures.mjs';
+    import { readBaselineConfig } from './scripts/performance/lib/baseline-config.mjs';
+    const cleanup = [];
+    try {
+      const f = fixture({ after: fn => cleanup.push(fn) });
+      assert.equal(readBaselineConfig(f.env, root).profileName, 'load');
+    } finally { for (const fn of cleanup) fn(); }`;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', code],
+    { cwd: checkout, encoding: 'utf8', timeout: 10000 });
+  assert.equal(child.status, 0, child.stderr);
 });
