@@ -347,3 +347,36 @@ Revision `be8b0f2` ran against the two reservations from the "production on a co
 | Same revision, repeated | 68.85 s | `changed=0` on both, `failed=0` | Staging stayed on the commit; idempotency confirmed |
 
 Production kept `debd4e5` on green and `79edd26` on blue, and a cart created earlier still resolved.
+
+## Dedicated experiment VMs
+
+For reproducible performance/recovery testing, use a separate single-host VCL
+reservation with no production workloads. Select the mode explicitly on the first
+provisioning run, from a committed checkout:
+
+```bash
+ansible-playbook -i "$VCL_HOST," -u "$VCL_USER" -K deploy/ansible/site.yml \
+  --extra-vars '{"staging_deployment_mode":"experiment"}'
+```
+
+The playbook binds deployment to the target cluster's actual kube-system UID.
+Experiment mode uses `mongodb://mongo:27017/howl2go-staging` for both backend and
+menu seeding, with an explicit backend environment entry for runtime guards. It
+marks namespace ownership. The default mode still uses the namespace-local
+`howl2go` database. No production database setting changes.
+
+The first experiment deployment refuses an existing backend, backend Secret or
+seed Job; it cannot convert shared staging. Use a fresh dedicated reservation if
+any is present. Do not delete shared resources or patch their database URI to
+satisfy this precondition. Repeating experiment mode preserves credentials,
+dataset and the completed seed Job; it never clears user/cart records. A standard
+redeploy refuses an experiment-owned namespace, so it cannot silently switch the
+dataset. A mismatched cluster UID, namespace owner, database URI or production
+workload fails before deployment mutations.
+
+Provision dedicated normal users through the staging registration API after menu
+seeding, with passwords in ignored private files. Record account count and a
+non-secret dataset revision in workload metadata. Do not run destructive Jest
+suites against this deployment. End the reservation when experiments finish;
+do not treat its local-path storage as a backup. Recreate accounts and a fresh
+baseline on a replacement VM instead of pooling different VM results.
