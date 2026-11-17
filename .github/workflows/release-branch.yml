@@ -1,0 +1,90 @@
+name: Release branch
+# A push to a release branch runs lint and tests first, then builds, scans and pushes the images to GHCR,
+# then deploys them to staging. Nothing is built unless every check passes, and nothing is deployed unless
+# the build passed its scan. Merging the branch into main releases it (production.yml).
+on:
+    push:
+        branches: ["release/**"]
+concurrency:
+    # One run per release branch at a time. A newer push waits instead of cancelling a deploy halfway.
+    group: release-branch-${{ github.ref_name }}
+    cancel-in-progress: false
+permissions:
+    contents: read
+defaults:
+    run:
+        # Sets pipefail, so a script that fails before a pipe stops the step
+        shell: bash
+jobs:
+    # The same checks a pull request gets, run on the release commit
+    backend:
+        uses: ./.github/workflows/backend-ci.yml
+    frontend:
+        uses: ./.github/workflows/frontend-ci.yml
+    static-analysis:
+        uses: ./.github/workflows/static-analysis.yml
+
+    build:
+        needs: [backend, frontend, static-analysis]
+        # The CI runner, which has Docker
+        runs-on: self-hosted
+        # Two builds and two scans; the first scan on a new runner also downloads the ~1.7 GB vulnerability database
+        timeout-minutes: 45
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - name: Check out code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Log in to GHCR
+              env:
+                  TOKEN: ${{ github.token }}
+                  ACTOR: ${{ github.actor }}
+              run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+            - name: Build, scan and push images
+              env:
+                  OWNER: ${{ github.repository_owner }}
+              run: scripts/release/build-images.sh "ghcr.io/${OWNER,,}" "$GITHUB_SHA"
+            - name: Log out of GHCR
+              if: always()
+              run: docker logout ghcr.io
+
+    staging:
+        needs: build
+        # The repository variable STAGING_RELEASES turns deploys on once the deploy runner and the staging
+        # environment are set up (app/docs/CI.md); until then the run stops after the build instead of
+        # waiting for a runner. The branch check keeps the cluster's runner on release branches even if
+        # more triggers are added above.
+        if: startsWith(github.ref, 'refs/heads/release/') && vars.STAGING_RELEASES == 'on'
+        # The cluster's own runner, the only machine that reaches its Kubernetes API
+        runs-on: deploy
+        environment: staging
+        # deploy.sh waits up to 180 s each for MongoDB, the seed Job, the backend and the frontend
+        timeout-minutes: 20
+        steps:
+            - name: Check out code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            # The images are private, so staging can't run them without the login
+            - name: Refresh the image pull secret
+              env:
+                  REGISTRY_USER: ${{ secrets.GHCR_PULL_USER }}
+                  REGISTRY_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+              run: |
+                  if [ -z "$REGISTRY_USER" ] || [ -z "$REGISTRY_TOKEN" ]; then
+                    echo "::error::GHCR_PULL_USER or GHCR_PULL_TOKEN isn't set, so staging can't pull the release images"
+                    exit 1
+                  fi
+                  # pull-secret.sh needs the namespace, which a new cluster doesn't have yet
+                  kubectl apply -f deploy/namespaces.yaml
+                  scripts/release/pull-secret.sh staging
+            - name: Deploy to staging
+              env:
+                  OWNER: ${{ github.repository_owner }}
+                  GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+              run: |
+                  IMAGE_REGISTRY="ghcr.io/${OWNER,,}" IMAGE_TAG="$GITHUB_SHA" deploy/staging/deploy.sh
+                  echo "Staging runs ghcr.io/${OWNER,,}/howl2go-backend and howl2go-frontend at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
