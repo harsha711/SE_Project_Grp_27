@@ -1,0 +1,31 @@
+name: Resilience planning CI
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - 'scripts/resilience/**'
+      - '.github/workflows/resilience-ci.yml'
+  pull_request:
+    paths:
+      - 'scripts/resilience/**'
+      - '.github/workflows/resilience-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: resilience-plan-${{ github.event.pull_request.number || format('{0}-{1}', github.ref_name, github.sha) }}
+  cancel-in-progress: true
+
+jobs:
+  resilience-plan:
+    runs-on: self-hosted
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check Python syntax
+        run: python3 -m compileall -q scripts/resilience
+      - name: Test read-only planning
+        run: python3 -m unittest discover -s scripts/resilience/tests -v

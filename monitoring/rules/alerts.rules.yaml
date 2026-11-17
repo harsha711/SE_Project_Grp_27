@@ -1,0 +1,156 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: alerts.release
+      rules:
+        # The slot the backend Service sends users to. The stable Service's EndpointSlices are named
+        # backend-<random>, the preview Service's backend-preview-<random>.
+        - record: release:live_slot
+          labels:
+            component: backend
+          expr: |
+            max by (namespace, slot) (
+              label_replace(
+                kube_endpointslice_endpoints{namespace="production", endpointslice=~"backend-[a-z0-9]+"},
+                "slot", "$1", "targetref_name", "backend-(blue|green)-.*"
+              )
+            )
+
+    # Same limits as the release gate (slo-thresholds.conf). Production only looks at the live slot, so a
+    # candidate getting test traffic on the idle slot never fires these; the gate judges it. Staging has
+    # no slots. Each needs at least 100 requests in the 5 minute window, like the gate.
+    - name: alerts.slo
+      rules:
+        - alert: BackendErrorRatioHigh
+          expr: |
+            (
+              sli:error_ratio:rate5m{namespace="production", route_class="core"} > 0.01
+                and on (namespace, slot) release:live_slot
+              or
+              sli:error_ratio:rate5m{namespace="staging", route_class="core"} > 0.01
+            )
+            and on (namespace, slot, version) (sli:request_rate:rate5m{route_class="core"} * 300 >= 100)
+          for: 5m
+          labels:
+            severity: '{{ if eq $labels.namespace "production" }}critical{{ else }}warning{{ end }}'
+          annotations:
+            summary: 'Backend in {{ $labels.namespace }} returns 5xx on {{ $value | humanizePercentage }} of core requests (SLO 1%)'
+            description: 'Version {{ $labels.version }}. Check the backend logs and the service overview dashboard.'
+
+        - alert: BackendLatencyHigh
+          expr: |
+            (
+              sli:latency_p95:rate5m{namespace="production", route_class="core"} > 0.3
+                and on (namespace, slot) release:live_slot
+              or
+              sli:latency_p95:rate5m{namespace="staging", route_class="core"} > 0.3
+            )
+            and on (namespace, slot, version) (sli:request_rate:rate5m{route_class="core"} * 300 >= 100)
+          for: 5m
+          labels:
+            severity: '{{ if eq $labels.namespace "production" }}critical{{ else }}warning{{ end }}'
+          annotations:
+            summary: 'Backend in {{ $labels.namespace }} core p95 is {{ $value | humanizeDuration }} (SLO 300ms)'
+            description: 'Version {{ $labels.version }}. Password routes are left out; see BackendAuthLatencyHigh.'
+
+        # Needs the 100 core requests the gate needs, and also 20 on the password routes themselves: real
+        # logins are few, and with only one or two in the window a single slow one would set the p95 alone
+        - alert: BackendAuthLatencyHigh
+          expr: |
+            (
+              sli:latency_p95:rate5m{namespace="production", route_class="auth"} > 1
+                and on (namespace, slot) release:live_slot
+              or
+              sli:latency_p95:rate5m{namespace="staging", route_class="auth"} > 1
+            )
+            and on (namespace, slot, version) (sli:request_rate:rate5m{route_class="core"} * 300 >= 100)
+            and on (namespace, slot, version) (
+              sum by (namespace, slot, version) (
+                rate(http_server_request_duration_seconds_count{route=~"/api/users/(login|register|change-password)"}[5m])
+              ) * 300 >= 20
+            )
+          for: 5m
+          labels:
+            severity: '{{ if eq $labels.namespace "production" }}critical{{ else }}warning{{ end }}'
+          annotations:
+            summary: 'Backend in {{ $labels.namespace }} password routes p95 is {{ $value | humanizeDuration }} (SLO 1s)'
+            description: 'Version {{ $labels.version }}. These routes run bcrypt, so CPU limits or load show here first.'
+
+        # Traefik names Services <namespace>-<name>-<port>@kubernetes, so the stable frontend Service is the live one
+        - alert: FrontendErrorRatioHigh
+          expr: |
+            label_replace(
+              sli:error_ratio:rate5m{service=~"(production|staging)-frontend-[0-9]+@kubernetes"} > 0.01,
+              "namespace", "$1", "service", "(production|staging)-.*"
+            )
+            and on (service) (sli:request_rate:rate5m{component="frontend"} * 300 >= 100)
+          for: 5m
+          labels:
+            severity: '{{ if eq $labels.namespace "production" }}critical{{ else }}warning{{ end }}'
+          annotations:
+            summary: 'Frontend in {{ $labels.namespace }} returns 5xx on {{ $value | humanizePercentage }} of requests (SLO 1%)'
+            description: 'Measured at Traefik. A backend outage also shows here when pages call the backend.'
+
+        - alert: FrontendLatencyHigh
+          expr: |
+            label_replace(
+              sli:latency_p95:rate5m{service=~"(production|staging)-frontend-[0-9]+@kubernetes"} > 0.5,
+              "namespace", "$1", "service", "(production|staging)-.*"
+            )
+            and on (service) (sli:request_rate:rate5m{component="frontend"} * 300 >= 100)
+          for: 5m
+          labels:
+            severity: '{{ if eq $labels.namespace "production" }}critical{{ else }}warning{{ end }}'
+          annotations:
+            summary: 'Frontend in {{ $labels.namespace }} p95 is {{ $value | humanizeDuration }} (SLO 500ms)'
+            description: 'Measured at Traefik.'
+
+    - name: alerts.health
+      rules:
+        # A pod that exists but doesn't answer /metrics. Pods that are gone drop out of the targets instead.
+        - alert: BackendTargetDown
+          expr: up{job="monitoring/backend"} == 0
+          for: 2m
+          labels:
+            severity: '{{ if eq $labels.namespace "production" }}critical{{ else }}warning{{ end }}'
+          annotations:
+            summary: 'Prometheus cannot scrape backend pod {{ $labels.pod }} in {{ $labels.namespace }}'
+            description: 'The pod may be hung or out of memory. Check kubectl describe pod and its logs.'
+
+        # Readiness checks MongoDB and the session store, so this is also the production MongoDB check:
+        # production's database runs outside the cluster.
+        - alert: BackendNotReady
+          expr: |
+            max by (namespace) (kube_service_info{namespace=~"production|staging", service="backend"})
+            unless on (namespace)
+            max by (namespace) (kube_endpointslice_endpoints{namespace=~"production|staging", endpointslice=~"backend-[a-z0-9]+", ready="true"})
+          for: 1m
+          labels:
+            severity: '{{ if eq $labels.namespace "production" }}critical{{ else }}warning{{ end }}'
+          annotations:
+            summary: 'The backend Service in {{ $labels.namespace }} has no ready pods'
+            description: 'Readiness fails when MongoDB or the session store is unreachable, so check the database first: curl /api/health/ready on a pod shows the reason.'
+
+        - alert: MongoNotReady
+          expr: kube_deployment_status_replicas_available{namespace="staging", deployment="mongo"} < 1
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: 'MongoDB in staging has no available pod'
+            description: 'Check kubectl describe pod -l app.kubernetes.io/component=database -n staging and its volume.'
+
+        # max_over_time keeps it firing between restarts, when the container briefly runs
+        - alert: PodCrashLooping
+          expr: |
+            max_over_time(kube_pod_container_status_waiting_reason{namespace=~"production|staging", reason="CrashLoopBackOff"}[5m]) >= 1
+          for: 5m
+          labels:
+            severity: '{{ if eq $labels.namespace "production" }}critical{{ else }}warning{{ end }}'
+          annotations:
+            summary: 'Container {{ $labels.container }} in {{ $labels.namespace }}/{{ $labels.pod }} keeps crashing'
+            description: 'Check kubectl logs --previous for the crash. On the idle slot, deploy a working version there or scale it to 0.'

@@ -38,9 +38,9 @@ Traefik doesn't know about slots. Its `service` label shows `production-frontend
 
 Both PodMonitors have a `sampleLimit` of 2000. A scrape over the limit is rejected and the target shows as down, with `sample limit exceeded` as the error, so a metrics mistake can't overload Prometheus. A backend pod returns about 100 samples today, and that grows with each route and status code it serves.
 
-`traefik-metrics.yaml` adds latency buckets to Traefik, because the default has nothing between 0.3s and 1.2s. It also runs 2 Traefik replicas on different nodes, replaced 30 s after their node is lost. The Ansible playbook writes the same file into K3s's manifests directory, so K3s applies it at startup and `install.sh` finds it already labelled. K3s allows one HelmChartConfig for its Traefik chart, so any other Traefik settings have to go in this file. If the cluster already has a `traefik` HelmChartConfig without the `howl2go-monitoring` label, the script stops before applying its Traefik settings, so it can't wipe settings someone else put there. If an older `install.sh` created it, just label it as the error message shows. Otherwise merge its settings into `traefik-metrics.yaml` first, then label it.
+`traefik-metrics.yaml` adds latency buckets to Traefik, because the default has nothing between 0.3s and 1.2s. It also runs 2 Traefik replicas on different nodes, replaced 30 s after their node is lost. The Ansible playbook (`deploy/ansible`) is the file's only writer: it puts it in K3s's manifests directory and restores the cluster's copy on every run, so a change made in the cluster doesn't last. `install.sh` doesn't apply it. K3s allows one HelmChartConfig for its Traefik chart, so any other Traefik settings have to go in this file. On a cluster the playbook didn't build, apply it once by hand with `kubectl apply -f monitoring/traefik-metrics.yaml`.
 
-Changing `traefik-metrics.yaml` restarts Traefik, and a few requests can fail during the restart. Don't change it during a release. Re-running `install.sh` without changing the file doesn't restart Traefik.
+Changing `traefik-metrics.yaml` restarts Traefik, and a few requests can fail during the restart. Don't change it during a release. A playbook run that finds the file unchanged doesn't restart Traefik.
 
 ## SLIs and SLOs
 
@@ -84,6 +84,46 @@ The SLO lines are written into the dashboard files. If `slo-thresholds.conf` cha
 All pods should be `Running`. In Prometheus, every target on the Status > Target health page should be up.
 
 The `Watchdog` alert is always firing. It's there to show that alerting works.
+
+## Alerts
+
+`rules/alerts.rules.yaml` holds our alerts. They aren't sent anywhere yet: Alertmanager keeps the chart's default receiver, which drops them. They show in Prometheus under Alerts and in Alertmanager (see [Open the UIs](#open-the-uis)).
+
+| Alert | Fires when | After |
+| ----- | ---------- | ----- |
+| `BackendErrorRatioHigh` | Over 1% of core backend requests return 5xx | 5 min |
+| `BackendLatencyHigh` | Core backend p95 is over 300 ms | 5 min |
+| `BackendAuthLatencyHigh` | The password routes' p95 is over 1 s | 5 min |
+| `FrontendErrorRatioHigh` | Over 1% of frontend requests return 5xx | 5 min |
+| `FrontendLatencyHigh` | Frontend p95 is over 500 ms | 5 min |
+| `BackendTargetDown` | A backend pod exists but Prometheus can't scrape it | 2 min |
+| `BackendNotReady` | The `backend` Service has no ready pod. Readiness checks MongoDB and the session store, so this is also the production database alert, since production's MongoDB runs outside the cluster | 1 min |
+| `MongoNotReady` | Staging's MongoDB has no available pod | 1 min |
+| `PodCrashLooping` | A container in production or staging keeps crashing | 5 min |
+
+The SLO alerts use the release gate's limits and need at least 100 requests in the 5 minute window, like the gate. `BackendAuthLatencyHigh` also needs 20 requests on the password routes, so one or two slow logins don't fire it. The limits are written into the rules, so a change in `slo-thresholds.conf` needs the same change there. `test-rules.sh` fails when they differ. In production they only look at the live slot: a candidate getting test traffic on the idle slot is the gate's job, so a rejected release doesn't fire them. Production alerts have `severity: critical`, staging ones `severity: warning`. `BackendTargetDown` and `PodCrashLooping` look at every pod, so a broken candidate left on the idle slot fires them too.
+
+With few real users, production may not reach 100 core requests in 5 minutes for long stretches, and then the SLO alerts stay silent. `BackendNotReady`, `BackendTargetDown` and `PodCrashLooping` don't depend on traffic, so they still cover it.
+
+The chart's own alerts, such as `KubePodCrashLooping` and `TargetDown`, stay on. They cover the whole cluster and wait longer.
+
+### Silence alerts
+
+A silence stops notifications for matching alerts until it ends. The alerts still show as firing. For example, before a chaos test in staging:
+
+    kubectl exec -n monitoring alertmanager-monitoring-kube-prometheus-alertmanager-0 -c alertmanager -- amtool silence add namespace=staging --duration=2h --author=<your-name> --comment="chaos test" --alertmanager.url=http://localhost:9093
+
+It prints the silence's ID. To end it early:
+
+    kubectl exec -n monitoring alertmanager-monitoring-kube-prometheus-alertmanager-0 -c alertmanager -- amtool silence expire <id> --alertmanager.url=http://localhost:9093
+
+In the Alertmanager UI it's New Silence with the matcher `namespace="staging"`.
+
+### Test the rules
+
+    monitoring/test-rules.sh
+
+Needs Docker. It checks every file in `rules/` with promtool and runs the unit tests in `tests/`, which feed made-up metrics through the rules and check which alerts fire and when. CI runs it on pull requests that change `monitoring/`.
 
 ## Uninstall
 
