@@ -373,7 +373,7 @@
       "type": "timeseries",
       "id": 9,
       "title": "Password routes p95 by slot",
-      "description": "95% of login, register and change-password requests finished faster than this, per slot and version. They hash passwords with bcrypt, so they get their own limit. With only a few logins in the window, one slow request moves the line a lot: the release gate needs at least 100 requests before it judges this. Dashed line: the SLO limit from monitoring/slo-thresholds.conf.",
+      "description": "95% of login, register and change-password requests finished faster than this, per slot and version. They hash passwords with bcrypt, so they get their own limit. With only a few logins in the window, one slow request moves the line a lot. The release gate judges it once there are 100 requests to /api/users and /api/cart in the window, however few of them are logins. Dashed line: the SLO limit from monitoring/slo-thresholds.conf.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
