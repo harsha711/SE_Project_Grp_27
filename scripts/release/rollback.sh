@@ -9,6 +9,7 @@ source "$(dirname "$0")/helpers.sh"
 component="$1"
 namespace="$2"
 require_component "$component"
+lock_production "$namespace"
 
 live="$(active_slot "$component" "$namespace")"
 previous="$(service_annotation "$component" "$namespace" "$PREVIOUS_SLOT_ANNOTATION")"
