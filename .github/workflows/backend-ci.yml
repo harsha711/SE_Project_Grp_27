@@ -1,12 +1,14 @@
 name: Backend CI
 
-# Run on pushes to main and dev, and on every PR whatever its base, so stacked PRs get checks and a
-# release branch with an open PR isn't checked twice. No path filters: branch protection requires
-# this check, and a skipped workflow never reports a status.
+# Run on pushes to main and dev, and on every PR whatever its base, so stacked PRs get checks. No path
+# filters: branch protection requires this check, and a skipped workflow never reports a status.
+# Release workflows also call it (workflow_call) to check a release before deploying it, so a push to a
+# release branch with an open PR runs these checks twice.
 on:
     push:
         branches: [main, dev]
     pull_request:
+    workflow_call:
 
 concurrency:
     # One group per PR, so a new commit cancels the run on the previous one. Each push to dev or main
