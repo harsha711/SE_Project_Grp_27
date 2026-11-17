@@ -100,6 +100,8 @@ export function assessRegression(reference, candidate, { referenceCommit, candid
     const old = verify(reference, referenceCommit, now, now - 86400000);
     const current = verify(candidate, candidateCommit, now, started);
     need(reference.run_id !== candidate.run_id, 'reused_report');
+    need(reference.runs.at(-1).window.end <= candidate.runs[0].window.start &&
+      Date.parse(reference.generated_at) <= candidate.runs[0].window.start * 1000, 'replayed_measurement_windows');
     need(canonical(reference.metadata.dataset) === canonical(candidate.metadata.dataset), 'incompatible_dataset');
     need(canonical(reference.workload) === canonical(candidate.workload) &&
       reference.source.workload_sha256 === candidate.source.workload_sha256, 'incompatible_workload');

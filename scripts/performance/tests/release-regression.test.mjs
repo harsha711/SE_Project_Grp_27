@@ -152,3 +152,11 @@ test('elapsed measurement cannot exceed its recorded wall-clock window', t => {
   m.achieved_rps = m.requests / m.measured_seconds;
   assert.equal(verdict(p).passed, false);
 });
+
+
+test('renaming an old report cannot replay its measurement windows as a candidate', t => {
+  const p = pair(t);
+  // Different IDs and commit pins must not allow the same samples to be reused.
+  p.reference = normalize(p.reference, A, NOW - 1800000, NOW - 60000, 'renamed-reference');
+  assert.deepEqual(verdict(p).reasons, ['replayed_measurement_windows']);
+});
