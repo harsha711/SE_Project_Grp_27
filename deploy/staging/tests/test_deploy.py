@@ -201,6 +201,26 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
                 self.assertEqual(result.returncode, 2)
                 self.assertFalse(self.calls.exists())
 
+    def test_standalone_preflight_refuses_shared_or_production_targets_without_writes(self):
+        self.experiment_mode()
+        for updates in [{'EXISTING_BACKEND':'true'},{'PRODUCTION_PODS':'production-uid'},
+                        {'EXPERIMENT_OWNER':'12345678-1234-1234-1234-123456789abc',
+                         'EXISTING_SECRET':'true','EXPERIMENT_URI':'mongodb://mongo:27017/howl2go'}]:
+            with self.subTest(updates=updates):
+                env={**self.env,**updates}
+                self.calls.unlink(missing_ok=True)
+                result=subprocess.run(['bash',str(SCRIPT.with_name('experiment-preflight.sh'))],env=env,capture_output=True,text=True)
+                self.assertEqual(result.returncode,2)
+                self.assert_no_mutations()
+
+    def test_standalone_preflight_accepts_owned_isolated_targets_without_writes(self):
+        self.experiment_mode()
+        self.env.update(EXPERIMENT_OWNER=self.env['CLUSTER_UID'],EXISTING_SECRET='true')
+        result=subprocess.run(['bash',str(SCRIPT.with_name('experiment-preflight.sh'))],env=self.env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout,'')
+        self.assert_no_mutations()
+
     def test_standard_mode_refuses_an_experiment_namespace_before_mutation(self):
         self.env['EXPERIMENT_OWNER'] = '12345678-1234-1234-1234-123456789abc'
         self.assertEqual(self.run_deploy().returncode, 2)
