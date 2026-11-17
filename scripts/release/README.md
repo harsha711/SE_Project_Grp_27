@@ -41,7 +41,7 @@ If the new version misbehaves after the switch:
 
 ## One change at a time
 
-Only one run may change production at a time. `setup-production.sh`, `deploy-candidate.sh`, `slo-gate.sh`, `switch-slot.sh`, `rollback.sh` and the Ansible playbook all take the same lock first: a Lease named `production-change` in the namespace. Whoever arrives second fails straight away, names the holder and changes nothing. Without this, a playbook run that restarts the backend while a candidate is under the gate would be measured as the release.
+Only one run may change production at a time. `setup-production.sh`, `deploy-candidate.sh`, `switch-slot.sh`, `rollback.sh` and the Ansible playbook all take the same lock first: a Lease named `production-change` in the namespace. Whoever arrives second fails straight away, names the holder and changes nothing. Without this, a playbook run that restarts the backend while a candidate is under the gate would be measured as the release. `slo-gate.sh` only reads, so it doesn't take the lock: a release holds it across the gate, and a held lock would otherwise fail the gate as if the candidate had failed. The gate also fails a measurement when a pod is newer than the traffic.
 
 - **A script run on its own** holds the lock until it exits, also when it fails.
 - **A whole release** should hold it from the first step to the last, so nothing slips in between the traffic and the gate. Set the same `LOCK_HOLDER` for every step, and make it name this run, not only the version: a second run with the same holder would get in too.

@@ -43,7 +43,6 @@ else:
 json.dump(state, open(path, "w"))
 """
 SCRIPTS = (("deploy-candidate.sh", "backend", "howl2go-backend:1.2.0", "1.2.0", "production"),
-           ("slo-gate.sh", "backend", "production", "preview"),
            ("switch-slot.sh", "backend", "production"),
            ("rollback.sh", "backend", "production"))
 

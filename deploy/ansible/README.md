@@ -520,7 +520,7 @@ Four new reservations: server, agent, `db` and a spare. The runs used a throwawa
 
 First round:
 
-- **Held lock:** with the lock taken by hand as `manual-test`, `deploy-candidate.sh`, `switch-slot.sh`, `slo-gate.sh` and `rollback.sh` each stopped with exit code 1 naming the holder. Production was unchanged, and the lock stayed with its holder.
+- **Held lock:** with the lock taken by hand as `manual-test`, `deploy-candidate.sh`, `switch-slot.sh`, `slo-gate.sh` and `rollback.sh` each stopped with exit code 1 naming the holder (`slo-gate.sh` no longer takes the lock). Production was unchanged, and the lock stayed with its holder.
 - **Expiry:** a lock taken with a 20 s duration blocked another holder before it expired and was taken over afterwards.
 - **Same holder name:** a lock taken by hand with the name the playbook used, `ansible-playbook <commit>`, let a run straight through, and that run then released it. The playbook now names each run separately.
 
