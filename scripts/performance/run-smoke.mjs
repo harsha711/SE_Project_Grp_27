@@ -33,6 +33,7 @@ try {
   if (process.argv.length !== 2) throw new Error('Configure the smoke test with environment variables; no arguments are accepted');
   const config = readConfig(process.env);
   const revision = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
+  // Override inherited K6_NO_THRESHOLDS so every run records threshold verdicts.
   const result = spawnSync(process.env.K6_BIN || 'k6', [
     'run', '--quiet', '--no-thresholds=false', '--summary-mode=compact', join(root, 'tests/k6/smoke.js'),
   ], {
