@@ -545,3 +545,10 @@ The same reservations, later that day. The first three runs used the combined co
 - **`setup-production.sh` on its own with the lock free:** it reported "0 created, 9 already existed, 0 updated", changed no Deployment and left no Lease.
 
 Not tested on VCL: a release taking the lock over from a run whose step lasted longer than 1800 s (nothing renews the lock during a step; see `scripts/release/README.md`), and a failure in the cluster play after the lock was taken (the rescue is the same as the `db` play's).
+
+### VCL results, 2026-11-16, the final run on the stack's commit
+
+The same reservations, on `a8e8a89`, which differs from this commit only in the README results.
+
+- **Run and repeat:** a run passed in 364 s, changing only the tasks for the new revision: copying the source, building and importing the images and recording the revision. The next run reported `changed=0` on all four hosts. Production, staging and preview answered 200, and every production slot had 2 ready replicas.
+- **Removing and rejoining a node:** four more runs, recorded in "a node deleted before the run". All six runs exited 0, and none left the production Lease behind.
