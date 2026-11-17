@@ -1,9 +1,10 @@
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { thresholdsFor } from './config.mjs';
 
-export const root = new URL('../../../', import.meta.url).pathname;
+export const root = fileURLToPath(new URL('../../../', import.meta.url));
 
 export function fixture(t, overrides = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'howl2go-baseline-test-'));
