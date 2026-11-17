@@ -56,6 +56,7 @@ Only one run may change production at a time. `setup-production.sh`, `deploy-can
 
       kubectl delete lease production-change -n production
 
+- **An emergency rollback during a playbook run** doesn't have to wait for it. If the holder `rollback.sh` names starts with `ansible-playbook`, delete the Lease with the command above and run `rollback.sh`: the playbook never moves a Service's selector, so it can't undo the rollback. The playbook may then stop at its next lock step; run it again afterwards. Don't do this while a release step such as `deploy-candidate.sh` holds the lock, because it may be overwriting the slot the rollback would move users onto.
 - **Nothing renews the lock while a step runs.** Each script and each `lock.sh acquire` under the same `LOCK_HOLDER` renews it for another 30 minutes, so a run is safe as long as no single step takes that long; a playbook run takes about 6 to 17 minutes in all. A process that is stopped for longer, for example a suspended laptop, can resume after another run has taken the lock over, and nothing stops it.
 - **Releasing checks the version it read**, so a lock that expired and was taken over in the meantime stays with its new holder.
 
