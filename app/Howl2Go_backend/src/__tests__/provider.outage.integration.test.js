@@ -1,5 +1,4 @@
 import { test } from '@jest/globals';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -9,16 +8,22 @@ import { createProviderStub } from './fixtures/provider.stub.js';
 test('the production recommendation route uses the controlled upstream and recovers', async () => {
   const previous = new Map();
   const nonce = randomBytes(16).toString('hex');
-  let database, provider, server, store;
+  let provider, server, store;
   const originalError = console.error;
   try {
-    database = await MongoMemoryServer.create({ instance: { ip: '127.0.0.1', dbName: 'howl2go-test' } });
+    // Global setup supplies memory MongoDB locally and the throwaway container in CI.
+    const database = new URL(process.env.MONGODB_URI);
+    assert.equal(database.protocol, 'mongodb:');
+    assert.equal(database.hostname, '127.0.0.1');
+    assert.equal(database.pathname, '/howl2go-test');
+    assert.equal(database.username, '');
+    assert.equal(database.password, '');
     provider = createProviderStub(nonce);
     provider.listen(0, '127.0.0.1');
     await once(provider, 'listening');
     const upstream = `http://127.0.0.1:${provider.address().port}`;
-    const environment = { NODE_ENV: 'production', APP_VERSION: 'provider-fixture', USE_MEMORY_DB: 'true',
-      MONGODB_URI: database.getUri('howl2go-test'), GROQ_BASE_URL: upstream,
+    const environment = { NODE_ENV: 'production', APP_VERSION: 'provider-fixture',
+      MONGODB_URI: database.href, GROQ_BASE_URL: upstream,
       GROQ_API_KEY: 'controlled-provider-fixture-not-a-secret', SESSION_SECRET: randomBytes(32).toString('hex'),
       JWT_SECRET: randomBytes(32).toString('hex'), JWT_REFRESH_SECRET: randomBytes(32).toString('hex') };
     for (const [key, value] of Object.entries(environment)) {
@@ -52,7 +57,6 @@ test('the production recommendation route uses the controlled upstream and recov
     if (store) await store.close();
     await mongoose.disconnect();
     if (provider) await new Promise(resolve => { provider.close(resolve); provider.closeAllConnections(); });
-    if (database) await database.stop();
     for (const [key, value] of previous) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
