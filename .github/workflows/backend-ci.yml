@@ -39,6 +39,9 @@ jobs:
                       app/Howl2Go_backend/package-lock.json
 
             - name: Install backend dependencies
+              # CI uses the MongoDB container below, so no memory-server binary is needed.
+              env:
+                  MONGOMS_DISABLE_POSTINSTALL: "true"
               run: npm ci
               working-directory: "app/Howl2Go_backend"
 

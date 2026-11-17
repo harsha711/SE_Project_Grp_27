@@ -121,6 +121,11 @@ The runner CPU lacks AVX, which MongoDB 5.0+ requires, so CI uses the compatible
 `mongo:4.4.30` container. An AVX-capable local machine, or a supported Apple Silicon
 machine, can use the temporary database mode below.
 
+Backend CI sets `MONGOMS_DISABLE_POSTINSTALL=true` only during `npm ci` to skip
+the unused `mongodb-memory-server` binary download. Other npm lifecycle scripts
+still run. Local installation and `USE_MEMORY_DB=true` retain their normal
+behavior; the CI tests continue to use the throwaway Docker container.
+
 `GROQ_API_KEY` is **not required or injected** for ordinary CI. Groq-dependent
 logic uses mocks, including error responses. Live provider verification is an
 explicit, separate command and is not a required PR check.
@@ -138,6 +143,49 @@ do not normally receive repository secrets, but backend tests can run with the
 local container and CI-only fallback values. Repository/enterprise policy must
 still allow the workflow to execute on an available self-hosted runner. Do not
 give untrusted code privileged secrets or unrestricted access to the runner.
+
+## Backend jobs failing before tests
+
+`ENOSPC: no space left on device` during installation means the runner has run
+out of filesystem capacity or inodes. A permission error on `/var/run/docker.sock`
+at `Start MongoDB` means the runner process cannot access Docker. Neither failure
+is a Jest test result. On the affected runner, check disk and inode availability:
+
+```bash
+df -h
+df -i
+```
+
+The earlier ENOSPC incident came from anonymous MongoDB test volumes left by
+container cleanup without `-v` ([#118](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/118)).
+[#119](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/119) changed
+cleanup to `docker rm -fv`; the install download was where the full disk showed
+up, rather than the cause of all the retained data. Check finished CI containers
+and dangling volumes first:
+
+```bash
+docker ps -a --filter name=mongo-ci-
+docker volume ls --filter dangling=true
+docker system df -v
+```
+
+Once no job is using them, finished `mongo-ci-*` containers and confirmed
+leftover anonymous CI test volumes are disposable: remove the former with
+`docker rm -fv <finished-ci-container>` and the latter with
+`docker volume rm <leftover-ci-volume>`. A dangling volume is unattached; confirm
+it belongs to the disposable CI database before removal. This cleanup, or
+expanding storage if still needed, restores capacity.
+
+Check `id` and `docker info` for the account running the Actions runner process.
+An interactive login may have different group memberships. Configure Docker
+access for that account without loosening socket permissions. The current
+runner is a `run.sh` process maintained by a crontab watchdog, rather than a
+system service. Let active jobs finish and restart the runner process through
+its normal watchdog/startup procedure after a group change, so the new process
+picks up the groups. After both prerequisites are restored, use
+**Re-run failed jobs** on the affected Actions run. A rerun uses that run's
+original workflow revision; the install fix must be present in a new revision
+before it changes installation behavior on another branch.
 
 ## Local verification
 
