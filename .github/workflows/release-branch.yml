@@ -7,6 +7,7 @@ on:
         branches: ["release/**"]
 concurrency:
     # One run per release branch at a time. A newer push waits instead of cancelling a deploy halfway.
+    # GitHub keeps one waiting run, so after several quick pushes only the newest runs.
     group: release-branch-${{ github.ref_name }}
     cancel-in-progress: false
 permissions:

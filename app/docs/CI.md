@@ -57,7 +57,9 @@ critical vulnerability with a fixed version. High ones are listed in the job
 summary but don't stop it (see `scripts/release/README.md`). Trivy keeps its
 vulnerability database, about 1.7 GB, in the `trivy-cache` Docker volume on the
 CI runner, so that runner needs about 2 GB of free disk for it. One run per
-branch at a time; a newer push waits instead of cancelling a deploy.
+branch at a time; a newer push waits instead of cancelling a deploy. GitHub
+keeps one waiting run, so after several quick pushes only the newest is
+checked, built and deployed.
 
 The `staging` job needs:
 
