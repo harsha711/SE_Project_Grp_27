@@ -27,7 +27,9 @@ def merge(old, patch):
     for key, value in patch.items():
         merged.pop(key, None) if value is None else merged.update({{key: merge(old.get(key), value)}})
     return merged
-if args[:2] == ["get", "deployment"]:
+if args[:2] == ["get", "deployment"] and "jsonpath" in args[-1]:
+    print(state["deployments"][args[2]].get("spec", {{}}).get("replicas", ""), end="")
+elif args[:2] == ["get", "deployment"]:
     if state.get("fail_get"):
         sys.exit("error: the server is currently unable to handle the request")
     print("deployment.apps/" + args[2] if args[2] in state["deployments"] else "", end="")
@@ -141,6 +143,20 @@ class SetupProductionTests(unittest.TestCase):
         result = self.run_setup("production", "1.2.0")
         self.assertIn("0 created, 4 already existed, 0 updated", result.stdout)
         self.assertEqual(self.deployments(), before)
+
+    def test_a_slot_scaled_to_zero_stays_at_zero(self):
+        # release.sh scales a rejected candidate to 0; bringing it back would let switch-slot.sh move users onto it
+        running = {"spec": {"replicas": 1}}
+        rejected = {"spec": {"replicas": 0}}
+        self.set_state(deployments={"backend-blue": running, "backend-green": rejected, "frontend-blue": running,
+                                    "frontend-green": rejected}, annotations={}, fail_create=False)
+        for _ in range(2):
+            result = self.run_setup("production", "1.2.0")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            replicas = {name: slot["spec"]["replicas"] for name, slot in self.deployments().items()}
+            self.assertEqual(replicas, {"backend-blue": 2, "backend-green": 0, "frontend-blue": 2, "frontend-green": 0})
+            self.assertEqual(self.deployments()["backend-green"]["spec"]["template"]["spec"]["imagePullSecrets"],
+                             [{"name": "ghcr-pull"}])
 
     def test_an_unreadable_manifest_changes_nothing(self):
         annotations = {"backend": {PREVIOUS: "green"}}
