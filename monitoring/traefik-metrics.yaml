@@ -1,13 +1,13 @@
 # K3s merges this into its Traefik chart. It allows only one HelmChartConfig for the chart,
 # so any other Traefik settings for the cluster have to go in this same file.
-# The Ansible K3s role also writes this file into the server's manifests directory.
+# The Ansible K3s role is its only writer: it puts this file in the server's manifests directory and
+# restores it on every run. monitoring/install.sh doesn't touch it.
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
 metadata:
   name: traefik
   namespace: kube-system
   labels:
-    # install.sh only replaces a config that carries this label
     app.kubernetes.io/part-of: howl2go-monitoring
 spec:
   valuesContent: |-
