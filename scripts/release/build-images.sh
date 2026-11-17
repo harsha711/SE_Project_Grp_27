@@ -6,6 +6,8 @@
 # Only committed files are built, so local edits never end up in an image. A tag that is already in the
 # registry is left alone, so one SHA always means one image. Run one build per commit at a time.
 # Nothing is pushed unless both images pass the scan: no critical vulnerabilities that have a fix.
+# A component with the same files as in a parent commit that has an image gets that image under the new
+# tag instead of a build. Check out at least two commits deep (fetch-depth: 2) for that.
 set -euo pipefail
 source "$(dirname "$0")/helpers.sh"
 
@@ -80,8 +82,24 @@ scan_image() {
   esac
 }
 
+# Prints the image a parent commit has in the registry when the component's files are the same in both
+# commits, so a merge into main reuses the image built and scanned on the release branch.
+parent_image() {
+  local parent from found
+  # A shallow clone has no parents to compare with, so everything is built
+  for parent in $(git rev-parse "$sha^@"); do
+    git diff --quiet "$parent" "$sha" -- "app/Howl2Go_$1" || continue
+    from="$registry/howl2go-$1:$parent"
+    found=0
+    registry_digest "$from" >/dev/null || found=$?
+    [ "$found" = 0 ] && { echo "$from"; return 0; }
+    [ "$found" = 1 ] || exit 1
+  done
+}
+
 # Both images are built and scanned before either is pushed, so a failure leaves the registry unchanged
 to_push=()
+to_reuse=()
 for component in backend frontend; do
   image="$registry/howl2go-$component:$sha"
   found=0
@@ -91,6 +109,12 @@ for component in backend frontend; do
     continue
   fi
   [ "$found" = 1 ] || exit 1
+  from="$(parent_image "$component")"
+  if [ -n "$from" ]; then
+    log "$component is unchanged since $from, reusing that image"
+    to_reuse+=("$from $image")
+    continue
+  fi
   log "building $image"
   docker build --platform linux/amd64 \
     --label "org.opencontainers.image.revision=$sha" \
@@ -104,4 +128,13 @@ for image in "${to_push[@]}"; do
   docker push "$image" >/dev/null || fail "could not push $image"
   digest="$(registry_digest "$image")" || fail "$image is not in the registry after the push"
   log "pushed $image ($digest)"
+done
+
+# A second tag on the same image in the registry, nothing is rebuilt or downloaded
+for pair in "${to_reuse[@]}"; do
+  from="${pair% *}"
+  image="${pair#* }"
+  docker buildx imagetools create --tag "$image" "$from" >/dev/null || fail "could not tag $from as $image"
+  digest="$(registry_digest "$image")" || fail "$image is not in the registry after tagging it"
+  log "tagged $image ($digest), the image of $from"
 done

@@ -19,7 +19,8 @@ expect() {
 }
 
 # The fake logs every call to $tmp/calls. Images it has "pushed" are listed in $tmp/registry.
-# FAKE_IN_REGISTRY lists images already there, FAKE_INSPECT=error makes the registry check fail,
+# FAKE_IN_REGISTRY lists images already there, FAKE_INSPECT=error makes the registry check fail
+# (FAKE_INSPECT_ERROR for the images it lists only), FAKE_CREATE sets the exit code of tagging an image,
 # FAKE_SAVE sets the exit code of docker save, and FAKE_REPORT_<component> / FAKE_CRITICAL_<component>
 # set the exit codes of the two Trivy runs for that component.
 cat > "$tmp/bin/docker" <<'EOF'
@@ -27,8 +28,14 @@ cat > "$tmp/bin/docker" <<'EOF'
 echo "$*" >> "$FAKE_DIR/calls"
 case "$1" in
   buildx)
+    if [ "$3" = create ]; then
+      [ "${FAKE_CREATE:-0}" = 0 ] || exit "$FAKE_CREATE"
+      echo "$5" >> "$FAKE_DIR/registry"
+      exit 0
+    fi
     image="$4"
     [ "${FAKE_INSPECT:-}" = error ] && { echo "denied: not logged in"; exit 1; }
+    [[ " ${FAKE_INSPECT_ERROR:-} " == *" $image "* ]] && { echo "denied: not logged in"; exit 1; }
     if grep -qxF "$image" "$FAKE_DIR/registry" 2>/dev/null || [[ " ${FAKE_IN_REGISTRY:-} " == *" $image "* ]]; then
       echo '"sha256:1111"'
     else
@@ -60,6 +67,7 @@ export PATH="$tmp/bin:$PATH" FAKE_DIR="$tmp"
 [ "$(command -v docker)" = "$tmp/bin/docker" ] || { echo "docker is not the fake one, stopping" >&2; exit 1; }
 
 registry=ghcr.io/test
+commit=HEAD
 sha="$(git -C "$(dirname "$script")" rev-parse HEAD)"
 backend="$registry/howl2go-backend:$sha"
 frontend="$registry/howl2go-frontend:$sha"
@@ -68,7 +76,7 @@ frontend="$registry/howl2go-frontend:$sha"
 run() {
   rm -f "$tmp/calls" "$tmp/registry" "$tmp/summary"
   touch "$tmp/calls"
-  env "$@" GITHUB_STEP_SUMMARY="$tmp/summary" bash "$script" "$registry" HEAD > "$tmp/out" 2> "$tmp/err"
+  env "$@" GITHUB_STEP_SUMMARY="$tmp/summary" bash "$script" "$registry" "$commit" > "$tmp/out" 2> "$tmp/err"
   code=$?
   out="$(cat "$tmp/out")"
   err="$(cat "$tmp/err")"
@@ -125,6 +133,67 @@ expect "backend in the registry: only frontend pushed" "$frontend" "$(pushed)"
 run FAKE_INSPECT=error
 expect "registry check fails: exit 1" 1 "$code"
 expect "registry check fails: nothing built" 0 "$(calls build)"
+
+# Reusing a parent's image, in a small repository of its own: release commit r2 changes only the frontend
+# since r1, and m merges r2 into a main commit (m0) that changed only the docs.
+repo="$tmp/repo"
+mkdir -p "$repo/scripts/release" "$repo/app/Howl2Go_backend" "$repo/app/Howl2Go_frontend"
+cp "$script" "$(dirname "$script")/helpers.sh" "$repo/scripts/release/"
+g() { git -C "$repo" -c core.autocrlf=false -c user.name=test -c user.email=test@example.com "$@"; }
+g init -q
+echo 1 > "$repo/app/Howl2Go_backend/a"
+echo 1 > "$repo/app/Howl2Go_frontend/b"
+g add -A && g commit -qm r1
+r1="$(g rev-parse HEAD)"
+g checkout -qb release
+echo 2 > "$repo/app/Howl2Go_frontend/b"
+g commit -qam r2
+r2="$(g rev-parse HEAD)"
+g checkout -q -
+echo docs > "$repo/README"
+g add README && g commit -qm m0
+m0="$(g rev-parse HEAD)"
+g merge -q --no-ff -m m release
+m="$(g rev-parse HEAD)"
+script="$repo/scripts/release/build-images.sh"
+img() { echo "$registry/howl2go-$1:$2"; }
+release_images="$(img backend "$r2") $(img frontend "$r2")"
+
+commit="$r2"
+run FAKE_IN_REGISTRY="$(img backend "$r1") $(img frontend "$r1")"
+expect "backend unchanged: exit 0" 0 "$code"
+expect "backend unchanged: only frontend built" 1 "$(calls build)"
+expect "backend unchanged: parent's image tagged" "buildx imagetools create --tag $(img backend "$r2") $(img backend "$r1")" "$(grep 'imagetools create' "$tmp/calls")"
+expect "backend unchanged: both in the registry" "$(img frontend "$r2") $(img backend "$r2")" "$(pushed)"
+
+run FAKE_IN_REGISTRY="$(img backend "$r1") $(img frontend "$r1")" FAKE_CRITICAL_frontend=3
+expect "backend unchanged, frontend critical: exit 1" 1 "$code"
+expect "backend unchanged, frontend critical: backend not tagged either" "" "$(pushed)"
+
+commit="$m"
+run FAKE_IN_REGISTRY="$release_images"
+expect "merged release: exit 0" 0 "$code"
+expect "merged release: no build or scan" "0 0" "$(calls build) $(calls run)"
+expect "merged release: release images tagged" "$(img backend "$m") $(img frontend "$m")" "$(pushed)"
+
+run
+expect "merged branch without images: both built" 2 "$(calls build)"
+
+run FAKE_IN_REGISTRY="$release_images" FAKE_INSPECT_ERROR="$(img backend "$m0")"
+expect "parent check fails: exit 1" 1 "$code"
+expect "parent check fails: nothing built or tagged" "0 " "$(calls build) $(pushed)"
+
+run FAKE_IN_REGISTRY="$release_images" FAKE_CREATE=1
+expect "tagging fails: exit 1" 1 "$code"
+expect "tagging fails: says so" yes "$(grep -q "could not tag $(img backend "$r2")" <<< "$err" && echo yes)"
+
+# A checkout one commit deep has no parents to compare with, two deep has both of a merge's parents
+for depth in 1 2; do
+  git clone -q --no-local --depth "$depth" "$repo" "$tmp/depth$depth" 2>/dev/null
+  script="$tmp/depth$depth/scripts/release/build-images.sh"
+  run FAKE_IN_REGISTRY="$release_images"
+  expect "merged release, $depth commit(s) deep: builds" "$(( depth == 1 ? 2 : 0 ))" "$(calls build)"
+done
 
 echo "$(basename "$0"): $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

@@ -49,7 +49,7 @@ to a `release/` branch. Each job starts only when the ones before it passed:
 | Job | Runs on | Does |
 | --- | --- | --- |
 | `backend`, `frontend`, `static-analysis` | the CI runner | The three workflows above, called with `workflow_call`, on the release commit |
-| `build` | the CI runner | `scripts/release/build-images.sh`: builds both images from the commit, scans them with Trivy and pushes them to GHCR, tagged with the commit's full SHA |
+| `build` | the CI runner | `scripts/release/build-images.sh`: builds both images from the commit, scans them with Trivy and pushes them to GHCR, tagged with the commit's full SHA. A component whose files didn't change since the previous commit reuses that commit's image |
 | `staging` | the cluster's runner (`deploy`) | Stores the GHCR login in the `ghcr-pull` Secret, then runs `deploy/staging/deploy.sh` with `IMAGE_REGISTRY`, so staging runs the images the build pushed |
 
 The scan stops the build, and nothing is pushed, when either image has a
@@ -72,9 +72,12 @@ The Ansible playbook sets up the cluster this job deploys to, and the job needs
 nothing else from it: `deploy.sh` creates the namespace, MongoDB and
 `backend-secrets` when they're missing. The playbook also deploys staging
 itself, from images it builds on the VM, so whichever ran last decides what
-staging runs. Merging the release branch into
-`main` builds the images again for the merge commit: production runs the same
-code as staging, from a second build.
+staging runs. When the release branch is merged into
+`main`, `build-images.sh` finds the branch's images through the merge commit's
+parents and tags them with the merge commit's SHA instead of building again, so
+production runs the image staging ran. The workflow that calls it on `main`
+needs `fetch-depth: 2` in its checkout for that; with only the merge commit it
+builds new images.
 
 The cluster's runner runs code from the release branch with the cluster's
 kubeconfig. The job runs only for `release/` branches, but that check, like the
