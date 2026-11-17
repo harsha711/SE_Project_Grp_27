@@ -11,10 +11,10 @@ triggers. Keep those triggers consistent across the quality workflows.
 All three run on pushes to `main` and `dev`, and on every pull request whatever
 its base branch, so a PR based on another feature branch also gets checks.
 
-Pushing a feature or release branch alone does not run CI; open a PR. A release
-branch with an open PR is checked once, from the PR. A release branch pushed
-without a PR gets no checks from these workflows, and there is no release
-workflow yet to cover it. There are no path filters, so documentation-only PRs
+Pushing a feature branch alone does not run CI; open a PR. A push to a
+`release/` branch runs the same checks through the release branch workflow
+(below), so a release branch with an open PR is checked twice, once from the PR
+and once from the push. There are no path filters, so documentation-only PRs
 also report checks.
 
 These workflows validate code. Image publishing, staging deployment, and
@@ -40,6 +40,47 @@ merges land close together or the same commit reaches both branches. Each
 backend job gets its own MongoDB container and database, so
 no job-level shared-database lock is needed.
 Review checks on the latest commit before merging.
+
+## Release branches
+
+[Release branch](../../.github/workflows/release-branch.yml) runs on every push
+to a `release/` branch. Each job starts only when the ones before it passed:
+
+| Job | Runs on | Does |
+| --- | --- | --- |
+| `backend`, `frontend`, `static-analysis` | the CI runner | The three workflows above, called with `workflow_call`, on the release commit |
+| `build` | the CI runner | `scripts/release/build-images.sh`: builds both images from the commit, scans them with Trivy and pushes them to GHCR, tagged with the commit's full SHA |
+| `staging` | the cluster's runner (`deploy`) | Stores the GHCR login in the `ghcr-pull` Secret, then runs `deploy/staging/deploy.sh` with `IMAGE_REGISTRY`, so staging runs the images the build pushed |
+
+The scan stops the build, and nothing is pushed, when either image has a
+critical vulnerability with a fixed version. High ones are listed in the job
+summary but don't stop it (see `scripts/release/README.md`). Trivy keeps its
+vulnerability database, about 1.7 GB, in the `trivy-cache` Docker volume on the
+CI runner, so that runner needs about 2 GB of free disk for it. One run per
+branch at a time; a newer push waits instead of cancelling a deploy.
+
+The `staging` job needs:
+
+| Setting | Kind | Used for |
+| --- | --- | --- |
+| `STAGING_RELEASES` | repository variable | `on` lets the job run. Anything else, or not set, skips it, so a release branch is still checked and built while the cluster or its runner is down |
+| `staging` | environment | The job's environment. Limit its deployment branches to `release/*` |
+| `GHCR_PULL_USER`, `GHCR_PULL_TOKEN` | secrets | A login with `read:packages`. The job fails without them, since staging can't pull the private images |
+| `GROQ_API_KEY` | secret, optional | Stored in staging's `backend-secrets` when `deploy.sh` first creates it, to enable search |
+
+The Ansible playbook sets up the cluster this job deploys to, and the job needs
+nothing else from it: `deploy.sh` creates the namespace, MongoDB and
+`backend-secrets` when they're missing. The playbook also deploys staging
+itself, from images it builds on the VM, so whichever ran last decides what
+staging runs. Merging the release branch into
+`main` builds the images again for the merge commit: production runs the same
+code as staging, from a second build.
+
+The cluster's runner runs code from the release branch with the cluster's
+kubeconfig. The job runs only for `release/` branches, but that check, like the
+environment's branch rule, only covers this workflow: a workflow file pushed to
+any branch can ask for `runs-on: deploy`. That's acceptable only while the
+repository is private and only collaborators can push to it.
 
 ## Runner and secrets
 
@@ -145,7 +186,7 @@ a regression in the ordinary test suite.
 
 1. Open a feature PR into the integration branch; verify all three checks run on its latest commit.
 2. After integration, push a release branch and open its PR into `main`; verify all three workflows
-   run once, from the PR.
+   run from the PR, and again from the release branch workflow.
 3. Verify a PR targeting that release branch also runs all three workflows.
 4. Confirm container startup publishes the local test URI, all checks run without
    repository secrets, and cleanup removes the container even when tests fail.
