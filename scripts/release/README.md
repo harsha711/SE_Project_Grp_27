@@ -4,7 +4,7 @@ Small scripts for blue/green releases. They're meant to be called by the release
 
 | Script                | Usage                                                     | What it does                                                                   |
 | --------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `build-images.sh`     | `build-images.sh <registry> [commit]`                     | Builds both images from a commit and pushes them, tagged with its full SHA     |
+| `build-images.sh`     | `build-images.sh <registry> [commit]`                     | Builds both images from a commit, scans them and pushes them, tagged with its full SHA |
 | `pull-secret.sh`      | `pull-secret.sh <namespace> [registry]`                   | Stores the registry login the slots use to pull private images                 |
 | `setup-production.sh` | `setup-production.sh <namespace> <tag>`                   | Creates the slots, Services and ingress if they don't exist yet, new slots on `<tag>` (not `dev`, `latest` or the manifests' `SET-BY-DEPLOY` placeholder), clearing any rollback or candidate record that names a new slot |
 | `active-slot.sh`      | `active-slot.sh <component> <namespace>`                  | Prints the live slot                                                           |
@@ -41,6 +41,8 @@ If the new version misbehaves after the switch:
 ## Release images
 
 `build-images.sh` builds the backend and frontend from the committed files of one commit (`git archive`), so local edits never end up in an image. Both images are tagged with the commit's full SHA, and labelled with it (`org.opencontainers.image.revision`) and with the repository (`org.opencontainers.image.source`, which GHCR uses to link the package to the repository). Log in to the registry first. A tag that is already in the registry isn't built or pushed again, so one SHA always means the same image. Run one build per commit at a time: two runs that start together can both push. Outside GitHub Actions, set `GITHUB_REPOSITORY=<owner>/<repo>` to add the source label. It prints the digest of each image it pushes, which is what `kubectl get pods -o jsonpath='{..imageID}'` shows for the pods running it.
+
+Before pushing, it scans both images with Trivy (`aquasec/trivy:0.76.2`, run in Docker). A critical vulnerability that has a fixed version stops the build, and nothing is pushed, not even the image that passed. High ones that have a fix are listed in the output and in the job summary, but don't stop it, and vulnerabilities without a fix are left out, since there's nothing to update to. If Trivy can't run, for example when its database can't be downloaded, the build stops too. Trivy gets a saved copy of each image instead of access to Docker, and keeps its database in the `trivy-cache` Docker volume. A tag that is already in the registry isn't scanned again. Run `bash scripts/release/tests/build-images.test.sh` to test the script with a fake `docker`.
 
 GHCR packages for this repository are private, so the slots pull them with a login stored in the `ghcr-pull` Secret, which every slot refers to. Create or update it with a token that can read the packages (`read:packages`):
 

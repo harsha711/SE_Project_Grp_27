@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Builds the backend and frontend images from one commit and pushes them, tagged with the full commit SHA.
+# Builds the backend and frontend images from one commit, scans them and pushes them, tagged with the full
+# commit SHA.
 # Usage: build-images.sh <registry> [commit]
 # registry is where the images go, such as ghcr.io/<owner>. Log in with docker login first.
 # Only committed files are built, so local edits never end up in an image. A tag that is already in the
 # registry is left alone, so one SHA always means one image. Run one build per commit at a time.
+# Nothing is pushed unless both images pass the scan: no critical vulnerabilities that have a fix.
 set -euo pipefail
 source "$(dirname "$0")/helpers.sh"
 
@@ -49,6 +51,37 @@ registry_digest() {
   fi
 }
 
+trivy_image="aquasec/trivy:0.76.2"
+
+# Trivy reads a saved copy of the image, so its container gets no access to Docker itself. The
+# vulnerability database stays in the trivy-cache volume between runs.
+run_trivy() {
+  MSYS_NO_PATHCONV=1 docker run --rm -v trivy-cache:/root/.cache/ -v "$context:/scan:ro" "$trivy_image" \
+    image --quiet --input /scan/scan.tar --ignore-unfixed --format table "$@"
+}
+
+# Lists the high and critical vulnerabilities that have a fix, and fails on any critical one. Trivy exits 1
+# when it can't scan, so findings get exit code 3 to tell the two apart. Both stop the build.
+scan_image() {
+  local report status=0
+  docker save "$1" -o "$context/scan.tar" || fail "could not save $1 for the scan"
+  report="$(run_trivy --severity HIGH,CRITICAL)" || fail "could not scan $1"
+  printf '%s\n' "$report"
+  # Indented by four spaces, so the summary shows the table as a code block
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf '### Scan of %s\n\n    %s\n\n' "$1" "${report//$'\n'/$'\n    '}" >> "$GITHUB_STEP_SUMMARY"
+  fi
+  run_trivy --severity CRITICAL --exit-code 3 >/dev/null || status=$?
+  rm -f "$work/scan.tar"
+  case "$status" in
+    0) log "$1 has no critical vulnerabilities with a fix" ;;
+    3) fail "$1 has critical vulnerabilities with a fix (listed above), nothing pushed" ;;
+    *) fail "could not scan $1" ;;
+  esac
+}
+
+# Both images are built and scanned before either is pushed, so a failure leaves the registry unchanged
+to_push=()
 for component in backend frontend; do
   image="$registry/howl2go-$component:$sha"
   found=0
@@ -63,6 +96,11 @@ for component in backend frontend; do
     --label "org.opencontainers.image.revision=$sha" \
     ${source_url:+--label "org.opencontainers.image.source=$source_url"} \
     -t "$image" "$context/app/Howl2Go_$component"
+  scan_image "$image"
+  to_push+=("$image")
+done
+
+for image in "${to_push[@]}"; do
   docker push "$image" >/dev/null || fail "could not push $image"
   digest="$(registry_digest "$image")" || fail "$image is not in the registry after the push"
   log "pushed $image ($digest)"
