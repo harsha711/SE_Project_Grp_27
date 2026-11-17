@@ -1,0 +1,32 @@
+name: Experiment deployment CI
+
+on:
+  push:
+    branches: [main, dev, 'release-*', 'release/*']
+    paths:
+      - 'deploy/staging/**'
+      - 'deploy/ansible/site.yml'
+      - '.github/workflows/experiment-ci.yml'
+  pull_request:
+    paths:
+      - 'deploy/staging/**'
+      - 'deploy/ansible/site.yml'
+      - '.github/workflows/experiment-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: experiment-deploy-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  experiment-deploy:
+    runs-on: self-hosted
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check deployment syntax
+        run: bash -n deploy/staging/deploy.sh
+      - name: Test deployment contracts without a cluster
+        run: python3 -m unittest discover -s deploy/staging/tests -v
