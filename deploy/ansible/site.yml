@@ -34,6 +34,23 @@
           - staging_deployment_mode != 'experiment' or (groups['all'] | length == 1 and groups['db'] | default([]) | length == 0)
         fail_msg: Use dedicated Ubuntu 24.04 amd64 VCL VMs, with exactly one in the server group when there are several and at most one separate db host. Check mode is unsupported.
 
+    - name: Check for an existing experiment platform before changing it
+      when: staging_deployment_mode == 'experiment'
+      ansible.builtin.stat:
+        path: /usr/local/bin/k3s
+      register: existing_experiment_platform
+
+    - name: Refuse unsafe experiment targets before platform mutations
+      when: staging_deployment_mode == 'experiment' and existing_experiment_platform.stat.exists
+      ansible.builtin.script:
+        cmd: "../staging/experiment-preflight.sh"
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        PATH: "/usr/local/bin:/usr/bin:/bin"
+        DEDICATED_EXPERIMENT_VM: 'true'
+      changed_when: false
+      no_log: true
+
     - name: Read the committed source revision on the controller
       ansible.builtin.command:
         argv: [git, -C, "{{ source_root }}", rev-parse, HEAD]

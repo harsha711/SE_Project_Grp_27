@@ -56,28 +56,8 @@ app_manifests="$(for manifest in *.yaml; do render "$manifest" || exit 1; echo -
 seed_manifest="$(render seed/seed-job.yaml)"
 repo="$(git rev-parse --show-toplevel 2>/dev/null || (cd ../.. && pwd))"
 
-# A standard redeploy must never silently reconfigure a dedicated experiment VM.
-owner="$(kubectl get namespace staging --ignore-not-found -o 'jsonpath={.metadata.annotations.howl2go\.dev/experiment-cluster}')"
-if [[ "$mode" == standard && -n "$owner" ]]; then
-  echo 'This namespace belongs to an experiment deployment; select experiment mode' >&2
-  exit 2
-fi
-if [[ "$mode" == experiment ]]; then
-  actual="$(kubectl get namespace kube-system -o 'jsonpath={.metadata.uid}')"
-  [[ "$actual" == "$EXPECTED_CLUSTER_UID" ]] || { echo 'Cluster identity mismatch' >&2; exit 2; }
-  [[ -z "$owner" || "$owner" == "$actual" ]] || { echo 'Experiment namespace ownership mismatch' >&2; exit 2; }
-  production="$(kubectl get pods -n production --ignore-not-found -l app.kubernetes.io/name=howl2go -o 'jsonpath={.items[*].metadata.uid}')"
-  [[ -z "$production" ]] || { echo 'Experiment VM must not host production' >&2; exit 2; }
-  existing="$(kubectl get secret backend-secrets -n staging --ignore-not-found -o name)"
-  if [[ -z "$owner" ]]; then
-    backend="$(kubectl get deployment backend -n staging --ignore-not-found -o name)"
-    seed="$(kubectl get job seed-fastfood -n staging --ignore-not-found -o name)"
-    [[ -z "$existing" && -z "$backend" && -z "$seed" ]] || { echo 'Refusing to adopt or repoint an existing staging deployment' >&2; exit 2; }
-  elif [[ -n "$existing" ]]; then
-    uri="$(kubectl get secret backend-secrets -n staging -o 'jsonpath={.data.MONGODB_URI}' | openssl base64 -d -A)"
-    [[ "$uri" == mongodb://mongo:27017/howl2go-staging ]] || { echo 'Experiment database configuration mismatch' >&2; exit 2; }
-  fi
-fi
+source ./experiment-preflight.sh
+validate_experiment_deployment
 
 kubectl apply -f ../namespaces.yaml
 if [[ "$mode" == experiment && -z "$owner" ]]; then
