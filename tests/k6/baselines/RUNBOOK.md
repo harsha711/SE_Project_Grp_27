@@ -65,43 +65,38 @@ See [monitoring setup](../../../monitoring/README.md) and
 [SLO definitions](../../../monitoring/SLO.md). Confirm that the backend URL reaches
 staging with the deployment owner; a URL string alone cannot prove its environment.
 
-## Prepare an isolated staging database
+## Require a dedicated experiment deployment
 
-The shared deploy script defaults to database `howl2go`. Baseline tests must use
-`howl2go-staging`, with dedicated accounts, rather than relabeling the shared data
-in metadata. During a coordinated staging measurement window, the platform owner
-can explicitly override the backend database without reading or changing Secret
-contents:
+The current default deployment uses database `howl2go`. These tests require an
+explicit `howl2go-staging` URI and dedicated accounts; relabeling shared data in
+metadata does not make it isolated. Do not change the database of an existing
+shared staging backend to run a baseline. Its live Service and frontend would
+then use a different set of accounts and carts.
 
-```bash
-kubectl --context STAGING_CONTEXT -n staging set env deployment/backend \
-  MONGODB_URI=mongodb://mongo:27017/howl2go-staging
-kubectl --context STAGING_CONTEXT -n staging rollout status deployment/backend
-```
+Supported dedicated deployment is tracked in [the deployment prerequisite](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/186)
+and its [focused deployment PR](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/190).
+This integration branch does not include that deployment implementation. Live
+reproduction requires a reviewed dedicated VM setup that the deployment owner
+has validated; the default shared-staging configuration fails the guard.
 
-These commands change shared staging and are setup instructions, not actions
-performed by the runner. Provision the dedicated active accounts in this database
-using the normal registration endpoint or the team's fixture process, keeping
-credentials in local ignored files. The default workload requires empty carts;
-it does not require menu data or call Groq. Record the actual fixture revision.
+Before running load, confirm a dedicated VM with no production app workload,
+a permanently configured isolated database, active normal-user fixture accounts,
+matching image/version and working monitoring. Provision accounts using the
+normal registration/fixture process and keep credentials in ignored private
+files. The default baseline expects empty carts. Freeze the dataset, resources
+and workload throughout the three-run set.
 
-The runner checks that every selected backend pod has an explicit isolated
-`MONGODB_URI` matching dataset metadata before starting any warm-up or measured
-traffic. Only the database name is retained in sanitized inventory; URI hosts,
-credentials, and query parameters are not recorded. An inherited Secret URI or
-the shared database fails this preflight. A directly reachable local backend
-without Kubernetes still requires the operator to use an isolated memory/test DB.
+The runner verifies that every selected backend pod has an explicit isolated
+`MONGODB_URI` matching metadata before warm-up or measured traffic. Only the
+database name is retained in sanitized inventory; URI hosts, credentials and
+query parameters are omitted. Inherited Secret URIs and shared databases are
+rejected. Preserve these guards. A local non-Kubernetes run likewise requires
+an isolated test/memory database.
 
-After retaining the reports, the platform owner can remove the override to
-restore the original Secret-based configuration, then verify readiness:
-
-```bash
-kubectl --context STAGING_CONTEXT -n staging set env deployment/backend MONGODB_URI-
-kubectl --context STAGING_CONTEXT -n staging rollout status deployment/backend
-```
-
-The override does not copy or delete the original database. Re-running the shared
-staging deployment can remove the override; avoid deployments during a baseline.
+After measurement, retain the reports and keep the dedicated deployment's
+isolated configuration. The baseline runner does not own deployment or database
+restoration. Historical result documents retain their original setup and cleanup
+observations; they are not instructions to repeat an old database override.
 
 ## Configure once
 

@@ -63,7 +63,10 @@ curl --fail --silent --show-error http://127.0.0.1:4000/api/health/ready
 curl --fail --silent --show-error http://127.0.0.1:9090/-/ready
 ```
 
-Use the isolated-database preparation and restoration steps in [RUNBOOK.md](RUNBOOK.md).
+Require the dedicated deployment described in [RUNBOOK.md](RUNBOOK.md). Do not
+repoint shared staging or remove a dedicated deployment's isolated URI. The
+supported deployment prerequisite is tracked in #186 and PR #190; it must be
+reviewed and validated before live reproduction.
 Once the local metadata and private account file are populated, validate the
 plan and execute the baseline using the documented `perf:baseline` command.
 Missing monitoring or database confirmation remains a failed preflight, not
