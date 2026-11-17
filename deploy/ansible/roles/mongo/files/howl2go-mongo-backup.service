@@ -1,0 +1,8 @@
+[Unit]
+Description=Dump the HOWL2GO production database
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/howl2go-mongo-backup /var/backups/howl2go-mongo 7
