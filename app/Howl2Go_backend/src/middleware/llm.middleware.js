@@ -14,9 +14,9 @@ import { hasSearchCriteria } from '../utils/searchCriteria.js';
  */
 export const parseLLMQuery = async (req, res, next) => {
   try {
-    const { query } = req.body;
+    const { query } = req.body ?? {};
 
-    if (!query || typeof query !== 'string') {
+    if (typeof query !== 'string' || !query.trim()) {
       return res.status(400).json({
         success: false,
         error: 'Query parameter is required and must be a string',

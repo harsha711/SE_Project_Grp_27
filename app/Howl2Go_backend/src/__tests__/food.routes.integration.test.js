@@ -25,6 +25,8 @@ beforeEach(() => {
 
 test.each([
     ["missing query", {}],
+    ["missing body", undefined],
+    ["blank query", { query: "   " }],
     ["empty query", { query: "" }],
     ["null query", { query: null }],
     ["non-string query", { query: 123 }],
