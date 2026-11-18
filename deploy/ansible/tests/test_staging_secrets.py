@@ -22,12 +22,13 @@ class GroqKeyTests(unittest.TestCase):
     def test_the_wrapper_hands_the_key_on_exactly(self):
         argv = self.task["ansible.builtin.command"]["argv"]
         show = 'printf "%s|" "$GROQ_API_KEY" "$line"'
+        # Ansible adds a trailing newline to stdin by default (stdin_add_newline); without one must work too.
         for key in ("gsk_abc 123", "", "a=b", "key=x"):
-            with self.subTest(key=key):
-                # Ansible sends stdin without a trailing newline.
-                out = subprocess.run(["bash", "-c", argv[2].replace('exec bash "$1"', show), argv[3]],
-                                     input="key=" + key, capture_output=True, text=True, check=True).stdout
-                self.assertEqual(out, key + "||")
+            for end in ("\n", ""):
+                with self.subTest(key=key, newline=bool(end)):
+                    out = subprocess.run(["bash", "-c", argv[2].replace('exec bash "$1"', show), argv[3]],
+                                         input="key=" + key + end, capture_output=True, text=True, check=True).stdout
+                    self.assertEqual(out, key + "||")
 
 
 if __name__ == "__main__":
