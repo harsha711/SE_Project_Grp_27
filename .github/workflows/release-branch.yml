@@ -64,8 +64,9 @@ jobs:
         # The cluster's own runner, the only machine that reaches its Kubernetes API
         runs-on: deploy
         environment: staging
-        # deploy.sh waits up to 180 s each for MongoDB, the seed Job, the backend and the frontend
-        timeout-minutes: 20
+        # deploy.sh waits up to 180 s each for MongoDB, the seed Job, the backend and the frontend, then the
+        # smoke check takes about a minute plus its downloads
+        timeout-minutes: 25
         steps:
             - name: Check out code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,3 +92,51 @@ jobs:
               run: |
                   IMAGE_REGISTRY="ghcr.io/${OWNER,,}" IMAGE_TAG="$GITHUB_SHA" deploy/staging/deploy.sh
                   echo "Staging runs ghcr.io/${OWNER,,}/howl2go-backend and howl2go-frontend at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+            # The smoke check from tests/k6 needs Node and k6 on this runner, installed for this job only
+            - name: Set up Node.js
+              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: .nvmrc
+            # The same download and checksum as smoke-ci.yml
+            - name: Install checksum-verified k6
+              run: |
+                  directory="$RUNNER_TEMP/howl2go-k6-${{ github.run_id }}-${{ github.run_attempt }}"
+                  mkdir -p "$directory"
+                  curl --retry 3 --retry-all-errors -fsSL \
+                    https://github.com/grafana/k6/releases/download/v2.3.0/k6-v2.3.0-linux-amd64.tar.gz \
+                    -o "$directory/k6.tar.gz"
+                  echo "39c3117b6af817592dcd0ce4242105c0a7af10948c2a425306f0be8f7a8a8ab1  $directory/k6.tar.gz" | sha256sum -c -
+                  tar -xzf "$directory/k6.tar.gz" -C "$directory"
+                  echo "K6_BIN=$directory/k6-v2.3.0-linux-amd64/k6" >> "$GITHUB_ENV"
+            # Staging's ingress only routes to the frontend, so the check uses the Services' cluster IPs,
+            # which this runner reaches because it runs on the cluster's server
+            - name: Smoke-test staging
+              env:
+                  TEST_EMAIL: ${{ secrets.SMOKE_TEST_EMAIL }}
+                  TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
+                  TARGET_ENV: staging
+                  GIT_SHA: ${{ github.sha }}
+              run: |
+                  if [ -z "$TEST_EMAIL" ] || [ -z "$TEST_PASSWORD" ]; then
+                    echo "::error::SMOKE_TEST_EMAIL or SMOKE_TEST_PASSWORD isn't set, so the smoke check can't log in"
+                    exit 1
+                  fi
+                  backend_ip="$(kubectl get service backend -n staging -o jsonpath='{.spec.clusterIP}')"
+                  frontend_ip="$(kubectl get service frontend -n staging -o jsonpath='{.spec.clusterIP}')"
+                  if [ -z "$backend_ip" ] || [ -z "$frontend_ip" ]; then
+                    echo "::error::could not read the staging Services"
+                    exit 1
+                  fi
+                  # Registers the account on a new staging database; after that it only checks the login
+                  BACKEND_URL="http://$backend_ip:4000" npm run seed:smoke:api -- --confirm-staging
+                  BACKEND_URL="http://$backend_ip:4000" FRONTEND_URL="http://$frontend_ip:3000" npm run smoke
+            - name: Keep the smoke report
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: staging-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: artifacts/k6/
+                  if-no-files-found: ignore
+            - name: Remove this job's downloaded k6
+              if: always()
+              run: rm -rf -- "${RUNNER_TEMP:?}/howl2go-k6-${{ github.run_id }}-${{ github.run_attempt }}"

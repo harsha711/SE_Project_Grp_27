@@ -50,7 +50,7 @@ to a `release/` branch. Each job starts only when the ones before it passed:
 | --- | --- | --- |
 | `backend`, `frontend`, `static-analysis` | the CI runner | The three workflows above, called with `workflow_call`, on the release commit |
 | `build` | the CI runner | `scripts/release/build-images.sh`: builds both images from the commit, scans them with Trivy and pushes them to GHCR, tagged with the commit's full SHA. A component whose files didn't change since the previous commit reuses that commit's image |
-| `staging` | the cluster's runner (`deploy`) | Stores the GHCR login in the `ghcr-pull` Secret, then runs `deploy/staging/deploy.sh` with `IMAGE_REGISTRY`, so staging runs the images the build pushed |
+| `staging` | the cluster's runner (`deploy`) | Stores the GHCR login in the `ghcr-pull` Secret, then runs `deploy/staging/deploy.sh` with `IMAGE_REGISTRY`, so staging runs the images the build pushed. Then runs the smoke check from `tests/k6` against staging and keeps its report as an artifact; a failed check fails the job |
 
 The scan stops the build, and nothing is pushed, when either image has a
 critical vulnerability with a fixed version. High ones are listed in the job
@@ -69,6 +69,7 @@ The `staging` job needs:
 | `staging` | environment | The job's environment. Limit its deployment branches to `release/*` |
 | `GHCR_PULL_USER`, `GHCR_PULL_TOKEN` | secrets | A login with `read:packages`. The job fails without them, since staging can't pull the private images |
 | `GROQ_API_KEY` | secret, optional | Stored in staging's `backend-secrets` when `deploy.sh` first creates it, to enable search |
+| `SMOKE_TEST_EMAIL`, `SMOKE_TEST_PASSWORD` | secrets | The dedicated account the smoke check logs in with. The job registers it on a new staging database and only checks the login after that (`tests/k6/README.md`) |
 
 The Ansible playbook sets up the cluster this job deploys to, and the job needs
 nothing else from it: `deploy.sh` creates the namespace, MongoDB and
