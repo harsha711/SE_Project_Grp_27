@@ -148,7 +148,7 @@ The server also gets the monitoring stack from `monitoring/` (Prometheus, Grafan
 
 - Helm `v4.3.1` is downloaded from `get.helm.sh`, checked against its SHA-256 (`roles/monitoring/defaults/main.yml`) and unpacked into `/opt/howl2go/helm-v4.3.1`. It isn't put on the `PATH`.
 - `monitoring/install.sh` runs when the committed `monitoring/` directory or the Helm version differs from the last install, recorded in `/opt/howl2go/monitoring-installed`, when the `monitoring` release isn't deployed, or when `GRAFANA_ADMIN_PASSWORD` differs from Grafana's current password. Each run of `install.sh` makes a new Helm revision, so a rerun of the same commit doesn't run it.
-- Set `GRAFANA_ADMIN_PASSWORD` on the controller, like `GROQ_API_KEY`, to give Grafana the same `admin` password on every reservation (at least 12 letters and digits; `monitoring/README.md` explains why). A changed value updates the Secret and restarts Grafana. Without it, `install.sh` generates a random password once. Neither is logged.
+- Set `GRAFANA_ADMIN_PASSWORD` on the controller, like `GROQ_API_KEY`, to give Grafana the same `admin` password on every reservation (at least 12 letters and digits; `monitoring/README.md` explains why). A changed value updates the Secret and restarts Grafana. Without it, `install.sh` generates a random password once. Neither is logged: the playbook hands the password to `install.sh` on stdin, not in a command line, and hides the task's output, so if the install fails, rerun `monitoring/install.sh` on the server to see its error.
 - The run then waits up to 3 minutes for every active Prometheus target to be up and fails otherwise, since a target that is down is data the release gate can't read.
 
 To reach Grafana from your machine, forward it over SSH (VCL only lets your machine reach port 22):
@@ -569,3 +569,20 @@ The same reservations, on `a8e8a89`, which differs from this commit only in the 
 
 - **Run and repeat:** a run passed in 364 s, changing only the tasks for the new revision: copying the source, building and importing the images and recording the revision. The next run reported `changed=0` on all four hosts. Production, staging and preview answered 200, and every production slot had 2 ready replicas.
 - **Removing and rejoining a node:** four more runs, recorded in "a node deleted before the run". All six runs exited 0, and none left the production Lease behind.
+
+### VCL results, 2026-11-18, the monitoring stack from the playbook
+
+Four reservations: the server, two agents and a `db` host. They were built from blank by an earlier commit, which released production as `0.4.0` from GHCR; monitoring was then installed by hand with `monitoring/install.sh` and Helm 3.19.0. Every node-exporter target was down with "no route to host", on the server too.
+
+A first round, with an earlier version of this change, added the firewall rules and upgraded that release with Helm `v4.3.1`: 7 tasks changed on each agent and 13 on the server, including both rules on every node, and every target was up afterwards, node-exporter on all three nodes included. A repeat reported `changed=0`. The runs below are on this commit, which also brings the newer monitoring files from `dev`.
+
+| Run | Elapsed | Recap | Interpretation |
+|---|---|---|---|
+| This commit | 389.50 s | 8 changed on the server, 5 on each agent, 0 on the `db` host | The new revision's images and staging, and `install.sh` for the changed monitoring files. The firewall rules were already in place. Every active Prometheus target was up |
+| Repeat | 160.43 s | `changed=0` on all four | `install.sh` didn't run |
+| With `GRAFANA_ADMIN_PASSWORD` set | 194.54 s | 1 changed, "Install or upgrade the monitoring stack" | The password differed from Grafana's, so `install.sh` updated the Secret and restarted Grafana. Logging in as `admin` with it returned 200, and with a wrong one 401 |
+| Repeat with the same password | 355.75 s | `changed=0` on all four | |
+
+The password appears in none of the run logs. Production stayed on its released `0.4.0` slots through all the runs.
+
+Not tested on VCL: a blank cluster's first install by the playbook (these runs upgraded an existing release), and a target that stays down, which should stop the run after 3 minutes.
