@@ -6,7 +6,7 @@ runner_user: howl2go-runner
 runner_home: "/var/lib/{{ runner_user }}"
 # In its user's home: /opt/howl2go is only open to root.
 runner_dir: "{{ runner_home }}/actions-runner-{{ runner_version }}"
-# One name for every reservation, so registering a new one replaces the last reservation's runner.
+# One name for every reservation, so registering a new one deletes the last reservation's runner first.
 runner_name: howl2go-deploy
 # Used on the controller only, to ask GitHub for a one-hour registration token; it never reaches a host.
 runner_admin_token: "{{ lookup('ansible.builtin.env', 'GITHUB_ADMIN_TOKEN') }}"

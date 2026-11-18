@@ -52,12 +52,20 @@ class RunnerRoleTests(unittest.TestCase):
         self.assertEqual(download["ansible.builtin.get_url"]["checksum"], "sha256:{{ runner_sha256 }}")
         self.assertRegex(self.defaults["runner_sha256"], "^[0-9a-f]{64}$")
 
-    def test_it_registers_with_only_the_deploy_label_and_replaces_the_last_reservations_runner(self):
+    def test_it_registers_with_only_the_deploy_label_after_deleting_the_last_reservations_runner(self):
         argv = self.block["Register the runner with only the deploy label"]["ansible.builtin.command"]["argv"]
         self.assertEqual(argv[argv.index("--labels") + 1], "deploy")
         self.assertIn("--no-default-labels", argv)
-        self.assertIn("--replace", argv)
+        self.assertNotIn("--replace", argv)  # it keeps the old session alive
         self.assertEqual(argv[:3], ["runuser", "-u", "{{ runner_user }}"])
+        names = list(self.block)
+        self.assertLess(names.index("Delete the previous reservation's runner"), names.index("Register the runner with only the deploy label"))
+        delete = self.block["Delete the previous reservation's runner"]
+        self.assertEqual(delete["ansible.builtin.uri"]["method"], "DELETE")
+        self.assertIn("selectattr('name', 'eq', runner_name)", delete["loop"])
+        for name in ("Find the previous reservation's runner", "Delete the previous reservation's runner"):
+            self.assertEqual(self.block[name]["delegate_to"], "localhost")
+            self.assertTrue(self.block[name]["no_log"])
 
     def test_the_tokens_stay_out_of_arguments_environments_and_logs(self):
         ask = self.block["Ask GitHub for a registration token"]

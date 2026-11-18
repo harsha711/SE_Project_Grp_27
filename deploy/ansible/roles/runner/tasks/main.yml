@@ -80,8 +80,33 @@
       register: runner_registration
       no_log: true
 
+    # config.sh --replace keeps the old runner's id and session, so a previous reservation's runner that's still
+    # running would keep taking the jobs. Deleting its record ends that session.
+    - name: Find the previous reservation's runner
+      ansible.builtin.uri:
+        url: "https://api.github.com/repos/{{ runner_repository }}/actions/runners?per_page=100"
+        headers:
+          Authorization: "Bearer {{ runner_admin_token }}"
+          Accept: application/vnd.github+json
+      delegate_to: localhost
+      become: false
+      register: runner_previous
+      no_log: true
+
+    - name: Delete the previous reservation's runner
+      ansible.builtin.uri:
+        url: "https://api.github.com/repos/{{ runner_repository }}/actions/runners/{{ item }}"
+        method: DELETE
+        headers:
+          Authorization: "Bearer {{ runner_admin_token }}"
+          Accept: application/vnd.github+json
+        status_code: 204
+      loop: "{{ runner_previous.json.runners | selectattr('name', 'eq', runner_name) | map(attribute='id') | list }}"
+      delegate_to: localhost
+      become: false
+      no_log: true
+
     # The token goes in on stdin, which config.sh reads from ACTIONS_RUNNER_INPUT_TOKEN, so it's in no command line.
-    # --replace takes over the name from the previous reservation's runner instead of leaving it offline.
     - name: Register the runner with only the deploy label
       ansible.builtin.command:
         argv:
@@ -103,7 +128,6 @@
           - --labels
           - deploy
           - --no-default-labels
-          - --replace
           - --work
           - _work
         chdir: "{{ runner_dir }}"

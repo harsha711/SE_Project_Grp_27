@@ -172,7 +172,7 @@ The server also gets a GitHub Actions runner labelled only `deploy`, which the r
   ```
 
   The playbook uses it on the controller only, to ask GitHub for a one-hour registration token, which reaches `config.sh` on stdin. Neither is logged or put in a command line. The run then waits for the runner to show online in the repository. Without the token, the run skips registration and says so; a runner that is already registered keeps running.
-- Every reservation registers under the name `howl2go-deploy` with `--replace`, so a new reservation takes over the previous one's runner instead of leaving it offline in the repository. Two reservations provisioned at once would take it from each other.
+- Every reservation registers under the name `howl2go-deploy`. Before registering, the run deletes any runner with that name from the repository, which disconnects a previous reservation's runner that's still running, so jobs go only to the new server. `config.sh --replace` isn't used, because it keeps the old runner's session and the old server keeps taking the jobs. Two reservations provisioned at once would take it from each other.
 - Any branch's workflow can ask for the `deploy` label, so before each job a check (`roles/runner/files/check-job.sh`) fails every job that isn't `production.yml` from `main` or `release-branch.yml` from a `release/` branch. Anyone who can push a `release/` branch can still change what `release-branch.yml` runs there.
 
 ## Repeat and record idempotency
