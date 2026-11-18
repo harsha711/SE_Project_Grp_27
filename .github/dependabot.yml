@@ -7,6 +7,10 @@ updates:
       schedule:
           interval: weekly
       open-pull-requests-limit: 5
+      # Types for the Node release in .nvmrc; a newer major describes APIs the images don't have
+      ignore:
+          - dependency-name: "@types/node"
+            update-types: ["version-update:semver-major"]
 
     - package-ecosystem: npm
       directory: /app/Howl2Go_frontend
@@ -14,6 +18,13 @@ updates:
       schedule:
           interval: weekly
       open-pull-requests-limit: 5
+      # Types for the Node release in .nvmrc; a newer major describes APIs the images don't have
+      ignore:
+          - dependency-name: "@types/node"
+            update-types: ["version-update:semver-major"]
+          # eslint-plugin-react, -import and -jsx-a11y, which eslint-config-next 16 loads, support ESLint 9 at most
+          - dependency-name: eslint
+            update-types: ["version-update:semver-major"]
 
     - package-ecosystem: github-actions
       directory: /

@@ -1,0 +1,296 @@
+---
+- name: Build the production database URI
+  ansible.builtin.set_fact:
+    production_mongo_uri: >-
+      mongodb://{{ hostvars[db_host].mongo_app_user }}:{{ hostvars[db_host].mongo_app_password }}@{{
+      hostvars[db_host].mongo_bind_ip }}:27017/howl2go?authSource=admin
+  no_log: true
+
+# Checked before anything changes: the Secret restart below must re-run the same code, not move a slot onto
+# whatever :dev was built last, which would skip the release checks and overwrite the rollback copy.
+- name: Read the production slot images
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, get, deployments, '-n', production, '-l', app.kubernetes.io/name=howl2go, '-o', 'jsonpath={range .items[*]}{.metadata.name}={.spec.template.spec.containers[0].image}{"\n"}{end}']
+  register: production_images
+  changed_when: false
+
+- name: Require existing production slots to run a fixed image tag
+  ansible.builtin.assert:
+    that: moving | length == 0
+    fail_msg: >-
+      {{ moving | join(', ') }} run a tag that moves between builds, so restarting them could change their code.
+      Delete the idle ones so this run recreates them on {{ source_revision.stdout }}. For a live one, first release a
+      fixed tag to the idle slot with scripts/release/deploy-candidate.sh and switch-slot.sh, then delete it once idle.
+  vars:
+    moving: "{{ production_images.stdout_lines | select('search', '=([^/]*/)*[^/:]*(:(dev|latest))?$') | list }}"
+
+# The name tells an existing Secret apart from one without MONGODB_URI, which must be patched, not created.
+- name: Read the database URI in the production Secret
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, get, secret, backend-secrets, '-n', production, '--ignore-not-found', '-o', 'jsonpath={.metadata.name} {.data.MONGODB_URI}']
+  register: production_secret
+  changed_when: false
+  no_log: true
+
+# Generated once, then left alone so re-runs don't log everyone out. stdin keeps every value out of process arguments.
+- name: Create the production Secret
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, create, '-n', production, '-f', '-']
+    stdin: "{{ secret | to_json }}"
+  vars:
+    secret:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: backend-secrets
+      type: Opaque
+      stringData:
+        MONGODB_URI: "{{ production_mongo_uri }}"
+        JWT_SECRET: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['hexdigits'], length=64) }}"
+        JWT_REFRESH_SECRET: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['hexdigits'], length=64) }}"
+        SESSION_SECRET: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['hexdigits'], length=64) }}"
+        GROQ_API_KEY: "{{ lookup('ansible.builtin.env', 'GROQ_API_KEY') }}"
+  when: production_secret.stdout == ''
+  no_log: true
+
+# A replacement database reservation gets a new address, and a production built on the root login moves to the
+# application user here; the other secrets stay.
+- name: Point an existing Secret at this database host
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, patch, secret, backend-secrets, '-n', production, '--type', merge, '--patch-file', /dev/stdin]
+    stdin: "{{ {'stringData': {'MONGODB_URI': production_mongo_uri}} | to_json }}"
+  when: production_secret.stdout != '' and (production_secret.stdout.split(' ') + [''])[1] | b64decode != production_mongo_uri
+  no_log: true
+
+- name: Create any missing production slots, Services and ingress, and update the settings of existing slots
+  ansible.builtin.command:
+    argv: [bash, "{{ revision_dir }}/scripts/release/setup-production.sh", production, "{{ source_revision.stdout }}"]
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+    PATH: "/usr/local/bin:/usr/bin:/bin"
+    # The script takes the production lock; this run already holds it under this name.
+    LOCK_HOLDER: "{{ production_lock_holder }}"
+  register: production_setup
+  changed_when: production_setup.stdout is search('\] [1-9][0-9]* created|, [1-9][0-9]* updated')
+
+- name: Read the production Secret version
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, get, secret, backend-secrets, '-n', production, '-o', 'jsonpath={.metadata.resourceVersion}']
+  register: production_secret_version
+  changed_when: false
+
+# Pods read the Secret only at start. Recording its version on the pod template restarts the backend whenever the
+# running slots predate the Secret: after this run's patch, an earlier run that patched and then failed, or a hand edit.
+- name: Restart the backend slots started before the current Secret
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, patch, "deployment/{{ item }}", '-n', production, '--type', merge, '-p', "{{ patch | to_json }}"]
+  vars:
+    patch: {spec: {template: {metadata: {annotations: {howl2go/backend-secrets-version: "{{ production_secret_version.stdout }}"}}}}}
+  loop: [backend-blue, backend-green]
+  register: production_restart
+  changed_when: "'(no change)' not in production_restart.stdout"
+
+- name: Find the live slots
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, get, service, "{{ item }}", '-n', production, '-o', 'jsonpath={.spec.selector.slot}']
+  loop: [backend, frontend]
+  register: live_slots
+  changed_when: false
+
+# The idle slot may hold a candidate deploy-candidate.sh rejected; it serves no one, so it must not fail the run.
+- name: Wait for the live production slots
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, rollout, status, "deployment/{{ item.item }}-{{ item.stdout }}", '-n', production, '--timeout=180s']
+  loop: "{{ live_slots.results }}"
+  loop_control:
+    label: "{{ item.item }}-{{ item.stdout }}"
+  changed_when: false
+
+# The seed runs the code that will read the menu: the live backend slot's image, not this revision's.
+- name: Find the live backend image
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, get, "deployment/backend-{{ live_slots.results[0].stdout }}", '-n', production, '-o', 'jsonpath={.spec.template.spec.containers[0].image}']
+  register: live_backend_image
+  changed_when: false
+
+- name: Check whether production has menu data
+  ansible.builtin.include_tasks: count.yml
+
+# Written before the seed changes anything and removed once the menu checks out, so a run cut off part way, or a Job
+# that failed after loading some items, seeds again next time instead of finding a menu that isn't empty.
+- name: Find an unfinished seed
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, get, configmap, menu-seed-pending, '-n', production, '--ignore-not-found', '-o', name]
+  register: seed_pending
+  changed_when: false
+
+# Decided once: a block's condition is checked again before each task in it, and the seed changes the count.
+- name: Decide whether to seed
+  ansible.builtin.set_fact:
+    seed_menu: "{{ menu_items | int == 0 or seed_pending.stdout != '' }}"
+
+# The seed updates the menu in place, keeping item IDs; users and carts are untouched.
+- name: Seed the production database until one seed finishes
+  when: seed_menu | bool
+  block:
+    - name: Record that a seed is under way
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, create, configmap, menu-seed-pending, '-n', production]
+      when: seed_pending.stdout == ''
+
+    - name: Remove an earlier seed Job and menu ConfigMap
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, delete, job/seed-fastfood, configmap/fastfood-data, '-n', production, '--ignore-not-found']
+      register: seed_cleanup
+      changed_when: "'deleted' in seed_cleanup.stdout"
+
+    - name: Load the menu CSV
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/k3s
+          - kubectl
+          - create
+          - configmap
+          - fastfood-data
+          - '-n'
+          - production
+          - "--from-file={{ revision_dir }}/app/data/fast-food/FastFoodNutritionMenuV3.csv"
+
+    - name: Read the staging seed Job
+      ansible.builtin.slurp:
+        src: "{{ revision_dir }}/deploy/staging/seed/seed-job.yaml"
+      register: seed_manifest
+
+    # The live image may be a release from the private registry, which a node pulls with the slots' pull Secret.
+    - name: Point the seed Job at the live backend image and its pull Secret
+      ansible.builtin.set_fact:
+        seed_job: >-
+          {{ seed_manifest.content | b64decode
+             | regex_replace('(?m)^( *image:) howl2go-backend:SET-BY-DEPLOY$', '\1 ' ~ live_backend_image.stdout)
+             | regex_replace('(?m)^( *)containers:$', '\1imagePullSecrets:\n\1  - name: ghcr-pull\n\1containers:') }}
+
+    # Checked before the Job exists: a manifest the patterns miss would name an image that doesn't exist, or lack
+    # the pull Secret.
+    - name: Require the seed Job to use the live backend image
+      ansible.builtin.assert:
+        that:
+          - "('image: ' ~ live_backend_image.stdout) in seed_job"
+          - "'SET-BY-DEPLOY' not in seed_job"
+          # A block scalar: unquoted, the ': ' in the pattern makes this item a mapping, which ansible-core 2.19 rejects.
+          - >-
+            seed_job is search('(?m)^ *imagePullSecrets:\n *- name: ghcr-pull\n *containers:$')
+        fail_msg: deploy/staging/seed/seed-job.yaml changed shape, so the seed image or its pull Secret could not be set.
+
+    - name: Run the staging seed Job against production
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, create, '-n', production, '-f', '-']
+        stdin: "{{ seed_job }}"
+
+    - name: Wait for the seed to finish
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, wait, '--for=condition=complete', job/seed-fastfood, '-n', production, '--timeout=300s']
+      changed_when: false
+
+    - name: Count the seeded menu items
+      ansible.builtin.include_tasks: count.yml
+
+    - name: Require seeded menu data
+      ansible.builtin.assert:
+        that: menu_items | int > 0
+        fail_msg: The seed Job finished but production has no menu items.
+
+    - name: Record that the seed finished
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, delete, configmap, menu-seed-pending, '-n', production]
+
+- name: Find the live backend Service address
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, get, service, backend, '-n', production, '-o', 'jsonpath={.spec.clusterIP}']
+  register: backend_service
+  changed_when: false
+
+# Readiness checks the database, so this also proves the Secret, firewall and bind address agree.
+- name: Verify backend readiness through the live Service
+  ansible.builtin.uri:
+    url: "http://{{ backend_service.stdout }}:4000/api/health/ready"
+    status_code: 200
+  register: production_ready
+  retries: 12
+  delay: 5
+  until: production_ready.status | default(0) == 200 and production_ready.json.status | default('') == 'ready'
+
+- name: Verify the production frontend through the catch-all ingress
+  ansible.builtin.uri:
+    url: http://127.0.0.1/
+    status_code: 200
+  register: production_ingress
+  retries: 12
+  delay: 5
+  until: production_ingress.status | default(0) == 200
+
+# A dump kept only on the db host is lost with that reservation, so the server keeps its own copies.
+- name: Create the root-only backup directory on the server
+  ansible.builtin.file:
+    path: /var/backups/howl2go-mongo
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+# Reads the database the same way the backend does, through MONGODB_URI. The firewall already lets cluster nodes in.
+- name: Schedule the nightly database copy on the server
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, apply, '-n', production, '-f', '-']
+    stdin: "{{ cronjob | to_json }}"
+  vars:
+    cronjob:
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: mongo-backup
+        labels: {app.kubernetes.io/name: howl2go, app.kubernetes.io/component: mongo-backup}
+      spec:
+        schedule: '30 3 * * *'
+        timeZone: Etc/UTC
+        concurrencyPolicy: Forbid
+        successfulJobsHistoryLimit: 1
+        failedJobsHistoryLimit: 1
+        jobTemplate:
+          spec:
+            backoffLimit: 1
+            activeDeadlineSeconds: 1800
+            template:
+              metadata:
+                labels: {app.kubernetes.io/name: howl2go, app.kubernetes.io/component: mongo-backup}
+              spec:
+                restartPolicy: Never
+                # The copy must stay on the server, where this run created the directory.
+                nodeSelector: {node-role.kubernetes.io/control-plane: 'true'}
+                containers:
+                  - name: mongodump
+                    image: "{{ mongo_image }}"
+                    env:
+                      - name: MONGODB_URI
+                        valueFrom: {secretKeyRef: {name: backend-secrets, key: MONGODB_URI}}
+                    # The URI holds the password, so mongodump reads it from a file, not its arguments.
+                    command:
+                      - sh
+                      - '-c'
+                      - |
+                        set -e
+                        umask 077
+                        config=$(mktemp)
+                        # Its own file, so a Job created by hand during the nightly one can't rename its unfinished dump.
+                        partial=$(mktemp /backup/.partial.XXXXXX)
+                        trap 'rm -f "$config" "$partial"' EXIT
+                        printf 'uri: "%s"\n' "$MONGODB_URI" > "$config"
+                        mongodump --quiet --config "$config" --archive="$partial" --gzip
+                        mv "$partial" "/backup/howl2go-$(date -u +%Y%m%dT%H%M%SZ).archive.gz"
+                        find /backup -maxdepth 1 -name 'howl2go-*.archive.gz' | sort -r | tail -n +8 | xargs -r rm -f --
+                    volumeMounts:
+                      - {name: backup, mountPath: /backup}
+                volumes:
+                  - name: backup
+                    hostPath: {path: /var/backups/howl2go-mongo, type: Directory}
+  register: backup_cronjob
+  changed_when: backup_cronjob.stdout is search('(created|configured)$')

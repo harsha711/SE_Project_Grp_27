@@ -19,7 +19,8 @@ const enrichData = async () => {
             },
         }));
 
-        const result = await FastFoodItem.bulkWrite(operations);
+        // bulkWrite rejects an empty list, so an empty menu is a no-op rather than an error.
+        const result = operations.length > 0 ? await FastFoodItem.bulkWrite(operations) : { modifiedCount: 0 };
         console.log(`✅ Classified ${result.modifiedCount} of ${items.length} items`);
 
         const counts = await FastFoodItem.aggregate([

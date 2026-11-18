@@ -1,4 +1,22 @@
 ---
+# A --limit run leaves cluster nodes out of the play, but their addresses still belong in every node's firewall
+# rules and in the database host's. An unreachable node stops the run here, before anything changes.
+- name: Read the facts of the cluster nodes left out of this run
+  ansible.builtin.setup:
+    gather_subset: [network]
+  delegate_to: "{{ item }}"
+  delegate_facts: true
+  run_once: true
+  loop: "{{ k3s_nodes | difference(ansible_play_hosts_all) }}"
+
+- name: Record their private addresses for the database host
+  ansible.builtin.set_fact:
+    k3s_node_address: "{{ hostvars[item]['ansible_' + k3s_node_iface].ipv4.address }}"
+  delegate_to: "{{ item }}"
+  delegate_facts: true
+  run_once: true
+  loop: "{{ k3s_nodes | difference(ansible_play_hosts_all) }}"
+
 - name: Check for an existing K3s installation
   ansible.builtin.stat:
     path: /usr/local/bin/k3s
@@ -17,6 +35,11 @@
       - not k3s_binary.stat.exists or k3s_version in installed_k3s.stdout.split()
       - k3s_node_ip | length > 0
     fail_msg: Use a blank VM or explicitly match k3s_version, and set k3s_node_iface to the private interface.
+
+# The database play opens MongoDB to these addresses. A fact, unlike k3s_node_iface, outlives this play.
+- name: Record the node's private address for the database host
+  ansible.builtin.set_fact:
+    k3s_node_address: "{{ k3s_node_ip }}"
 
 - name: Install provisioning and image build tools
   ansible.builtin.apt:
@@ -102,6 +125,19 @@
 - name: Set up the K3s server
   when: k3s_is_server
   block:
+    - name: Create the K3s server manifests directory
+      ansible.builtin.file:
+        path: /var/lib/rancher/k3s/server/manifests
+        state: directory
+        mode: '0700'
+
+    # The cluster's only Traefik config, read from the deployed commit. K3s applies it when the file changes.
+    - name: Run two Traefik replicas on different nodes
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.pipe', 'git -C ' ~ (source_root | quote) ~ ' show HEAD:monitoring/traefik-metrics.yaml') ~ '\n' }}"
+        dest: /var/lib/rancher/k3s/server/manifests/traefik-config.yaml
+        mode: '0600'
+
     - name: Install the K3s server with Traefik and local storage
       ansible.builtin.command: /bin/sh /var/tmp/howl2go-k3s-install.sh
       environment:
@@ -185,6 +221,18 @@
 
     - name: Wait for the bundled ingress controller to be installed
       ansible.builtin.command: /usr/local/bin/k3s kubectl wait --for=create deployment/traefik -n kube-system --timeout=300s
+      changed_when: false
+
+    # K3s reapplies its manifest only when the file changes, so a config edited in the cluster would stay.
+    - name: Restore the Traefik config if it was changed in the cluster
+      ansible.builtin.command: /usr/local/bin/k3s kubectl apply -f /var/lib/rancher/k3s/server/manifests/traefik-config.yaml
+      register: traefik_config
+      changed_when: "'unchanged' not in traefik_config.stdout"
+
+    # The chart upgrade runs asynchronously, so a plain rollout check could pass on the old single replica.
+    - name: Wait for both Traefik replicas
+      ansible.builtin.command:
+        argv: [/usr/local/bin/k3s, kubectl, wait, '--for=jsonpath={.status.readyReplicas}=2', deployment/traefik, '-n', kube-system, '--timeout=300s']
       changed_when: false
 
     - name: Verify ingress readiness before deploying the application

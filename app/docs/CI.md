@@ -48,7 +48,7 @@ register a Linux self-hosted VCL runner and document re-registration after a VCL
 reservation expires. A queued job needs an online runner carrying the
 `self-hosted` label; changing workflow triggers does not provision one.
 
-The runner needs Docker access, the `timeout` utility, Node.js 20 support through `actions/setup-node`, npm, Python 3
+The runner needs Docker access, the `timeout` utility, the Node.js release in `.nvmrc` through `actions/setup-node`, npm, Python 3
 with `venv`, curl, SHA-256 verification tools, and outbound access to GitHub,
 npm, the pinned Semgrep dependencies/rule registry, and the MongoDB container registry.
 
@@ -58,7 +58,7 @@ Backend CI requires no repository secrets. These test secrets are optional:
 | --- | --- |
 | `JWT_SECRET`, `JWT_REFRESH_SECRET`, `SESSION_SECRET` | Optional for CI; explicit CI-only fallback values are supplied when absent |
 
-The `Start MongoDB` step creates a fresh `mongo:4.4` container for the run and
+The `Start MongoDB` step creates a fresh `mongo:4.4.30` container for the run and
 attempt, bound to `127.0.0.1` on a dynamically assigned port. It waits for a
 successful ping and writes `MONGODB_URI` to `GITHUB_ENV`. The test step inherits
 that URI; it must not override it with a repository secret or an empty value.
@@ -72,8 +72,13 @@ starting Jest. Test credentials are supplied through the step environment,
 not written to a `.env` file.
 
 The runner CPU lacks AVX, which MongoDB 5.0+ requires, so CI uses the compatible
-`mongo:4.4` container. An AVX-capable local machine, or a supported Apple Silicon
+`mongo:4.4.30` container. An AVX-capable local machine, or a supported Apple Silicon
 machine, can use the temporary database mode below.
+
+Backend CI sets `MONGOMS_DISABLE_POSTINSTALL=true` only during `npm ci` to skip
+the unused `mongodb-memory-server` binary download. Other npm lifecycle scripts
+still run. Local installation and `USE_MEMORY_DB=true` retain their normal
+behavior; the CI tests continue to use the throwaway Docker container.
 
 `GROQ_API_KEY` is **not required or injected** for ordinary CI. Groq-dependent
 logic uses mocks, including error responses. Live provider verification is an
@@ -93,9 +98,52 @@ local container and CI-only fallback values. Repository/enterprise policy must
 still allow the workflow to execute on an available self-hosted runner. Do not
 give untrusted code privileged secrets or unrestricted access to the runner.
 
+## Backend jobs failing before tests
+
+`ENOSPC: no space left on device` during installation means the runner has run
+out of filesystem capacity or inodes. A permission error on `/var/run/docker.sock`
+at `Start MongoDB` means the runner process cannot access Docker. Neither failure
+is a Jest test result. On the affected runner, check disk and inode availability:
+
+```bash
+df -h
+df -i
+```
+
+The earlier ENOSPC incident came from anonymous MongoDB test volumes left by
+container cleanup without `-v` ([#118](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/118)).
+[#119](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/119) changed
+cleanup to `docker rm -fv`; the install download was where the full disk showed
+up, rather than the cause of all the retained data. Check finished CI containers
+and dangling volumes first:
+
+```bash
+docker ps -a --filter name=mongo-ci-
+docker volume ls --filter dangling=true
+docker system df -v
+```
+
+Once no job is using them, finished `mongo-ci-*` containers and confirmed
+leftover anonymous CI test volumes are disposable: remove the former with
+`docker rm -fv <finished-ci-container>` and the latter with
+`docker volume rm <leftover-ci-volume>`. A dangling volume is unattached; confirm
+it belongs to the disposable CI database before removal. This cleanup, or
+expanding storage if still needed, restores capacity.
+
+Check `id` and `docker info` for the account running the Actions runner process.
+An interactive login may have different group memberships. Configure Docker
+access for that account without loosening socket permissions. The current
+runner is a `run.sh` process maintained by a crontab watchdog, rather than a
+system service. Let active jobs finish and restart the runner process through
+its normal watchdog/startup procedure after a group change, so the new process
+picks up the groups. After both prerequisites are restored, use
+**Re-run failed jobs** on the affected Actions run. A rerun uses that run's
+original workflow revision; the install fix must be present in a new revision
+before it changes installation behavior on another branch.
+
 ## Local verification
 
-Use Node.js 20 to match CI. From the repository root:
+Use the Node.js release in `.nvmrc` (22.23.5) to match CI and the images. From the repository root:
 
 ```bash
 # Install root tooling used by the pre-commit hook.
