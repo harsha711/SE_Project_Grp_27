@@ -34,9 +34,7 @@ jobs:
               with:
                   # The same release the Dockerfiles run, so CI tests what ships
                   node-version-file: .nvmrc
-                  cache: npm
-                  cache-dependency-path: |
-                      app/Howl2Go_backend/package-lock.json
+                  # No npm cache: the self-hosted runner already keeps ~/.npm between jobs
 
             - name: Install backend dependencies
               # CI uses the MongoDB container below, so no memory-server binary is needed.
