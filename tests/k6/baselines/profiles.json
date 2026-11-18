@@ -1,0 +1,24 @@
+{
+  "load": { "executor": "constant-arrival-rate", "rate": 10, "duration": "5m" },
+  "stress": {
+    "executor": "ramping-arrival-rate", "startRate": 10,
+    "stages": [
+      { "target": 10, "duration": "2m" },
+      { "target": 20, "duration": "2m" },
+      { "target": 40, "duration": "2m" },
+      { "target": 80, "duration": "2m" },
+      { "target": 10, "duration": "2m" }
+    ]
+  },
+  "spike": {
+    "executor": "ramping-arrival-rate", "startRate": 10,
+    "stages": [
+      { "target": 10, "duration": "2m" },
+      { "target": 100, "duration": "1s" },
+      { "target": 100, "duration": "2m" },
+      { "target": 10, "duration": "1s" },
+      { "target": 10, "duration": "2m" }
+    ]
+  },
+  "soak": { "executor": "constant-arrival-rate", "rate": 10, "duration": "2h" }
+}
