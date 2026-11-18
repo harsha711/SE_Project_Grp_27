@@ -12,7 +12,7 @@ This uses the staging files merged in PR #42. The playbook checks for the commit
   uv tool install --python 3.13 ansible-core --with-requirements deploy/ansible/requirements.txt
   ```
 - On VCL: a fresh Ubuntu 24.04 amd64 reservation with Python 3, SSH access and sudo. Allow at least 2 CPUs, 4 GB RAM and 20 GB free disk; more memory helps the frontend image build.
-- The controller must reach SSH on the VM, using the campus network or VPN when needed. The VM needs outbound access to Ubuntu packages, GitHub, Docker Hub and npm. Allow inbound port 80 from the machine viewing staging. The Kubernetes API and admin kubeconfig do not need to be exposed.
+- The controller must reach SSH on the VM, using the campus network or VPN when needed. The VM needs outbound access to Ubuntu packages, GitHub, Docker Hub and npm, and the server also to `get.helm.sh`, the prometheus-community chart repository and the container registries its images come from (`quay.io`, `registry.k8s.io`, `docker.io`). Allow inbound port 80 from the machine viewing staging. The Kubernetes API and admin kubeconfig do not need to be exposed.
 - Commit the source you want to deploy. `git archive HEAD` transfers only committed application, CSV and staging files, so the VM needs no GitHub credentials. Uncommitted edits and local `.env` files are not transferred.
 
 The role pins K3s to `v1.37.2+k3s1`. The release's installer verifies the downloaded binary against the release checksums. A different existing K3s version is rejected instead of upgraded. See [K3s configuration](https://docs.k3s.io/installation/configuration).
@@ -141,6 +141,23 @@ ssh "$VCL_USER@<server-vm-ip>" "rm ~/$dump"
 ```
 
 `howl2go-mongo-restore` checks the archive is complete and restores it into a separate `howl2go_restore_check` database first, so a dump that can't be read stops there with `howl2go` left as it was. It then replaces each collection in the dump (`--drop`) and drops the check copy, so the seeded menu is replaced by the saved one with its original IDs and saved carts keep working. A collection that isn't in the dump is left as it is. To restore on the same host after a bad write, use a dump from `/var/backups/howl2go-mongo` on the `db` host directly.
+
+## Monitoring
+
+The server also gets the monitoring stack from `monitoring/` (Prometheus, Grafana and Alertmanager; see `monitoring/README.md`), at the end of the cluster play and under the same production lock, so a monitoring upgrade never lands in the middle of a release's SLO gate:
+
+- Helm `v4.3.1` is downloaded from `get.helm.sh`, checked against its SHA-256 (`roles/monitoring/defaults/main.yml`) and unpacked into `/opt/howl2go/helm-v4.3.1`. It isn't put on the `PATH`.
+- `monitoring/install.sh` runs when the committed `monitoring/` directory or the Helm version differs from the last install, recorded in `/opt/howl2go/monitoring-installed`, when the `monitoring` release isn't deployed, or when `GRAFANA_ADMIN_PASSWORD` differs from Grafana's current password. Each run of `install.sh` makes a new Helm revision, so a rerun of the same commit doesn't run it.
+- Set `GRAFANA_ADMIN_PASSWORD` on the controller, like `GROQ_API_KEY`, to give Grafana the same `admin` password on every reservation (at least 12 letters and digits; `monitoring/README.md` explains why). A changed value updates the Secret and restarts Grafana. Without it, `install.sh` generates a random password once. Neither is logged.
+- The run then waits up to 3 minutes for every active Prometheus target to be up and fails otherwise, since a target that is down is data the release gate can't read.
+
+To reach Grafana from your machine, forward it over SSH (VCL only lets your machine reach port 22):
+
+```sh
+ssh -L 3001:localhost:3001 "$VCL_USER@<server-vm-ip>" 'sudo kubectl port-forward -n monitoring svc/monitoring-grafana 3001:80'
+```
+
+Then open http://localhost:3001 and log in as `admin`.
 
 ## Repeat and record idempotency
 

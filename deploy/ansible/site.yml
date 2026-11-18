@@ -75,6 +75,7 @@
               - deploy/staging
               - deploy/production
               - deploy/namespaces.yaml
+              - monitoring
               - scripts/release
           run_once: true
           delegate_to: localhost
@@ -241,6 +242,13 @@
           register: menu_count
           changed_when: false
           failed_when: menu_count.rc != 0 or menu_count.stdout | int <= 0
+
+        # Under the production lock like the rest of this block: a monitoring upgrade during a release would change
+        # what the release gate reads.
+        - name: Install the monitoring stack
+          when: k3s_is_server
+          ansible.builtin.include_role:
+            name: monitoring
 
         - name: Record the successfully deployed image revision
           ansible.builtin.copy:
