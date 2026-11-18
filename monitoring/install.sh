@@ -1,21 +1,61 @@
 #!/usr/bin/env bash
 # Installs or upgrades the monitoring stack. Safe to re-run.
-# Usage: monitoring/install.sh
+# Usage: [GRAFANA_ADMIN_PASSWORD=...] monitoring/install.sh
 set -euo pipefail
 
 namespace=monitoring
 chart_version="92.21.1"
 here="$(dirname "$0")"
 
+# Set GRAFANA_ADMIN_PASSWORD to keep the same Grafana login on every cluster. Without it, one is generated once.
+password=""
+if [ -n "${GRAFANA_ADMIN_PASSWORD+set}" ]; then
+  password="$GRAFANA_ADMIN_PASSWORD"
+  # helm and kubectl don't need it in their environment
+  unset GRAFANA_ADMIN_PASSWORD
+  # Letters and digits only: Grafana expands ${...} and $__env{...} inside the value. Checked in the C locale,
+  # since in others, such as en_US.UTF-8, the range A-Z also matches accented letters.
+  if ! ( LC_ALL=C; [[ "$password" =~ ^[A-Za-z0-9]{12,}$ ]] ); then
+    echo "ERROR: GRAFANA_ADMIN_PASSWORD must be at least 12 letters and digits, with no spaces or line endings." >&2
+    exit 1
+  fi
+fi
+
 kubectl create namespace "$namespace" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
-# The Grafana password is generated once and never written to a file or printed
-if ! kubectl get secret grafana-admin -n "$namespace" >/dev/null 2>&1; then
-  password="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  # Sent through stdin with the printf builtin, so the password never appears in a process's arguments
-  printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: grafana-admin\n  namespace: %s\ntype: Opaque\nstringData:\n  admin-user: admin\n  admin-password: "%s"\n' \
-    "$namespace" "$password" | kubectl create -f - >/dev/null
+# The Grafana password is never written to a file or printed. It reaches base64 and kubectl only through
+# stdin, so it never appears in a process's arguments, and base64 makes any character safe in the YAML.
+grafana_secret() {
+  printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: grafana-admin\n  namespace: %s\ntype: Opaque\ndata:\n  admin-user: YWRtaW4=\n  admin-password: %s\n' \
+    "$namespace" "$encoded"
+}
+written=false
+found="$(kubectl get secret grafana-admin -n "$namespace" -o name --ignore-not-found)"
+if [ -z "$found" ]; then
+  [ -n "$password" ] || password="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  encoded="$(printf '%s' "$password" | base64 | tr -d '\n')"
+  grafana_secret | kubectl create -f - >/dev/null
   echo "created grafana-admin secret"
+  written=true
+elif [ -n "$password" ]; then
+  encoded="$(printf '%s' "$password" | base64 | tr -d '\n')"
+  # Read into a variable first: a failed lookup inside an if test wouldn't stop the script
+  current="$(kubectl get secret grafana-admin -n "$namespace" -o jsonpath='{.data.admin-password}')"
+  if [ "$current" != "$encoded" ]; then
+    grafana_secret | kubectl replace -f - >/dev/null
+    echo "updated grafana-admin secret"
+    written=true
+  fi
+fi
+# Grafana has no volume, so it rebuilds its admin login from the Secret each time it starts.
+# Restarted straight away, so a run that stops later still leaves the new login in place.
+grafana=""
+if [ "$written" = true ]; then
+  grafana="$(kubectl get deployment monitoring-grafana -n "$namespace" -o name --ignore-not-found)"
+fi
+if [ -n "$grafana" ]; then
+  kubectl rollout restart deployment/monitoring-grafana -n "$namespace" >/dev/null
+  kubectl rollout status deployment/monitoring-grafana -n "$namespace" --timeout 5m
 fi
 
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update >/dev/null
