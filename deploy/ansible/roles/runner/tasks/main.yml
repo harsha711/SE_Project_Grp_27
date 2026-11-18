@@ -1,0 +1,159 @@
+---
+- name: Create the runner's user
+  ansible.builtin.user:
+    name: "{{ runner_user }}"
+    system: true
+    home: "{{ runner_home }}"
+    create_home: true
+    shell: /bin/bash
+
+# Deploy jobs run kubectl against this server's API as the runner's user.
+- name: Give the runner the cluster's kubeconfig
+  ansible.builtin.copy:
+    src: /etc/rancher/k3s/k3s.yaml
+    remote_src: true
+    dest: "{{ runner_home }}/kubeconfig"
+    owner: "{{ runner_user }}"
+    group: "{{ runner_user }}"
+    mode: '0600'
+
+- name: Install the runner's .NET dependency
+  ansible.builtin.apt:
+    name: libicu74
+    state: present
+
+- name: Download the pinned runner release
+  ansible.builtin.get_url:
+    url: "https://github.com/actions/runner/releases/download/v{{ runner_version }}/actions-runner-linux-x64-{{ runner_version }}.tar.gz"
+    dest: "/var/tmp/howl2go-actions-runner-{{ runner_version }}.tar.gz"
+    checksum: "sha256:{{ runner_sha256 }}"
+    mode: '0644'
+
+- name: Create the runner directory
+  ansible.builtin.file:
+    path: "{{ runner_dir }}"
+    state: directory
+    owner: "{{ runner_user }}"
+    group: "{{ runner_user }}"
+    mode: '0750'
+
+- name: Unpack the runner
+  ansible.builtin.unarchive:
+    src: "/var/tmp/howl2go-actions-runner-{{ runner_version }}.tar.gz"
+    dest: "{{ runner_dir }}"
+    remote_src: true
+    owner: "{{ runner_user }}"
+    group: "{{ runner_user }}"
+    creates: "{{ runner_dir }}/config.sh"
+
+- name: Check whether the runner is registered
+  ansible.builtin.stat:
+    path: "{{ runner_dir }}/.runner"
+  register: runner_registered
+
+- name: Read the repository from the controller's origin remote
+  ansible.builtin.command:
+    argv: [git, -C, "{{ source_root }}", remote, get-url, origin]
+  delegate_to: localhost
+  become: false
+  register: runner_origin
+  changed_when: false
+
+- name: Say why no runner is registered
+  when: not runner_registered.stat.exists and runner_admin_token == ''
+  ansible.builtin.debug:
+    msg: GITHUB_ADMIN_TOKEN isn't set on the controller, so this run registers no deploy runner. Set it and rerun.
+
+- name: Register the runner
+  when: not runner_registered.stat.exists and runner_admin_token != ''
+  block:
+    - name: Ask GitHub for a registration token
+      ansible.builtin.uri:
+        url: "https://api.github.com/repos/{{ runner_repository }}/actions/runners/registration-token"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ runner_admin_token }}"
+          Accept: application/vnd.github+json
+        status_code: 201
+      delegate_to: localhost
+      become: false
+      register: runner_registration
+      no_log: true
+
+    # The token goes in on stdin, which config.sh reads from ACTIONS_RUNNER_INPUT_TOKEN, so it's in no command line.
+    # --replace takes over the name from the previous reservation's runner instead of leaving it offline.
+    - name: Register the runner with only the deploy label
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - "{{ runner_user }}"
+          - --
+          - env
+          - "HOME={{ runner_home }}"
+          - bash
+          - -c
+          - 'IFS= read -r line || true; export ACTIONS_RUNNER_INPUT_TOKEN="${line#token=}"; unset line; exec ./config.sh "$@"'
+          - config
+          - --unattended
+          - --url
+          - "https://github.com/{{ runner_repository }}"
+          - --name
+          - "{{ runner_name }}"
+          - --labels
+          - deploy
+          - --no-default-labels
+          - --replace
+          - --work
+          - _work
+        chdir: "{{ runner_dir }}"
+        stdin: "token={{ runner_registration.json.token }}"
+      no_log: true
+
+# Written after config.sh, which appends to .env. Root owns them so a job can't drop the check for the jobs after it.
+- name: Set the runner's environment and job check
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ runner_dir }}/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {name: .env, mode: '0644', content: "ACTIONS_RUNNER_HOOK_JOB_STARTED={{ runner_dir }}/check-job.sh\nKUBECONFIG={{ runner_home }}/kubeconfig\nLANG=C.UTF-8\n"}
+    - {name: .path, mode: '0644', content: "/usr/local/bin:/usr/bin:/bin\n"}
+    - {name: check-job.sh, mode: '0755', content: "{{ lookup('ansible.builtin.file', 'check-job.sh') }}\n"}
+  loop_control:
+    label: "{{ item.name }}"
+  register: runner_settings
+
+- name: Install the runner service
+  ansible.builtin.template:
+    src: howl2go-runner.service.j2
+    dest: /etc/systemd/system/howl2go-runner.service
+    mode: '0644'
+  register: runner_unit
+
+- name: Start the runner
+  when: runner_registered.stat.exists or runner_admin_token != ''
+  ansible.builtin.systemd_service:
+    name: howl2go-runner
+    enabled: true
+    daemon_reload: true
+    state: "{{ 'restarted' if runner_settings is changed or runner_unit is changed else 'started' }}"
+
+- name: Wait for the runner to show online in the repository
+  when: runner_admin_token != ''
+  ansible.builtin.uri:
+    url: "https://api.github.com/repos/{{ runner_repository }}/actions/runners?per_page=100"
+    headers:
+      Authorization: "Bearer {{ runner_admin_token }}"
+      Accept: application/vnd.github+json
+  delegate_to: localhost
+  become: false
+  register: runner_list
+  no_log: true
+  retries: 12
+  delay: 5
+  until: >-
+    runner_list.json.runners | default([]) | selectattr('name', 'eq', runner_name)
+    | selectattr('status', 'eq', 'online') | list | length == 1

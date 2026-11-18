@@ -251,6 +251,12 @@
           ansible.builtin.include_role:
             name: monitoring
 
+        # The release workflows deploy from this runner, since the CI runner can't reach the cluster's API.
+        - name: Install the deploy runner
+          when: k3s_is_server
+          ansible.builtin.include_role:
+            name: runner
+
         - name: Record the successfully deployed image revision
           ansible.builtin.copy:
             content: "{{ source_revision.stdout }}\n"
