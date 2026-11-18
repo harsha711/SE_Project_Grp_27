@@ -122,8 +122,11 @@ jobs:
                   for component in $COMPONENTS; do
                     scripts/release/release.sh "$component" "ghcr.io/${OWNER,,}/howl2go-$component:$GITHUB_SHA" "$VERSION" production
                   done
+            # The results only record what happened, so a failed upload (for example a full artifact storage quota)
+            # shows as a warning instead of marking a release that already finished as failed
             - name: Keep the release results
               if: always()
+              continue-on-error: true
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: release-${{ github.run_id }}-${{ github.run_attempt }}
