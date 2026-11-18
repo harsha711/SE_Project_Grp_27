@@ -15,6 +15,13 @@ fail() {
   exit 1
 }
 
+# Exit 2 means something needed for a check couldn't be read (Prometheus, the Kubernetes API, the k6 Job),
+# so nothing was decided. Callers can run the check again instead of treating it as a bad release.
+fail_unread() {
+  echo "[$(basename "$0")] ERROR: $*" >&2
+  exit 2
+}
+
 require_component() {
   case "$1" in
     backend|frontend) ;;
@@ -45,6 +52,10 @@ slot_version() {
 
 slot_image() {
   kubectl get deployment "$1-$2" -n "$3" -o jsonpath='{.spec.template.spec.containers[0].image}'
+}
+
+slot_replicas() {
+  kubectl get deployment "$1-$2" -n "$3" -o jsonpath='{.spec.replicas}'
 }
 
 # Succeeds when the slot's rollout is done and at least one pod is ready.
