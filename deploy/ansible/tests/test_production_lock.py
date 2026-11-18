@@ -174,7 +174,12 @@ class PlaybookLockHolderTests(unittest.TestCase):
         block = self.play("Provision VCL staging")["tasks"][0]["block"]
         check = next(t for t in block if t["name"] == "Check whether the cluster is running")
         self.assertEqual(check["when"], "k3s_is_server")
-        release, skip = self.play("Deploy production against the database host")["pre_tasks"]
+        # Released at the end of this play, not in the production play: with an inline inventory there is no server
+        # group, so that play matches no host and never runs.
+        self.assertEqual(self.play("Deploy production against the database host")["hosts"], "server")
+        self.assertEqual(block[-1]["name"], "Release the production lock when the inventory has no database host")
+        release = block[-1]
+        [skip] = self.play("Deploy production against the database host")["pre_tasks"]
         self.assertEqual(skip["ansible.builtin.meta"], "end_play")
         self.assertEqual(release["ansible.builtin.command"]["argv"][2:], ["release", "production"])
         self.assertIn("groups['db'] | default([]) | length == 0", release["when"])
