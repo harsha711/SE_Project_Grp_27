@@ -1,0 +1,64 @@
+name: Smoke tooling CI
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - 'tests/k6/**'
+      - 'scripts/performance/**'
+      - '.github/workflows/smoke-ci.yml'
+      - 'package.json'
+      - '.lintstagedrc.json'
+      - 'app/Howl2Go_backend/package*.json'
+  pull_request:
+    paths:
+      - 'tests/k6/**'
+      - 'scripts/performance/**'
+      - '.github/workflows/smoke-ci.yml'
+      - 'package.json'
+      - '.lintstagedrc.json'
+      - 'app/Howl2Go_backend/package*.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref_name, github.sha) }}
+  cancel-in-progress: true
+
+jobs:
+  smoke-tooling:
+    runs-on: self-hosted
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: app/Howl2Go_backend/package-lock.json
+      - name: Install existing lint dependencies
+        run: npm ci --ignore-scripts
+        working-directory: app/Howl2Go_backend
+      - name: Install checksum-verified k6
+        shell: bash
+        run: |
+          [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || {
+            echo 'Smoke CI requires a Linux amd64 runner'; exit 1;
+          }
+          directory="$RUNNER_TEMP/howl2go-k6-${{ github.run_id }}-${{ github.run_attempt }}"
+          mkdir -p "$directory"
+          curl --retry 3 --retry-all-errors -fsSL \
+            https://github.com/grafana/k6/releases/download/v2.3.0/k6-v2.3.0-linux-amd64.tar.gz \
+            -o "$directory/k6.tar.gz"
+          echo "39c3117b6af817592dcd0ce4242105c0a7af10948c2a425306f0be8f7a8a8ab1  $directory/k6.tar.gz" | sha256sum -c -
+          tar -xzf "$directory/k6.tar.gz" -C "$directory"
+          echo "K6_BIN=$directory/k6-v2.3.0-linux-amd64/k6" >> "$GITHUB_ENV"
+      - name: Lint smoke tooling
+        run: npm run lint:smoke
+      - name: Test real k6 and account provisioning contracts
+        run: npm run test:smoke
+      - name: Remove this job's downloaded tool
+        if: always()
+        shell: bash
+        run: rm -rf -- "${RUNNER_TEMP:?}/howl2go-k6-${{ github.run_id }}-${{ github.run_attempt }}"

@@ -1,0 +1,32 @@
+name: Monitoring Rules
+
+# Only when the monitoring files change. Not a required check, so being skipped on other PRs is fine.
+on:
+    push:
+        branches: [main, dev]
+        paths:
+            - "monitoring/**"
+            - ".github/workflows/monitoring-rules.yml"
+    pull_request:
+        paths:
+            - "monitoring/**"
+            - ".github/workflows/monitoring-rules.yml"
+
+concurrency:
+    group: monitoring-rules-${{ github.event.pull_request.number || format('{0}-{1}', github.ref_name, github.sha) }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+jobs:
+    promtool:
+        # GitHub-hosted runners are disabled for this repo by the enterprise admin
+        runs-on: self-hosted
+        timeout-minutes: 10
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Check the rules and run their unit tests
+              run: monitoring/test-rules.sh
