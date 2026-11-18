@@ -169,6 +169,18 @@ class PlaybookLockHolderTests(unittest.TestCase):
         for task in (block["block"][0], block["always"][0]):
             self.assertEqual(task["environment"]["LOCK_HOLDER"], "{{ production_lock_holder }}")
 
+    def test_a_run_without_a_database_host_still_takes_the_lock_and_releases_it(self):
+        # Such a run still changes K3s, Traefik and monitoring in a cluster that may run production.
+        block = self.play("Provision VCL staging")["tasks"][0]["block"]
+        check = next(t for t in block if t["name"] == "Check whether the cluster is running")
+        self.assertEqual(check["when"], "k3s_is_server")
+        release, skip = self.play("Deploy production against the database host")["pre_tasks"]
+        self.assertEqual(skip["ansible.builtin.meta"], "end_play")
+        self.assertEqual(release["ansible.builtin.command"]["argv"][2:], ["release", "production"])
+        self.assertIn("groups['db'] | default([]) | length == 0", release["when"])
+        self.assertIn("production_lock_taken.rc", release["when"])
+        self.assertEqual(release["environment"]["LOCK_HOLDER"], "{{ production_lock_holder }}")
+
 
 if __name__ == "__main__":
     unittest.main()

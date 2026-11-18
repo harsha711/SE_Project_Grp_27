@@ -112,9 +112,10 @@
             production_lock_holder: "ansible-playbook {{ source_revision.stdout[:12] }} {{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}-{{ 999999 | random }}"
 
         # With K3s down nothing can be changing production, and before the first production deploy there is nothing
-        # to protect; the production play takes the lock then.
+        # to protect; the production play takes the lock then. Also checked without a db host in the inventory: the
+        # cluster may still run production, and this run still changes K3s, Traefik and monitoring under it.
         - name: Check whether the cluster is running
-          when: k3s_is_server and groups['db'] | default([]) | length > 0
+          when: k3s_is_server
           ansible.builtin.command:
             argv: [systemctl, is-active, k3s]
           register: k3s_active
@@ -310,6 +311,17 @@
     db_host: "{{ groups['db'][0] }}"
     revision_dir: "/opt/howl2go/{{ source_revision.stdout }}"
   pre_tasks:
+    # The production play releases the lock the first play took, so a run that skips it releases it here.
+    - name: Release the production lock when the inventory has no database host
+      when: groups['db'] | default([]) | length == 0 and production_lock_taken.rc | default(1) == 0
+      ansible.builtin.command:
+        argv: [bash, "{{ revision_dir }}/scripts/release/lock.sh", release, production]
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        PATH: "/usr/local/bin:/usr/bin:/bin"
+        LOCK_HOLDER: "{{ production_lock_holder }}"
+      changed_when: false
+
     - name: Skip production when the inventory has no database host
       ansible.builtin.meta: end_play
       when: groups['db'] | default([]) | length == 0
