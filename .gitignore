@@ -34,4 +34,8 @@ node_modules/
 
 .secrets
 
+# Generated k6 smoke reports (upload as CI artifacts instead of committing).
+artifacts/k6/
+smoke-summary.json
+
 

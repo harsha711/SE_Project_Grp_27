@@ -26,6 +26,8 @@ case "${image##*/}" in
   *) fail "image '$image' has no tag. Deploy an image tagged with its commit SHA (build-images.sh)" ;;
 esac
 
+lock_production "$namespace"
+
 live="$(active_slot "$component" "$namespace")"
 candidate="$(other_slot "$live")"
 live_version="$(slot_version "$component" "$live" "$namespace")"
