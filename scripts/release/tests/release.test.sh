@@ -150,7 +150,10 @@ release() {
     expired) printf 'another run\t%s\t1800\t7\n' "$(date -u -d "-2 hours" +%Y-%m-%dT%H:%M:%S.000000Z)" > "$STATE/lease" ;;
     *) printf 'another run\t%s\t1800\t7\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)" > "$STATE/lease" ;;
   esac
-  env "$@" OUT_DIR="$STATE/out" bash "$copy/release.sh" backend "${IMAGE:-$new_image}" "${VERSION:-$new_version}" production > "$STATE/log" 2>&1
+  # Without the runner's own GitHub Actions settings, so a case sees only what it passes, and its summary
+  # doesn't end up on the job's page
+  env -u GITHUB_RUN_ID -u GITHUB_RUN_ATTEMPT -u GITHUB_STEP_SUMMARY -u LOCK_HOLDER \
+    "$@" OUT_DIR="$STATE/out" bash "$copy/release.sh" backend "${IMAGE:-$new_image}" "${VERSION:-$new_version}" production > "$STATE/log" 2>&1
   code=$?
 }
 
