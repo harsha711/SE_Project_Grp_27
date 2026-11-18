@@ -1,0 +1,41 @@
+name: Release Scripts
+
+# Only when the release scripts change. Not a required check, so being skipped on other PRs is fine.
+on:
+    push:
+        branches: [main, dev]
+        paths:
+            - "scripts/release/**"
+            - "monitoring/slo-thresholds.conf"
+            - ".github/workflows/release-scripts.yml"
+    pull_request:
+        paths:
+            - "scripts/release/**"
+            - "monitoring/slo-thresholds.conf"
+            - ".github/workflows/release-scripts.yml"
+
+concurrency:
+    group: release-scripts-${{ github.event.pull_request.number || format('{0}-{1}', github.ref_name, github.sha) }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+jobs:
+    release-scripts:
+        # GitHub-hosted runners are disabled for this repo by the enterprise admin
+        runs-on: self-hosted
+        timeout-minutes: 15
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            # The gate tests read its result files with node
+            - name: Set up Node.js
+              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: .nvmrc
+
+            # A fake kubectl stands in for the cluster, so nothing here reaches one
+            - name: Test the release scripts
+              run: bash scripts/release/tests/run.sh
