@@ -44,8 +44,7 @@ jobs:
               with:
                   # The same release the Dockerfiles run, so CI tests what ships
                   node-version-file: .nvmrc
-                  cache: npm
-                  cache-dependency-path: app/Howl2Go_frontend/package-lock.json
+                  # No npm cache: the self-hosted runner already keeps ~/.npm between jobs
 
             # 3. Install your project's dependencies
             # 'npm ci' is faster and safer for CI than 'npm install'
