@@ -159,6 +159,22 @@ ssh -L 3001:localhost:3001 "$VCL_USER@<server-vm-ip>" 'sudo kubectl port-forward
 
 Then open http://localhost:3001 and log in as `admin`.
 
+## Deploy runner
+
+The server also gets a GitHub Actions runner labelled only `deploy`, which the release workflows deploy from, since the CI runner can't reach the cluster's API:
+
+- Runner `2.338.2` is downloaded from `actions/runner`'s releases, checked against its SHA-256 (`roles/runner/defaults/main.yml`) and run by the `howl2go-runner` service as the `howl2go-runner` user, with a copy of the cluster's kubeconfig in that user's home.
+- To register it, set `GITHUB_ADMIN_TOKEN` on the controller to a token that can administer this repository's runners (for a fine-grained token, "Administration: read and write" on this repository), the same way as `GROQ_API_KEY`:
+
+  ```bash
+  read -rsp 'GitHub admin token: ' GITHUB_ADMIN_TOKEN; echo
+  export GITHUB_ADMIN_TOKEN
+  ```
+
+  The playbook uses it on the controller only, to ask GitHub for a one-hour registration token, which reaches `config.sh` on stdin. Neither is logged or put in a command line. The run then waits for the runner to show online in the repository. Without the token, the run skips registration and says so; a runner that is already registered keeps running.
+- Every reservation registers under the name `howl2go-deploy` with `--replace`, so a new reservation takes over the previous one's runner instead of leaving it offline in the repository. Two reservations provisioned at once would take it from each other.
+- Any branch's workflow can ask for the `deploy` label, so before each job a check (`roles/runner/files/check-job.sh`) fails every job that isn't `production.yml` from `main` or `release-branch.yml` from a `release/` branch. Anyone who can push a `release/` branch can still change what `release-branch.yml` runs there.
+
 ## Repeat and record idempotency
 
 Run the same command with the same commit and VM, saving the output to `/tmp/howl2go-provision-second.log`. Compare the recap and record the two `real` times. The second run should report `changed=0` and `failed=0`; do not call it idempotent until the actual VM output confirms this. Temporary controller archive creation/removal and read-only checks do not count as target changes.
