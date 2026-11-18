@@ -6,7 +6,7 @@ Small scripts for blue/green releases. They're meant to be called by the release
 | --------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `build-images.sh`     | `build-images.sh <registry> [commit]`                     | Builds both images from a commit and pushes them, tagged with its full SHA     |
 | `pull-secret.sh`      | `pull-secret.sh <namespace> [registry]`                   | Stores the registry login the slots use to pull private images                 |
-| `setup-production.sh` | `setup-production.sh <namespace> <tag>`                   | Creates the slots, Services and ingress if they don't exist yet, new slots on `<tag>` (not `dev`, `latest` or the manifests' `SET-BY-DEPLOY` placeholder), clearing any rollback or candidate record that names a new slot |
+| `setup-production.sh` | `setup-production.sh <namespace> <tag>`                   | Creates the slots, Services and ingress if they don't exist yet, new slots on `<tag>` (not `dev`, `latest` or the manifests' `SET-BY-DEPLOY` placeholder), clearing any rollback or candidate record that names a new slot. Existing slots keep their image and version, and get the manifests' replicas, pull secret, tolerations and node spread; a slot scaled to 0 stays at 0 |
 | `active-slot.sh`      | `active-slot.sh <component> <namespace>`                  | Prints the live slot                                                           |
 | `deploy-candidate.sh` | `deploy-candidate.sh <component> <image> <version> <namespace>` | Updates the idle slot, waits until it's ready and points preview at it   |
 | `switch-slot.sh`      | `switch-slot.sh <component> <namespace>`                  | Moves users to the candidate slot                                              |
@@ -16,6 +16,7 @@ Small scripts for blue/green releases. They're meant to be called by the release
 | `release.sh`          | `release.sh <component> <image> <version> <namespace>`    | Runs a whole release: candidate, test traffic and gate, switch, live check, rollback if needed |
 | `changed-components.sh` | `changed-components.sh <namespace> [commit]`            | Prints the components whose code differs from what's live                     |
 | `release-version.sh`  | `release-version.sh [commit]`                             | Prints the version label for a commit: `X.Y.Z-<short sha>` or the short sha     |
+| `lock.sh`             | `LOCK_HOLDER=<who> lock.sh <acquire\|release> <namespace>` | Holds the production lock across several steps, such as a whole release       |
 
 `component` is `backend` or `frontend`.
 
@@ -47,6 +48,27 @@ If the new version misbehaves after the switch:
 -   The scripts record the candidate and previous slots as annotations on the stable Service
 -   `deploy-candidate.sh` clears the previous slot, because that slot is about to be overwritten. Until the next switch, `rollback.sh` reports there's nothing to roll back to
 -   `rollback.sh` clears the candidate, so `switch-slot.sh` can't move users back to the rejected version. Deploy again to retry
+
+## One change at a time
+
+Only one run may change production at a time. `setup-production.sh`, `deploy-candidate.sh`, `switch-slot.sh`, `rollback.sh` and the Ansible playbook all take the same lock first: a Lease named `production-change` in the namespace. Whoever arrives second fails straight away, names the holder and changes nothing. Without this, a playbook run that restarts the backend while a candidate is under the gate would be measured as the release. `slo-gate.sh` only reads, so it doesn't take the lock: a release holds it across the gate, and a held lock would otherwise fail the gate as if the candidate had failed. The gate also fails a measurement when a pod is newer than the traffic.
+
+- **A script run on its own** holds the lock until it exits, also when it fails.
+- **A whole release** should hold it from the first step to the last, so nothing slips in between the traffic and the gate. Set the same `LOCK_HOLDER` for every step, and make it name this run, not only the version: a second run with the same holder would get in too.
+
+      export LOCK_HOLDER="release $version $(hostname):$$"
+      scripts/release/lock.sh acquire production
+      # deploy-candidate.sh, synthetic-traffic.sh, slo-gate.sh, switch-slot.sh ...
+      scripts/release/lock.sh release production
+
+  Release it on failure too, for example from a shell `trap` or a workflow step that always runs.
+- **A run that crashed** without releasing keeps the lock for 30 minutes (`LOCK_SECONDS`), after which the next run takes it over. That includes a playbook run that was killed: each run has its own holder, so a rerun waits too. To release it sooner, once you're sure that run is gone:
+
+      kubectl delete lease production-change -n production
+
+- **An emergency rollback during a playbook run** doesn't have to wait for it. If the holder `rollback.sh` names starts with `ansible-playbook`, delete the Lease with the command above and run `rollback.sh`: the playbook never moves a Service's selector, so it can't undo the rollback. The playbook may then stop at its next lock step; run it again afterwards. Don't do this while a release step such as `deploy-candidate.sh` holds the lock, because it may be overwriting the slot the rollback would move users onto.
+- **Nothing renews the lock while a step runs.** Each script and each `lock.sh acquire` under the same `LOCK_HOLDER` renews it for another 30 minutes, so a run is safe as long as no single step takes that long; a playbook run takes about 6 to 17 minutes in all. A process that is stopped for longer, for example a suspended laptop, can resume after another run has taken the lock over, and nothing stops it.
+- **Releasing checks the version it read**, so a lock that expired and was taken over in the meantime stays with its new holder.
 
 ## Release images
 

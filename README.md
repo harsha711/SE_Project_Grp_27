@@ -175,6 +175,7 @@ graph LR
 | [Developer Setup](app/docs/DEVELOPER_SETUP.md) | Development environment setup |
 | [Continuous Integration](app/docs/CI.md) | Branch triggers, quality gates, runner requirements, and local checks |
 | [Releasing to production](app/docs/RELEASE.md) | From a release branch to production, the release workflow, and going back |
+| [k6 Smoke Tests](tests/k6/README.md) | Configurable frontend/backend smoke checks and release-gate interface |
 | [API Documentation](app/docs/API_DOCUMENTATION.md) | REST API reference |
 | [Features](app/docs/FEATURES.md) | Complete feature catalog |
 | [VCL staging](deploy/ansible/README.md) | Ansible provisioning, repeat runs and validation |
