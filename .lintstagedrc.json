@@ -1,0 +1,3 @@
+{
+  "{scripts/performance,tests/k6}/**/*.{js,mjs}": "node app/Howl2Go_backend/node_modules/eslint/bin/eslint.js --config scripts/performance/eslint.config.mjs --max-warnings=0"
+}
