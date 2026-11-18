@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -88,6 +89,20 @@ class RunnerRoleTests(unittest.TestCase):
         self.assertEqual(settings["ansible.builtin.copy"]["owner"], "root")
         env = next(i for i in settings["loop"] if i["name"] == ".env")["content"]
         self.assertIn("ACTIONS_RUNNER_HOOK_JOB_STARTED={{ runner_dir }}/check-job.sh", env)
+
+    def test_the_repository_is_read_from_every_form_of_origin_remote(self):
+        remotes = ["github-ncsu:octo/howl2go.git", "git@github.com:octo/howl2go.git", "https://github.com/octo/howl2go.git",
+                   "https://github.com/octo/howl2go", "ssh://git@github.com:22/octo/howl2go.git/"]
+        with tempfile.TemporaryDirectory() as temp:
+            playbook = Path(temp) / "render.yml"
+            playbook.write_text(yaml.safe_dump([{
+                "hosts": "localhost", "gather_facts": False, "vars_files": [str(ROLE / "defaults/main.yml")],
+                "tasks": [{"ansible.builtin.debug": {"msg": "{{ runner_repository }}"}, "loop": remotes,
+                           "vars": {"runner_origin": {"stdout": "{{ item }}"}}}]}]))
+            out = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", str(playbook)],
+                                 env=dict(os.environ, ANSIBLE_LOCALHOST_WARNING="False"),
+                                 capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.count('"msg": "octo/howl2go"'), len(remotes), out)
 
 
 if __name__ == "__main__":

@@ -10,5 +10,6 @@ runner_dir: "{{ runner_home }}/actions-runner-{{ runner_version }}"
 runner_name: howl2go-deploy
 # Used on the controller only, to ask GitHub for a one-hour registration token; it never reaches a host.
 runner_admin_token: "{{ lookup('ansible.builtin.env', 'GITHUB_ADMIN_TOKEN') }}"
-# owner/name, read from the controller's origin remote so it follows a fork or a renamed repository
-runner_repository: "{{ runner_origin.stdout | regex_replace('^(https://[^/]+/|git@[^:]+:)', '') | regex_replace('\\.git$', '') }}"
+# owner/name, read from the controller's origin remote so it follows a fork or a renamed repository.
+# The last two parts of the URL, so an SSH host alias such as `github-ncsu:owner/name.git` works too.
+runner_repository: "{{ runner_origin.stdout | regex_replace('(\\.git)?/?$', '') | regex_replace('^.*[/:](?=[^/:]+/[^/:]+$)', '') }}"
