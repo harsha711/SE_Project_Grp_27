@@ -23,9 +23,30 @@ case "$*" in
   "get deployment "*containers*) cat "$s/image-$3" ;;
   "get deployment "*Replicas*|"get deployment "*replicas*) cat "$s/replicas-$3" ;;
   "rollout status "*) ;;
-  "create configmap release-lock "*) [ ! -f "$s/lock" ] || { echo "AlreadyExists" >&2; exit 1; }; echo "$*" > "$s/lock" ;;
-  "get configmap release-lock "*) echo "backend 9.9.9, started earlier by another run" ;;
-  "delete configmap release-lock "*) rm -f "$s/lock" ;;
+  # The production-change Lease, kept in $s/lease as holder, renew time, duration and version (tab-separated).
+  # Like the API, create fails if it exists, and replace and delete fail unless they name the current version.
+  "create -f -")
+    y="$(cat)"
+    [ ! -f "$s/lease" ] || { echo 'Error from server (AlreadyExists): leases "production-change" already exists' >&2; exit 1; }
+    h="$(sed -n 's/^  holderIdentity: "\(.*\)"$/\1/p' <<< "$y")"; d="$(sed -n 's/^  leaseDurationSeconds: //p' <<< "$y")"
+    printf '%s\t%s\t%s\t1\n' "$h" "$(sed -n 's/^  renewTime: "\(.*\)"$/\1/p' <<< "$y")" "$d" > "$s/lease"
+    echo "lease take $h for $d" >> "$s/calls" ;;
+  "replace -f -")
+    y="$(cat)"
+    IFS=$'\t' read -r _ _ _ v < "$s/lease"
+    [ "$(sed -n 's/^  resourceVersion: "\(.*\)"$/\1/p' <<< "$y")" = "$v" ] || { echo "Conflict" >&2; exit 1; }
+    h="$(sed -n 's/^  holderIdentity: "\(.*\)"$/\1/p' <<< "$y")"; d="$(sed -n 's/^  leaseDurationSeconds: //p' <<< "$y")"
+    printf '%s\t%s\t%s\t%s\n' "$h" "$(sed -n 's/^  renewTime: "\(.*\)"$/\1/p' <<< "$y")" "$d" $((v + 1)) > "$s/lease"
+    echo "lease renew $h for $d" >> "$s/calls" ;;
+  "get lease production-change "*)
+    if [ ! -f "$s/lease" ]; then [[ "$*" == *--ignore-not-found* ]] && exit 0; echo "NotFound" >&2; exit 1; fi
+    IFS=$'\t' read -r h r d v < "$s/lease"
+    if [[ "$*" == *renewTime* ]]; then printf '%s\t%s\t%s\t%s\n' "$h" "$r" "$d" "$v"; else printf '%s\t%s\n' "$h" "$v"; fi ;;
+  "delete --raw "*/leases/production-change" -f -")
+    v_sent="$(cat | grep -o '"resourceVersion":"[^"]*"' | cut -d'"' -f4)"
+    IFS=$'\t' read -r h _ _ v < "$s/lease"
+    [ "$v_sent" = "$v" ] || { echo "Conflict" >&2; exit 1; }
+    rm -f "$s/lease"; echo "lease release $h" >> "$s/calls" ;;
   "get pods "*) echo "NAME READY STATUS" ;;
   "logs "*) echo "a log line" ;;
   "scale deployment "*) echo 0 > "$s/replicas-$3"; echo "scaled $3" >> "$s/calls" ;;
@@ -54,6 +75,7 @@ after_base="$(commit after "$base")"
 sibling="$(commit sibling "$base")"
 
 cat > "$copy/deploy-candidate.sh" <<'EOF'
+echo "${LOCK_HOLDER-}" >> "$STATE/holders"
 s="$STATE"; echo "deploy-candidate.sh $*" >> "$s/calls"
 live="$(cat "$s/svc-$1")"; candidate=green; [ "$live" = blue ] || candidate=blue
 case "${STUB_DEPLOY:-ok}" in
@@ -62,10 +84,17 @@ case "${STUB_DEPLOY:-ok}" in
 esac
 EOF
 cat > "$copy/synthetic-traffic.sh" <<'EOF'
+echo "${LOCK_HOLDER-}" >> "$STATE/holders"
 echo "synthetic-traffic.sh $*" >> "$STATE/calls"
+# STUB_TAKE_OVER: the lock expired during the preview traffic and another run took it
+if [ -n "${STUB_TAKE_OVER-}" ] && [ "$3" = preview ]; then
+  IFS=$'\t' read -r _ r d v < "$STATE/lease"
+  printf 'someone else\t%s\t%s\t%s\n' "$r" "$d" $((v + 1)) > "$STATE/lease"
+fi
 EOF
 # STUB_GATE_PREVIEW and STUB_GATE_LIVE list the exit code of each gate run on that target, in order
 cat > "$copy/slo-gate.sh" <<'EOF'
+echo "${LOCK_HOLDER-}" >> "$STATE/holders"
 s="$STATE"; echo "slo-gate.sh $*" >> "$s/calls"
 codes="STUB_GATE_${3^^}"
 read -r -a list <<< "${!codes:-0}"
@@ -75,6 +104,7 @@ echo "{\"target\":\"$3\",\"code\":$code}" > "$OUT_DIR/gate-$1.json"
 exit "$code"
 EOF
 cat > "$copy/switch-slot.sh" <<'EOF'
+echo "${LOCK_HOLDER-}" >> "$STATE/holders"
 s="$STATE"; echo "switch-slot.sh $*" >> "$s/calls"
 live="$(cat "$s/svc-$1")"; candidate=green; [ "$live" = blue ] || candidate=blue
 echo "$candidate" > "$s/svc-$1"
@@ -88,6 +118,7 @@ case "${STUB_SWITCH:-ok}" in
 esac
 EOF
 cat > "$copy/rollback.sh" <<'EOF'
+echo "${LOCK_HOLDER-}" >> "$STATE/holders"
 s="$STATE"; echo "rollback.sh $*" >> "$s/calls"
 [ "${STUB_ROLLBACK:-ok}" != fails ] || exit 1
 live="$(cat "$s/svc-$1")"; previous=green; [ "$live" = blue ] || previous=blue
@@ -113,7 +144,12 @@ release() {
   echo 2 > "$STATE/replicas-backend-blue"
   echo 2 > "$STATE/replicas-backend-green"
   touch "$STATE/calls"
-  [ -z "${LOCKED-}" ] || echo "held by another run" > "$STATE/lock"
+  # LOCKED: another run holds the lock now; LOCKED=expired: it left it behind 2 hours ago
+  case "${LOCKED-}" in
+    "") ;;
+    expired) printf 'another run\t%s\t1800\t7\n' "$(date -u -d "-2 hours" +%Y-%m-%dT%H:%M:%S.000000Z)" > "$STATE/lease" ;;
+    *) printf 'another run\t%s\t1800\t7\n' "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)" > "$STATE/lease" ;;
+  esac
   env "$@" OUT_DIR="$STATE/out" bash "$copy/release.sh" backend "${IMAGE:-$new_image}" "${VERSION:-$new_version}" production > "$STATE/log" 2>&1
   code=$?
 }
@@ -124,7 +160,8 @@ exited() { expect "$name: exit code" "$1" "$code" "($(grep ERROR "$STATE/log" | 
 result_is() { expect "$name: result" "$1" "$(grep -o '"result":"[a-z_]*"' "$STATE/out/release-backend.json" 2>/dev/null | cut -d'"' -f4)"; }
 users_on() { expect "$name: users on" "$1" "$(cat "$STATE/svc-backend")"; }
 replicas() { expect "$name: $1 replicas" "$2" "$(cat "$STATE/replicas-backend-$1")"; }
-lock_is() { expect "$name: lock" "$1" "$([ -f "$STATE/lock" ] && echo kept || echo removed)"; }
+lock_is() { expect "$name: lock" "$1" "$([ -f "$STATE/lease" ] && echo kept || echo removed)"; }
+lease_field() { [ -f "$STATE/lease" ] && cut -f"$1" "$STATE/lease"; }
 calls() { expect "$name: $1 calls" "$2" "$(grep -c "^$1" "$STATE/calls")"; }
 logged() { expect "$name: logged '$1'" yes "$(grep -qF "$1" "$STATE/log" && echo yes || echo no)"; }
 
@@ -181,5 +218,47 @@ exited 1; result_is error; users_on green; replicas green 2; replicas blue 2; ca
 
 name=rollback-works-then-api-down; release "$name" STUB_GATE_LIVE=1 STUB_ROLLBACK=works-then-api-down
 exited 1; result_is rolled_back; users_on blue; replicas green 2; replicas blue 2; calls scaled 0; lock_is kept
+
+# The production lock (#177's Lease): one holder per run, renewed before each check, released at the end
+name=lock-one-holder; release "$name" GITHUB_RUN_ID=4242 GITHUB_RUN_ATTEMPT=2
+holder="release backend GitHub run 4242.2"
+expect "$name: lock taken as this run" "lease take $holder for 1800" "$(grep '^lease take' "$STATE/calls")"
+expect "$name: every step ran under that holder" "$holder" "$(sort -u "$STATE/holders")"
+expect "$name: renewed before each traffic run and gate" 4 "$(grep -c "^lease renew $holder" "$STATE/calls")"
+expect "$name: a renewal right before each traffic run" yes \
+  "$(awk '/^synthetic-traffic.sh/ && prev !~ /^lease renew/ {bad=1} {prev=$0} END {print bad ? "no" : "yes"}' "$STATE/calls")"
+calls "lease release $holder" 1; lock_is removed
+
+name=lock-by-hand; release "$name"
+expect "$name: holder names the user, host and process" yes \
+  "$(grep -qE '^lease take release backend [^ ]+@[^ ]+:[0-9]+ for 1800$' "$STATE/calls" && echo yes || echo no)"
+lock_is removed
+
+name=lock-held-by-another-run-changes-nothing; LOCKED=1 release "$name"
+exited 1; calls deploy-candidate.sh 0; calls synthetic-traffic.sh 0; lock_is kept
+expect "$name: the other run still holds it" "another run" "$(lease_field 1)"
+logged "is locked by 'another run'"
+
+name=lock-left-behind-is-taken-over; LOCKED=expired release "$name"
+exited 0; result_is released; lock_is removed; logged "taking over the production lock that 'another run' left behind"
+
+name=lock-renewal-fails-mid-release; release "$name" STUB_TAKE_OVER=1
+exited 1; calls "slo-gate.sh backend production preview" 0; calls switch-slot.sh 0; users_on blue
+expect "$name: the run that took over keeps it" "someone else" "$(lease_field 1)"
+
+name=lock-from-the-caller; release "$name" LOCK_HOLDER="playbook run 7"
+exited 0; result_is released
+expect "$name: every step ran under the caller's holder" "playbook run 7" "$(sort -u "$STATE/holders")"
+calls "lease release" 0
+expect "$name: the caller still holds it" "playbook run 7" "$(lease_field 1)"
+
+name=lock-kept-after-a-failed-rollback; release "$name" STUB_SWITCH=fails-after-moving-users STUB_ROLLBACK=fails
+lock_is kept; expect "$name: held until removed by hand" 315360000 "$(lease_field 3)"; logged "kubectl delete lease production-change -n production"
+
+name=lock-outlasts-a-long-check; release "$name" TRAFFIC_SECONDS=3600
+expect "$name: lock duration" 4200 "$(grep -m1 '^lease take' "$STATE/calls" | awk '{print $NF}')"
+
+name=lock-seconds-refused; release "$name" LOCK_SECONDS=soon
+exited 1; calls deploy-candidate.sh 0; lock_is removed
 
 report

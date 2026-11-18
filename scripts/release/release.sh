@@ -5,6 +5,7 @@
 # Usage: release.sh <backend|frontend> <image> <version> <namespace>
 # Backend releases need FOOD_ITEM_ID (see synthetic-traffic.sh). TRAFFIC_SECONDS sets each test run (default 360).
 # A version older than the live one is refused: going back is done with rollback.sh or a revert.
+# Holds the production lock for the whole run (scripts/release/README.md, "One change at a time").
 # Exit 0 if the version is live (or already was), 1 if it was not released.
 set -euo pipefail
 
@@ -44,6 +45,25 @@ live_version=""
 candidate=""
 have_lock=false
 keep_lock=false
+# The production lock (the production-change Lease from helpers.sh). Every script this one runs takes it under the
+# same LOCK_HOLDER, which renews it instead of being refused. A caller that set LOCK_HOLDER already holds the lock
+# and releases it itself; otherwise this run names itself and releases it in finish.
+own_lock=false
+if [ -z "${LOCK_HOLDER:-}" ]; then
+  own_lock=true
+  if [ -n "${GITHUB_RUN_ID:-}" ]; then
+    LOCK_HOLDER="release $component GitHub run $GITHUB_RUN_ID.${GITHUB_RUN_ATTEMPT:-1}"
+  else
+    LOCK_HOLDER="release $component ${USER:-${USERNAME:-unknown}}@$(hostname):$$"
+  fi
+fi
+export LOCK_HOLDER
+# Nothing renews the lock while a step runs, so it must outlast the longest one: a test run and the k6 Job's start
+[[ "$LOCK_SECONDS" =~ ^[1-9][0-9]*$ ]] || fail "LOCK_SECONDS must be a whole number of seconds, got '$LOCK_SECONDS'"
+if (( LOCK_SECONDS < seconds + 600 )); then
+  LOCK_SECONDS=$((seconds + 600))
+fi
+export LOCK_SECONDS
 
 # Records the reason, so the result file says why the release stopped
 stop() {
@@ -158,11 +178,18 @@ finish() {
   fi
   if [ "$have_lock" = true ]; then
     write_summary || log "could not write $summary_file"
+    # In a subshell, since the lock helpers end with fail (exit) when the API refuses them. The long
+    # LOCK_SECONDS is meant for that one call only.
+    # shellcheck disable=SC2030,SC2031
     if [ "$keep_lock" = true ]; then
-      log "the release lock stays, so no release starts before someone checks $component. Then: kubectl delete configmap release-lock -n $namespace"
-    else
-      kubectl delete configmap release-lock -n "$namespace" --ignore-not-found >/dev/null \
-        || log "could not remove the release lock. Remove it before the next release: kubectl delete configmap release-lock -n $namespace"
+      # Held for ten years, in effect until someone removes it: production may be on either slot, so
+      # nothing should change it, not even a later release, before a person has checked it
+      ( LOCK_SECONDS=315360000; acquire_lock "$namespace" "$LOCK_HOLDER" ) \
+        || log "could not extend the lock; it expires in $LOCK_SECONDS s"
+      log "the production lock stays, so nothing changes production before someone checks $component. Then: kubectl delete lease $LOCK_NAME -n $namespace"
+    elif [ "$own_lock" = true ]; then
+      ( release_lock "$namespace" "$LOCK_HOLDER" ) \
+        || log "could not release the production lock; it expires on its own in $LOCK_SECONDS s, or: kubectl delete lease $LOCK_NAME -n $namespace"
     fi
   fi
   exit "$code"
@@ -178,8 +205,11 @@ check() {
     rc=0
     # A verdict from an earlier gate run must never be kept as this target's
     rm -f -- "$out_dir/gate-$component.json" "$out_dir/gate-$component-$target.json"
+    # Renewed before each step that doesn't take the lock itself, so it can't expire under a long check
+    acquire_lock "$namespace" "$LOCK_HOLDER" >&2
     bash "$here/synthetic-traffic.sh" "$component" "$namespace" "$target" "$seconds" >&2 || rc=$?
     if [ "$rc" -eq 0 ]; then
+      acquire_lock "$namespace" "$LOCK_HOLDER" >&2
       bash "$here/slo-gate.sh" "$component" "$namespace" "$target" >&2 || rc=$?
       cp -f -- "$out_dir/gate-$component.json" "$out_dir/gate-$component-$target.json" 2>/dev/null || true
     fi
@@ -192,15 +222,9 @@ check() {
   echo inconclusive
 }
 
-# One release per namespace at a time. kubectl create either makes the ConfigMap or says it already exists.
-lock_owner="${GITHUB_RUN_ID:+GitHub run $GITHUB_RUN_ID}"
-lock_owner="${lock_owner:-${USER:-${USERNAME:-unknown}}@$(hostname)}"
-if ! kubectl create configmap release-lock -n "$namespace" --from-literal=component="$component" \
-  --from-literal=version="$version" --from-literal=owner="$lock_owner" --from-literal=started="$started_at" >/dev/null 2>&1; then
-  holder="$(kubectl get configmap release-lock -n "$namespace" -o jsonpath='{.data.component} {.data.version}, started {.data.started} by {.data.owner}' 2>/dev/null)" \
-    || fail "could not create or read the release lock in $namespace"
-  fail "another release holds the lock in $namespace ($holder). If it isn't running anymore, remove it: kubectl delete configmap release-lock -n $namespace"
-fi
+# Nothing else changes production during the release. Held by someone else, this fails here, naming them,
+# before anything has changed.
+acquire_lock "$namespace" "$LOCK_HOLDER"
 have_lock=true
 # Cleared only once the lock is held, so a refused run can't remove a running release's results
 rm -f -- "$summary_file" "$out_dir/gate-$component-preview.json" "$out_dir/gate-$component-live.json"
