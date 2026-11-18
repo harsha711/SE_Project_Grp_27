@@ -2,7 +2,8 @@
 # Sends test traffic to one component from a k6 Job inside the cluster, then saves the results.
 # Usage: synthetic-traffic.sh <backend|frontend> <namespace> <live|preview> [seconds] [rate]
 # Backend traffic needs FOOD_ITEM_ID set to the id of an existing food item.
-# Exit 0 if the traffic stayed under the failure limit, 1 if not.
+# Exit 0 if the traffic stayed under the failure limit, 1 if not, and 2 if the traffic couldn't be run or
+# its results couldn't be read, so nothing was decided about the slot.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -58,21 +59,21 @@ if [ -z "$existing" ]; then
   printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: k6-test-user\n  namespace: %s\ntype: Opaque\nstringData:\n  email: k6-release@example.com\n  password: "%s"\n' \
     "$namespace" "$password" | kubectl create -f - >/dev/null \
     || [ -n "$(kubectl get secret k6-test-user -n "$namespace" -o name --ignore-not-found)" ] \
-    || fail "could not create the k6-test-user secret"
+    || fail_unread "could not create the k6-test-user secret"
   # A run started at the same time may have created it first, which is fine
   log "k6-test-user secret ready"
 fi
 
 kubectl create configmap k6-release-traffic -n "$namespace" --from-file=release-traffic.js="$here/release-traffic.js" \
-  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  --dry-run=client -o yaml | kubectl apply -f - >/dev/null || fail_unread "could not create the k6-release-traffic ConfigMap"
 
 # A finished Job can't be changed, so remove the last run's first
-kubectl delete job "$job" -n "$namespace" --ignore-not-found --wait=true >/dev/null
+kubectl delete job "$job" -n "$namespace" --ignore-not-found --wait=true >/dev/null || fail_unread "could not remove the last $job"
 
 # A cancelled workflow or Ctrl-C would otherwise leave k6 sending traffic for the rest of the run
 trap 'kubectl delete job "$job" -n "$namespace" --wait=false >/dev/null 2>&1; fail "interrupted, stopped $job"' INT TERM
 
-kubectl apply -f - >/dev/null <<EOF
+kubectl apply -f - >/dev/null <<EOF || fail_unread "could not create $job"
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -131,11 +132,11 @@ while :; do
   case "$waiting" in
     *ImagePullBackOff*|*InvalidImageName*|*CreateContainerConfigError*)
       kubectl delete job "$job" -n "$namespace" --wait=false >/dev/null
-      fail "$job could not start ($waiting), stopped it" ;;
+      fail_unread "$job could not start ($waiting), stopped it" ;;
   esac
   if [ "$SECONDS" -ge "$deadline" ]; then
     kubectl delete job "$job" -n "$namespace" --wait=false >/dev/null
-    fail "$job did not finish in time, stopped it"
+    fail_unread "$job did not finish in time, stopped it"
   fi
   sleep 5
 done
@@ -147,7 +148,7 @@ unexpected="$(printf '%s\n' "$logs" | grep 'unexpected ' | sed -E 's/.*msg="?(un
 errors="$(printf '%s\n' "$logs" | grep 'level=error' | grep -v 'unexpected ' | tail -5 || true)"
 [ -z "$errors" ] || log "k6 errors:"$'\n'"$errors"
 
-[ -n "$result" ] || fail "no results from $job"
+[ -n "$result" ] || fail_unread "no results from $job"
 # k6 still writes a summary when setup stops it, so the Job's own result counts too
 [ -n "$succeeded" ] || result="${result/'"passed":true'/'"passed":false'}"
 printf '%s\n' "$result" > "$out_dir/traffic-$component.json"

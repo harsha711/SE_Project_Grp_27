@@ -44,7 +44,7 @@ read -rsp 'Staging Groq key: ' GROQ_API_KEY; echo
 export GROQ_API_KEY
 ```
 
-The deploy task hides its environment and output from Ansible logs. The existing deploy script creates the staging Secret only once. Repeated runs preserve the JWT/session secrets, Groq key, MongoDB volume and seed Job. Changing the environment later does not rotate an existing Secret.
+The deploy task hands the key to the deploy script on stdin, so it stays out of process arguments and `-vvv` output, and hides its output from Ansible logs. The existing deploy script creates the staging Secret only once. Repeated runs preserve the JWT/session secrets, Groq key, MongoDB volume and seed Job. Changing the environment later does not rotate an existing Secret.
 
 Provision and record the elapsed time and task recap:
 
