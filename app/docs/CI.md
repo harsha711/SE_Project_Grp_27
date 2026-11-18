@@ -14,7 +14,8 @@ its base branch, so a PR based on another feature branch also gets checks.
 Pushing a feature branch alone does not run CI; open a PR. A push to a
 `release/` branch runs the same checks through the release branch workflow
 (below), so a release branch with an open PR is checked twice, once from the PR
-and once from the push. There are no path filters, so documentation-only PRs
+and once from the push. `production.yml` runs only after the merge into `main`
+(see [RELEASE.md](RELEASE.md)). There are no path filters, so documentation-only PRs
 also report checks.
 
 These workflows validate code. Image publishing, staging deployment, and
