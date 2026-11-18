@@ -585,4 +585,22 @@ A first round, with an earlier version of this change, added the firewall rules 
 
 The password appears in none of the run logs. Production stayed on its released `0.4.0` slots through all the runs.
 
-Not tested on VCL: a blank cluster's first install by the playbook (these runs upgraded an existing release), and a target that stays down, which should stop the run after 3 minutes.
+These runs upgraded an existing release; the next section starts from blank.
+
+### VCL results, 2026-11-18, a blank cluster, the password hand-off and runs without a `db` host
+
+Four new blank reservations (server, two agents, `db` host), on this commit.
+
+| Run | Elapsed | Recap | Interpretation |
+|---|---|---|---|
+| From blank, without `GRAFANA_ADMIN_PASSWORD` | 1219.69 s | 35 changed on the server, 18 on each agent, 17 on the `db` host | The playbook's first install of the monitoring stack, with nothing to hand over on stdin. Production, staging and preview answered 200, and every active Prometheus target was up: node-exporter 3/3, kubelet 9/9, backend 6/6, Traefik 2/2, the rest 1/1 or 2/2 |
+| Repeat | 392.50 s | `changed=0` on all four | |
+| With `GRAFANA_ADMIN_PASSWORD` set, at `-vvv` | 413.65 s | 1 changed, "Install or upgrade the monitoring stack" | A loop on the server read every process's arguments every 0.2 s: 1614 samples, none with the password. It had first caught a password placed in a test command's arguments. Logging in as `admin` with the password returned 200, and with a wrong one 401 |
+| Repeat with the same password | 349.19 s | `changed=0` on all four | |
+| No `db` host, with another holder's lock | 20.44 s | Failed at "Take the production lock before changing any host", `changed=0` | The Lease stayed with its holder |
+| No `db` host, lock free | 152.89 s | `changed=0` on the three hosts | The run took the lock, and "Release the production lock when the inventory has no database host" released it |
+| Repeat with all four hosts and the password | 367.17 s | `changed=0` on all four | Every target still up |
+
+The password appears in none of the run logs, the `-vvv` one included, and no run left the production Lease behind.
+
+Not tested on VCL: a target that stays down, which should stop the run after 3 minutes.
