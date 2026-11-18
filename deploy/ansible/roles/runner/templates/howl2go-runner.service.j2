@@ -1,0 +1,17 @@
+[Unit]
+Description=GitHub Actions deploy runner
+After=network-online.target k3s.service
+Wants=network-online.target
+
+[Service]
+User={{ runner_user }}
+WorkingDirectory={{ runner_dir }}
+ExecStart={{ runner_dir }}/run.sh
+Restart=always
+# Lets a running job finish its step when the service stops, as the runner's own service script does.
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+
+[Install]
+WantedBy=multi-user.target
