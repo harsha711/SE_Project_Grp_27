@@ -12,7 +12,11 @@ per-pod resources/dataset. Stop each series at its first unhealthy step.
 
 The exploratory capacity screen requires client p95 ≤500 ms, failure ratio ≤1%,
 zero drops/restarts, achieved throughput ≥95% offered and complete resource evidence.
-This does not replace or relax the existing server-side SLO policy. Report a measured
+Every fixed step must also pass the existing healthy-baseline assessment, including
+zero request failures and per-operation offered-traffic consistency. The 1% error
+and 95% throughput limits are additional outer guards, not permission to accept a
+failed baseline. The reported bounds therefore use that stricter zero-error health
+definition. This does not replace or relax the existing server-side SLO policy. Report a measured
 sustainable lower bound and first failing offered rate; never claim an exact maximum
 when the finite sweep only established a bound. A short study does not certify long
 soak behavior or production capacity, especially with a co-located generator/monitoring.
