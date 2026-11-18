@@ -85,14 +85,15 @@ class RunnerRoleTests(unittest.TestCase):
     def test_the_stdin_wrapper_hands_the_token_on_exactly(self):
         argv = self.block["Register the runner with only the deploy label"]["ansible.builtin.command"]["argv"]
         script = argv[argv.index("-c") + 1].replace('exec ./config.sh "$@"', 'printf "%s|%s" "$ACTIONS_RUNNER_INPUT_TOKEN" "$*"')
+        # Ansible adds a trailing newline to stdin by default (stdin_add_newline); without one must work too.
         for token in ("AABBCC", "", "a=b"):
-            with self.subTest(token=token):
-                # Ansible sends stdin without a trailing newline.
-                out = subprocess.run(["bash", "-c", script, "config", "--unattended"], input="token=" + token,
-                                     capture_output=True, text=True, check=True).stdout
-                self.assertEqual(out, token + "|--unattended")
+            for end in ("\n", ""):
+                with self.subTest(token=token, newline=bool(end)):
+                    out = subprocess.run(["bash", "-c", script, "config", "--unattended"], input="token=" + token + end,
+                                         capture_output=True, text=True, check=True).stdout
+                    self.assertEqual(out, token + "|--unattended")
 
-    def test_the_job_check_is_installed_where_jobs_cant_change_it(self):
+    def test_the_job_check_and_its_settings_are_owned_by_root(self):
         settings = next(t for t in self.tasks if t["name"] == "Set the runner's environment and job check")
         self.assertEqual(settings["ansible.builtin.copy"]["owner"], "root")
         env = next(i for i in settings["loop"] if i["name"] == ".env")["content"]
