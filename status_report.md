@@ -8,7 +8,7 @@
 
 The figure from our proposal ("Initial CI/CD Pipeline Design") has five rows. We go through them in order.
 
-**In short:** the CI row and the Infrastructure row are complete, and v0.4.0 added the production safety fixes (database backups, a least-privilege database user, a production lock and firewall fixes). Every step of the Production row exists as a tested script, but a person runs the steps; the workflow that runs them on a merge to `main` (#127) and the runner it needs (#225) are in review. The Observability row is complete except for the Discord notification; the alert rules are merged into `dev`. The release-branch workflow that builds, scans and deploys to staging is in review (#192). The Depth 3 boxes of the Staging row (load, performance regression, chaos, capacity, scorecard) are in open pull requests and not merged yet.
+**In short:** the CI row and the Infrastructure row are complete, and v0.4.0 added the production safety fixes (database backups, a least-privilege database user, a production lock and firewall fixes). Every step of the Production row works as a tested script, and in our VCL runs bad releases were stopped or rolled back on their own (#209). The workflow that runs those steps when a release reaches `main` (#127) is approved, and the runner it needs (#225) is in review. The Observability row is done apart from Discord, (which we've deffered); the alert rules are in `dev`. The release-branch workflow, which checks, builds, scans and deploys a release to staging and then smoke-tests it, is approved (#192). The Depth 3 boxes of the Staging row (load, performance regression, chaos, capacity, scorecard) are in open pull requests and not merged yet.
 
 ### CI Stack: feature branches to `dev`
 
@@ -30,14 +30,14 @@ As shown in the second row, a release candidate should be built, deployed to sta
 
 | Box in the figure                             | Status                           | Notes                                                                                                                                                                                                                                                     |
 | --------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Build + scan images, release candidate        | In review                        | `scripts/release/build-images.sh` builds both images for one commit and pushes them to GHCR, tagged with the commit SHA (#104). The release-branch workflow adds a Trivy scan of the images (#192); until it merges, only the source is scanned (Semgrep) |
-| Deploy to staging, Ansible + K8s              | Done by hand, workflow in review | One Ansible command deploys the commit to the `staging` namespace (#51, #42). The release-branch workflow deploys the scanned GHCR images from the deploy runner (#192); the `staging` Environment it uses exists                                         |
-| Smoke + integration                           | Done, run by hand                | The playbook checks the frontend through the ingress, backend readiness and the seeded menu. Reusable k6 smoke checks are merged (#40); #192 runs them after the staging deploy                                                                           |
+| Build + scan images, release candidate        | In review (approved)             | `scripts/release/build-images.sh` builds both images for a commit and pushes them to GHCR, tagged with the commit SHA (#104). In the release-branch workflow (#192), lint and tests run first, and the images are only pushed if Trivy finds no critical vulnerability that has a fix. On our CI runner this all ran, and a failing test stopped a release before anything was built. If a commit doesn't change the app, it reuses the image that was already built, so what's tested in staging is what gets released. Pushing to GHCR still needs package access (#123) |
+| Deploy to staging, Ansible + K8s              | Done by hand, workflow in review (approved) | One Ansible command deploys the commit to the `staging` namespace (#51, #42). The release-branch workflow deploys the scanned images from the registry instead (#192). We ran its steps on VCL against a password-protected registry, and staging came up on those images. The `staging` Environment it uses is set up |
+| Smoke + integration                           | Done, run by hand; workflow in review (approved) | The playbook checks the frontend through the ingress, backend readiness and the seeded menu. The release-branch workflow runs the k6 smoke checks (#40) on staging after each deploy, and a failed check stops the release. On VCL the check passed, and it failed as expected when we gave it a wrong password |
 | Automated load testing                        | In review                        | Baseline workloads, telemetry and reports (#73, #149 to #153)                                                                                                                                                                                             |
 | k6 performance regression vs. stored baseline | In review                        | #193                                                                                                                                                                                                                                                      |
 | Capacity benchmarking                         | Not done                         | Issue #59                                                                                                                                                                                                                                                 |
 | Automated chaos testing                       | In review                        | The pod-recovery plan is merged (#100); experiments, container faults, frontend recovery and a game day are in review (#97, #155 to #164). One manual recovery demonstration on VCL is merged (#77)                                                       |
-| Staging checks pass? / Release blocked        | In review                        | A strict verdict from the staging evidence and a protected manual validation workflow (#195, #197, #205)                                                                                                                                                  |
+| Staging checks pass? / Release blocked        | In review                        | A strict verdict from the staging evidence and a protected manual validation workflow (#195, #197, #205). The release-branch workflow (#192) already stops a release when a test, the image scan or the smoke check fails |
 | PR release to `main`, review required         | Done                             | The release pull request is the only one that targets `main`                                                                                                                                                                                              |
 
 ### Production Stack
@@ -46,23 +46,25 @@ As shown in the third row, a new version goes to the inactive slot, is measured 
 
 | Box in the figure                                | Status            | Notes                                                                                                                                                              |
 | ------------------------------------------------ | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Build from `main`, tag the release               | Done, run by hand | Same build script; the image tag is the commit SHA. A merge commit reuses the release branch's image when its files didn't change (#127)                           |
-| Deploy to the inactive slot                      | Done              | `deploy-candidate.sh`; blue and green slots for each component (#7)                                                                                                |
-| Synthetic traffic                                | Done              | `synthetic-traffic.sh` runs k6 as a Job inside the cluster (#71)                                                                                                   |
-| SLO gate pass? / Reject, live slot keeps serving | Done              | `slo-gate.sh` (#99): at least 100 requests, error ratio at most 1 %, p95 limits per component. Test-only fault injection (#95) shows that it rejects a bad release |
-| Switch traffic to the new slot                   | Done              | `switch-slot.sh`                                                                                                                                                   |
-| Still healthy? / Auto-rollback                   | Partly done       | `rollback.sh` moves users back. The automatic check after the switch is part of the workflow in review                                                             |
-| Release complete, previous slot kept warm        | Done              | The old slot keeps running after a switch. A lock keeps the playbook and the release scripts from changing production at once (#133)                               |
-| Start on merge to `main`                         | In review         | The release workflow (#127)                                                                                                                                        |
+| Build from `main`, tag the release               | Done, run by hand | Same build script, and the image tag is the commit SHA (#104). When a release branch is merged, the merge reuses the images built for the branch instead of building new ones (#192, #127), so production runs exactly what staging tested |
+| Deploy to the inactive slot                      | Done              | `deploy-candidate.sh`, with blue and green slots for each component (#7). The new version gets as many pods as the live one, so it's tested at the size it will run at |
+| Synthetic traffic                                | Done              | `synthetic-traffic.sh` sends test traffic from a k6 Job inside the cluster, first to the new slot and again after users are switched to it (#71) |
+| SLO gate pass? / Reject, live slot keeps serving | Done              | `slo-gate.sh` (#99) needs at least 100 requests, at most 1 % errors, a p95 under 300 ms (1 s for the password routes, #116), and healthy pods throughout. To test it we made bad versions on purpose with a test-only fault switch (#95). On VCL it rejected versions with 20 % errors, 10 s hangs, too little CPU, an extra 500 ms of latency and a missing image, and users stayed on the working version every time (#209) |
+| Switch traffic to the new slot                   | Done              | `switch-slot.sh`. A pod that kept calling the app every 0.2 s during a switch didn't see a single error (#209) |
+| Still healthy? / Auto-rollback                   | Done, run by hand; workflow in review (approved) | After the switch, `release.sh` (#127) checks the new version again with live traffic and rolls back on its own if it fails. On VCL we gave a version a fault that only started after the switch: it passed the first check, then was rolled back automatically about 110 s after users moved to it (#209) |
+| Release complete, previous slot kept warm        | Done              | The old version keeps running after a switch, so `rollback.sh` can move users back in seconds. A release holds the production lock (#133) from start to end |
+| Start on merge to `main`                         | In review (approved) | `production.yml` (#127) releases whatever changed, backend first. It can't run until the deploy runner (#225) and the settings in #123 are in place, so for now we run the same command by hand. On VCL all four healthy releases went through, and none was rejected by mistake (#209) |
+
+Beyond the figure: a release only moves forward, so `release.sh` refuses a version older than the live one, and going back is done with `rollback.sh` or a revert. When both parts change, the backend is released first and the frontend only after it, since the frontend relies on the live backend. Each release writes its result and the gate's measurements to a file and to the workflow's summary. The test account the release checks use leaves carts and sessions behind; a delayed cleanup job removes them (#206), and having every release start it is the last step left (#185).
 
 ### Observability Stack
 
 | Box in the figure                            | Status        | Notes                                                                                                                                                        |
 | -------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Prometheus: app, Traefik and cluster metrics | Done          | kube-prometheus-stack from values in the repository (#11); backend metrics with `component`, `slot` and `version` labels (#4); SLIs as recording rules       |
-| Grafana dashboards as code                   | Done          | Service overview and blue/green release dashboards (#114), with the password routes' p95 (#180). The admin password can be fixed from the environment (#179) |
-| Alertmanager, alert rules as code            | Done in `dev` | Alert rules for the SLOs, backend and MongoDB (#178), released with the next version. They aren't sent anywhere yet                                          |
-| Team channel, Discord                        | Not done      | No notification route yet                                                                                                                                    |
+| Prometheus: app, Traefik and cluster metrics | Done          | kube-prometheus-stack from values in the repository (#11). The backend has health endpoints and metrics labelled with its component, slot and version (#4), and the SLIs the gate reads are recording rules over 5 minute windows |
+| Grafana dashboards as code                   | Done          | A service overview and a blue/green release dashboard (#114), including the password routes' p95 (#180). The admin password can come from the environment (#179); on VCL it worked, and a wrong password was refused |
+| Alertmanager, alert rules as code            | Done in `dev` | Alert rules for the SLOs, the backend and MongoDB (#178), checked with promtool in CI. On VCL we caused faults on purpose and six alerts fired (latency, errors, crash loop, MongoDB down, backend not ready, scrape down), then cleared once things were fixed (#209). They aren't sent anywhere yet |
+| Team channel, Discord                        | Not done, deferred | We've put this off. Alerts already show in Alertmanager and Grafana, and each release reports its result in the workflow run. Sending them to Discord needs a team channel and a webhook secret (and is an extension/extra), so it comes after the release pipeline is finished (if time permits) |
 | Resilience scorecard                         | Not done      | Issue #62                                                                                                                                                    |
 
 ### Infrastructure Workflow
@@ -83,7 +85,7 @@ Beyond the figure: each component and the ingress controller run two replicas on
 
 1. Merge the release workflow (#127) and the release-branch workflow (#192), the monitoring and runner playbook changes (#210, #225), and run them on one reservation. The repository secrets for the registry and the Groq key, and the menu item for the release test traffic, are set once that reservation exists (#123).
 2. Merge the Depth 3 work: baselines, performance regression, staging failure experiments, the staging gate and the scorecard (#53, #59 to #62). Capacity tests (#59) and the scorecard (#62) have no pull request yet.
-3. The Discord route for the alerts.
+3. For Depth 2: have `release.sh` start the test-data cleanup (#185).
 4. Keep preview and staging reachable only from inside the cluster (#135), and keep the Groq key out of process arguments (#223, #224).
 5. Release v0.5.0 with all of the above.
 
@@ -107,17 +109,24 @@ About 21 merged pull requests.
 
 ### Sailesh Sridhar: Depth 2, observability and SLO-gated releases
 
-About 16 merged pull requests.
+16 pull requests merged and 4 more approved, 94 commits on `dev`, and reviews on 33 of the team's pull requests.
 
-- Backend metrics: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/4
-- Blue and green slots: https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/50c230e1f054c6df2ddf173f1f5a7e8b9c1d3f27
-- Blue/green release scripts: https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/63b9421cd77a1556cca296c6963dbdcd7169a521
-- Monitoring stack: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/11
-- The SLO gate: https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/6753e9ecb795a04e889f0edfd4659921efd66fff
-- Test-only fault injection: https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/d19bdcfe362e3e29e78e5c0fa909c2d42a517ef6
-- Grafana dashboards as code: https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/05c1cfb1ec27348d3820921ccb57d7582d027bf6
+Main pieces, merged:
+- Backend health endpoints and metrics: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/4
+- Monitoring stack and SLOs: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/11
+- Blue/green production slots and release scripts: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/7
+- Synthetic traffic for release checks: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/71
+- SLO gate for release candidates: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/99
+- Test-only fault injection: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/95
+- Versioned release images: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/104
+- Grafana dashboards as code: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/114
 - Alert rules: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/178
-- In review: release workflow https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/127, release-branch workflow with image scan and staging deploy https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/192
+
+Approved, merging next:
+- Release to production on merge to `main` (SLO gate, switch, automatic rollback, production lock): PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/127
+- Release-branch workflow (lint and test gates, image scan, staging deploy, smoke check): PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/192
+- Release evaluation on VCL, eleven runs with their result files: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/209
+- Cleanup of the release test account after a release: PR https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/206
 
 ### Adit Shah: Depth 3, resilience and performance validation
 
@@ -141,4 +150,5 @@ About 16 merged pull requests.
 7. **SLO windows are 5 minutes, not hours.** A release is measured with about 5.5 minutes of synthetic traffic, so the gate uses 5 minute windows with a minimum of 100 requests. The password routes have their own latency limit, because password hashing makes them slower by design (#116).
 8. **Release branches are named `release/vX.Y.Z`** and not `release-x.y.z`.
 9. **Added to the scope:** Semgrep, the dependency audit, exact version pinning and Dependabot updates.
-10. **Not attempted:** weighted canary delivery (a stretch goal), burn-rate alerts, and dependency metrics for Groq and MongoDB. Image scanning, shown in the figure, is in review (#192).
+10. **Not attempted:** weighted canary delivery (a stretch goal; releases use blue/green instead, which tests the new version on its own slot and then moves all users at once), burn-rate alerts, and dependency metrics for Groq and MongoDB.
+11. **We evaluated the releases by hand on VCL.** The plan was to measure releases going through the pipeline, but the workflows can't run until the deploy runner exists (pivot 1). So for the eleven evaluation runs we ran `release.sh` on the server ourselves, which is the same command `production.yml` runs, with production using the staging MongoDB. The results and their raw files are in `docs/evidence/depth2/` (#209).
