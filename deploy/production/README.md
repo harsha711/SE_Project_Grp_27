@@ -29,9 +29,9 @@ These aren't in this folder:
 
     scripts/release/setup-production.sh production <tag>
 
-This creates anything that's missing and leaves the rest alone, so it's safe to re-run. New slots start on `<tag>`. It refuses `dev` and `latest`, because a tag that moves between builds lets any restart change the code without a release. If a Service's previous-slot or candidate-slot annotation names a slot it is about to create, it clears that annotation first, so `rollback.sh` and `switch-slot.sh` can't move users onto `<tag>`.
+This creates anything that's missing, so it's safe to re-run. It takes the production lock first (`scripts/release/README.md`) and fails straight away while a release or a playbook run holds it. New slots start on `<tag>`. A slot that already exists keeps its image and version label, so a release stays the only way its code changes. Its replicas, pull secret, tolerations and node spread are set to the values in these files, except that a slot scaled to 0 stays at 0, so a slot taken down on purpose isn't made ready again for `switch-slot.sh`; if any of the last three differ, the slot's pods are replaced one at a time on the same image. It refuses `dev` and `latest`, because a tag that moves between builds lets any restart change the code without a release. If a Service's previous-slot or candidate-slot annotation names a slot it is about to create, it clears that annotation first, so `rollback.sh` and `switch-slot.sh` can't move users onto `<tag>`.
 
-Don't use `kubectl apply` on this folder on a live cluster. It resets the Services to blue and the slots to the versions in these files, which can move users to the wrong slot. To change a setting such as a probe on a live cluster, apply that one Deployment file only, and make sure its version label and image match what's running.
+Don't use `kubectl apply` on this folder on a live cluster. It resets the Services to blue and the slots to the versions in these files, which can move users to the wrong slot. To change any other setting, such as a probe, on a live cluster, apply that one Deployment file only, and make sure its version label and image match what's running.
 
 ## Switch traffic by hand
 

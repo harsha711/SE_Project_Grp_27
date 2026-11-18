@@ -4,7 +4,7 @@
   ansible.builtin.command:
     argv: [docker, exec, '-i', howl2go-mongo, mongo, '--quiet', '--norc']
     stdin: |
-      if (!db.getSiblingDB('admin').auth({{ hostvars[db_host].mongo_user | to_json }}, {{ hostvars[db_host].mongo_password | to_json }})) quit(3);
+      if (!db.getSiblingDB('admin').auth({{ hostvars[db_host].mongo_app_user | to_json }}, {{ hostvars[db_host].mongo_app_password | to_json }})) quit(3);
       print('COUNT=' + db.getSiblingDB('howl2go').fastfooditems.countDocuments({}));
   delegate_to: "{{ db_host }}"
   register: menu_count

@@ -89,6 +89,6 @@ The frontend's login flow is about 2% of its requests, below the 5% a p95 leaves
 
 ## Check the rules
 
-Needs `kubectl` pointing at a cluster where `install.sh` has run, because the dry run looks up the PrometheusRule type there.
+    monitoring/test-rules.sh
 
-    kubectl create --dry-run=client -f monitoring/rules/sli.rules.yaml -o jsonpath='{.spec}' | docker run -i --rm --entrypoint promtool prom/prometheus:v3.16.0 check rules
+Needs Docker. It checks the rules with promtool and runs their unit tests (see the README).
