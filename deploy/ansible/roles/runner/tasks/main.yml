@@ -134,7 +134,10 @@
         stdin: "token={{ runner_registration.json.token }}"
       no_log: true
 
-# Written after config.sh, which appends to .env. Root owns them so a job can't drop the check for the jobs after it.
+# Written after config.sh, which appends to .env. Root owns them so a job can't edit them in place, but they sit in
+# runner_dir, which the runner's user owns, so a job could still delete and replace them. Only a job that already passed
+# the check could do that, and it already holds the kubeconfig. The runner reads .env from runner_dir, so moving
+# check-job.sh alone wouldn't close this.
 - name: Set the runner's environment and job check
   ansible.builtin.copy:
     content: "{{ item.content }}"
