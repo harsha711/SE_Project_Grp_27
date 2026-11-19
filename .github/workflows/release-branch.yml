@@ -56,6 +56,9 @@ jobs:
 
     staging:
         needs: build
+        concurrency:
+            group: staging-release
+            cancel-in-progress: false
         # The repository variable STAGING_RELEASES turns deploys on once the deploy runner and the staging
         # environment are set up (app/docs/CI.md); until then the run stops after the build instead of
         # waiting for a runner. The branch check keeps the cluster's runner on release branches even if
@@ -65,8 +68,8 @@ jobs:
         runs-on: deploy
         environment: staging
         # deploy.sh waits up to 180 s each for MongoDB, the seed Job, the backend and the frontend, then the
-        # smoke check takes about a minute plus its downloads
-        timeout-minutes: 25
+        # smoke check takes about a minute plus downloads; the SLI window adds six minutes
+        timeout-minutes: 30
         steps:
             - name: Check out code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -130,6 +133,20 @@ jobs:
                   # Registers the account on a new staging database; after that it only checks the login
                   BACKEND_URL="http://$backend_ip:4000" npm run seed:smoke:api -- --confirm-staging
                   BACKEND_URL="http://$backend_ip:4000" FRONTEND_URL="http://$frontend_ip:3000" npm run smoke
+            - name: Check staging backend SLIs
+              id: staging_sli
+              env:
+                  TEST_EMAIL: ${{ secrets.SMOKE_TEST_EMAIL }}
+                  TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
+              run: python3 scripts/release/staging_sli.py
+            - name: Keep the staging check report
+              if: always()
+              continue-on-error: true
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: staging-checks-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: artifacts/release-checks/
+                  if-no-files-found: ignore
             # The report only records the result, so a failed upload (for example a full artifact storage quota)
             # shows as a warning instead of failing a staging deploy that passed its smoke check
             - name: Keep the smoke report
