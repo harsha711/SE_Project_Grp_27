@@ -165,7 +165,8 @@ jobs:
                     exit 0
                   fi
                   [ "$status" = 404 ] || { echo "::error::looking up $tag returned HTTP $status"; exit 1; }
-                  body="$(jq -n --arg tag "$tag" --arg sha "$GITHUB_SHA" \
-                    '{tag_name: $tag, target_commitish: $sha, name: $tag, generate_release_notes: true}')"
-                  url="$(auth | curl -fsS --config - -H "Accept: application/vnd.github+json" --data "$body" "$api" | jq -r .html_url)"
+                  # No jq: it may not be on every CI runner. The tag and sha are digits, dots and hex, so they need no escaping.
+                  body="$(printf '{"tag_name":"%s","target_commitish":"%s","name":"%s","generate_release_notes":true}' "$tag" "$GITHUB_SHA" "$tag")"
+                  url="$(auth | curl -fsS --config - -H "Accept: application/vnd.github+json" --data "$body" "$api" \
+                    | grep -oE '"html_url": *"[^"]*"' | head -1 | sed -E 's/.*"([^"]*)"$/\1/')"
                   echo "Published [$tag]($url)" >> "$GITHUB_STEP_SUMMARY"
