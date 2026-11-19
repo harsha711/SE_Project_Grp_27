@@ -10,6 +10,7 @@ This records what happens when a release goes through the release pipeline: whet
 - Releases ran `scripts/release/release.sh` from #127, by hand on the server, which is what `production.yml` runs. No deploy runner was registered (#123), so there are no workflow run links.
 - Candidates were the playbook's image under a new tag for each run. Faults come from the backend's test-only fault injection (#95), set on the candidate slot only: `FAULT_ERROR_RATE`, `FAULT_LATENCY_MS`, `FAULT_DELAY_START_S`.
 - Gate limits from `monitoring/slo-thresholds.conf`: error ratio under 1%, core p95 under 300 ms, password routes p95 under 1 s, at least 100 requests in the 5 minute window. The test traffic (k6, 5 requests a second for 6 minutes per check) also stops a run once more than 1% of its requests fail after the first minute.
+- The test traffic's own p95 in `traffic-backend.json` (about 295 ms in the healthy backend runs) covers every request it sends, including the logins, which hash a password with bcrypt and take about 0.45 to 0.49 s. The gate checks the core routes' p95 (about 48 ms in those runs) and the password routes' p95 separately, each against its own limit (#116), so a test traffic p95 near 300 ms isn't a near miss.
 
 Times are UTC on 2026-11-17 and 2026-11-18. Each run's result files are in [runs/](runs/), one folder per row of the table:
 
@@ -58,7 +59,7 @@ With faults on the live backend slot (10% errors, +600 ms) and steady traffic, a
 | BackendNotReady | 00:18:09 | live backend Service without ready pods for 1 min |
 | BackendTargetDown | 00:18:39 | backend scrape failing for 2 min |
 
-All of them cleared once the faults were removed and MongoDB was back. Two things this turned up are tracked separately: Prometheus can't reach node-exporter through the VCL firewall, and a backend pod that starts during a MongoDB outage crash-loops instead of waiting.
+All of them cleared once the faults were removed and MongoDB was back. Two things this turned up are tracked separately: Prometheus can't reach node-exporter through the VCL firewall (#207, fixed by #210), and a backend pod that starts during a MongoDB outage crash-loops instead of waiting.
 
 ## Screenshots
 
