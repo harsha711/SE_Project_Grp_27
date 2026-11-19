@@ -136,6 +136,7 @@ def main(env):
     try:
         child_env = {k: env[k] for k in ('PATH', 'HOME', 'TMPDIR') if k in env}
         child_env.update(RELEASE_CHECK_METRICS_FILE=str(payload),
+            K6_NO_USAGE_REPORT='true',
             K6_PROMETHEUS_RW_SERVER_URL=url + '/api/v1/write', K6_PROMETHEUS_RW_STALE_MARKERS='false')
         subprocess.run([env.get('K6_BIN', 'k6'), 'run', '--quiet', '--out', 'experimental-prometheus-rw',
             str(ROOT / 'tests/k6/publish-check.js')], env=child_env, timeout=30,
