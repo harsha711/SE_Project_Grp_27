@@ -40,7 +40,7 @@ jobs:
           echo "2cd581cf58ab7fcfca4ce8efa6dcacd0de5bf8d0a3eb9ec927e07405f4d9e2a2  $directory/pip.whl" | sha256sum -c -
           "$directory/bin/python" "$directory/pip.whl/pip" install \
             --disable-pip-version-check --retries 3 --timeout 30 \
-            ansible-core==2.19.5 PyYAML==6.0.3
+            -r deploy/ansible/requirements.txt
           echo "$directory/bin" >> "$GITHUB_PATH"
       - name: Check shell and playbook syntax
         run: |
