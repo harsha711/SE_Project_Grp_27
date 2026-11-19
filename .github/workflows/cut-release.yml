@@ -1,0 +1,35 @@
+name: Cut release
+# Starts a release by hand from the Actions tab: cuts release/vX.Y.Z from the tip of dev, opens the release issue and
+# a draft PR into main (scripts/release/cut-release.sh). The branch push then deploys staging (release-branch.yml).
+on:
+    workflow_dispatch:
+        inputs:
+            version:
+                description: "Version to release, X.Y.Z"
+                required: true
+                type: string
+concurrency:
+    group: cut-release
+    cancel-in-progress: false
+permissions:
+    contents: read
+    checks: read
+    issues: write
+jobs:
+    cut:
+        # The script runs with RELEASE_TOKEN, so only the copy on main may run, not one from any branch
+        if: github.ref == 'refs/heads/main'
+        # GitHub-hosted runners are disabled for this repo by the enterprise admin
+        runs-on: self-hosted
+        timeout-minutes: 15
+        steps:
+            - name: Check out code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Cut the release
+              env:
+                  VERSION: ${{ inputs.version }}
+                  GITHUB_TOKEN: ${{ github.token }}
+                  RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+              run: scripts/release/cut-release.sh "$VERSION"
