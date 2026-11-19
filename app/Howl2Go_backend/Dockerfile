@@ -21,7 +21,7 @@ EXPOSE 4000
 
 # Health check (slightly more lenient timing)
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "require('http').get('http://localhost:4000/api/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
+  CMD node -e "require('http').get('http://localhost:4000/api/health/live', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"
 
 # Drop root privileges
 USER node

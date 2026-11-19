@@ -1,0 +1,19 @@
+{
+  "environment": "staging",
+  "deployment": {
+    "commit": "REPLACE_WITH_FULL_40_CHARACTER_DEPLOYED_COMMIT_SHA",
+    "version": "REPLACE_WITH_DEPLOYED_VERSION_LABEL",
+    "backend_image": "REPLACE_WITH_DEPLOYED_BACKEND_IMAGE"
+  },
+  "dataset": {
+    "id": "dedicated-performance-empty-carts",
+    "revision": "REPLACE_WITH_FIXTURE_REVISION_OR_CHECKSUM",
+    "database": "howl2go-staging",
+    "users": 1,
+    "cart_items_per_user": 0
+  },
+  "resources": {
+    "cpu": "REPLACE_WITH_NODE_OR_VM_CPU_CAPACITY",
+    "memory": "REPLACE_WITH_NODE_OR_VM_MEMORY_CAPACITY"
+  }
+}
