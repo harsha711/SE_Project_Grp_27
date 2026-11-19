@@ -88,6 +88,9 @@ jobs:
         needs: [plan, build]
         if: needs.plan.outputs.components != ''
         runs-on: deploy
+        # Records each release under the repository's Deployments. The environment allows only main, and has no
+        # reviewers, so it doesn't hold the release up.
+        environment: production
         # Worst case per component: about 3 min to deploy, then the preview and live checks, each run twice after
         # an inconclusive result, at up to ~9.5 min a run (6 min traffic, 3 min for the k6 Job to start, the gate):
         # about 41 min, so about 82 min for both. A timeout cuts finish short and can leave the lock, so leave room.
@@ -132,3 +135,38 @@ jobs:
                   name: release-${{ github.run_id }}-${{ github.run_attempt }}
                   path: out/
                   if-no-files-found: ignore
+
+    publish:
+        # Publishes vX.Y.Z with generated notes once a release branch's merge has gone live, or when it changed no
+        # app code. A commit that didn't come from a release branch (a hotfix) has no X.Y.Z, so it's published by hand.
+        needs: [plan, release]
+        if: >-
+            !cancelled() && needs.plan.result == 'success' && contains(needs.plan.outputs.version, '-') &&
+            (needs.release.result == 'success' || needs.plan.outputs.components == '')
+        # Doesn't need the cluster, so the write token stays off the deploy runner
+        runs-on: self-hosted
+        timeout-minutes: 5
+        permissions:
+            contents: write
+        steps:
+            - name: Publish the GitHub release
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  VERSION: ${{ needs.plan.outputs.version }}
+              run: |
+                  tag="v${VERSION%-*}"
+                  api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases"
+                  # The token goes to curl through a config on stdin, so it never shows up in process arguments
+                  auth() { printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN"; }
+                  # A run started again by hand finds the release already there
+                  status="$(auth | curl -sS --config - -o /dev/null -w '%{http_code}' "$api/tags/$tag")"
+                  if [ "$status" = 200 ]; then
+                    echo "$tag is already published" >> "$GITHUB_STEP_SUMMARY"
+                    exit 0
+                  fi
+                  [ "$status" = 404 ] || { echo "::error::looking up $tag returned HTTP $status"; exit 1; }
+                  # No jq: it may not be on every CI runner. The tag and sha are digits, dots and hex, so they need no escaping.
+                  body="$(printf '{"tag_name":"%s","target_commitish":"%s","name":"%s","generate_release_notes":true}' "$tag" "$GITHUB_SHA" "$tag")"
+                  url="$(auth | curl -fsS --config - -H "Accept: application/vnd.github+json" --data "$body" "$api" \
+                    | grep -oE '"html_url": *"[^"]*"' | head -1 | sed -E 's/.*"([^"]*)"$/\1/')"
+                  echo "Published [$tag]($url)" >> "$GITHUB_STEP_SUMMARY"
