@@ -71,6 +71,12 @@ report hash are retained. These dedicated single-node, direct-Service results
 are manual acceptance, not an actual release-branch Actions run or production
 certification. Merging and activating the deploy runner remain operational steps.
 
+[Five-minute job-step acceptance](../../docs/evidence/staging-checks/2026-11-19-five-minute-sli.json)
+records a fresh deploy/smoke/SLI sequence: 1,500 healthy requests passed, and
+1,500 requests with delayed error injection failed both client and server checks.
+The original template and two ready replicas were restored. This is manual
+validation on a dedicated VM, with local commit-tagged images, not an Actions run.
+
 The shared `staging-release` concurrency group has one running and one pending
 job. A third queued branch can replace the older pending job; that cancelled
 branch needs a rerun before its staging result can be accepted. Preflight
