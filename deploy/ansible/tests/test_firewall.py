@@ -38,8 +38,8 @@ for line in batch.splitlines():
         state.setdefault(chain, []).insert(0, [state["next"], rule])
 json.dump(state, open(os.environ["STATE"], "w"))
 """
-POD_API = 'iifname "cni0" ip saddr 10.42.0.0/16 tcp dport { 6443, 10250 } accept comment "howl2go-pod-api"'
-PEERS = ('ip saddr { 10.40.131.29, 10.40.131.81 } meta l4proto . th dport { tcp . 10250, udp . 8472, tcp . 6443 } '
+POD_API = 'iifname "cni0" ip saddr 10.42.0.0/16 tcp dport { 6443, 9100, 10250 } accept comment "howl2go-pod-api"'
+PEERS = ('ip saddr { 10.40.131.29, 10.40.131.81 } meta l4proto . th dport { tcp . 10250, udp . 8472, tcp . 6443, tcp . 9100 } '
          'accept comment "howl2go-peers 10.40.131.29,10.40.131.81"')
 MONGO = 'ip saddr { 10.40.131.29, 10.40.131.81 } tcp dport 27017 accept comment "howl2go-mongo 10.40.131.29,10.40.131.81"'
 

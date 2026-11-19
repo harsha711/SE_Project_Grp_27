@@ -75,6 +75,7 @@
               - deploy/staging
               - deploy/production
               - deploy/namespaces.yaml
+              - monitoring
               - scripts/release
           run_once: true
           delegate_to: localhost
@@ -111,9 +112,10 @@
             production_lock_holder: "ansible-playbook {{ source_revision.stdout[:12] }} {{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}-{{ 999999 | random }}"
 
         # With K3s down nothing can be changing production, and before the first production deploy there is nothing
-        # to protect; the production play takes the lock then.
+        # to protect; the production play takes the lock then. Also checked without a db host in the inventory: the
+        # cluster may still run production, and this run still changes K3s, Traefik and monitoring under it.
         - name: Check whether the cluster is running
-          when: k3s_is_server and groups['db'] | default([]) | length > 0
+          when: k3s_is_server
           ansible.builtin.command:
             argv: [systemctl, is-active, k3s]
           register: k3s_active
@@ -154,14 +156,22 @@
           register: images
           changed_when: "'IMAGES_IMPORTED' in images.stdout"
 
+        # The key goes in on stdin: Ansible puts `environment` values in the command line it runs over SSH, where ps
+        # and -vvv show them. The prefix keeps stdin non-empty: Ansible opens no pipe for empty stdin, and read would
+        # wait on the SSH session's.
         - name: Deploy staging without logging the optional Groq key
           when: k3s_is_server
           ansible.builtin.command:
-            argv: [bash, "{{ remote_root }}/{{ source_revision.stdout }}/deploy/staging/deploy.sh"]
+            argv:
+              - bash
+              - -c
+              - 'IFS= read -r line || true; export GROQ_API_KEY="${line#key=}"; unset line; exec bash "$1"'
+              - deploy
+              - "{{ remote_root }}/{{ source_revision.stdout }}/deploy/staging/deploy.sh"
+            stdin: "key={{ lookup('ansible.builtin.env', 'GROQ_API_KEY') }}"
           environment:
             KUBECONFIG: /etc/rancher/k3s/k3s.yaml
             PATH: "/usr/local/bin:{{ ansible_env.PATH }}"
-            GROQ_API_KEY: "{{ lookup('ansible.builtin.env', 'GROQ_API_KEY') }}"
             # Each node imported this revision's tag, so a new revision rolls the pods and a rerun keeps them
             IMAGE_TAG: "{{ source_revision.stdout }}"
           register: deployment
@@ -242,11 +252,36 @@
           changed_when: false
           failed_when: menu_count.rc != 0 or menu_count.stdout | int <= 0
 
+        # Under the production lock like the rest of this block: a monitoring upgrade during a release would change
+        # what the release gate reads.
+        - name: Install the monitoring stack
+          when: k3s_is_server
+          ansible.builtin.include_role:
+            name: monitoring
+
+        # The release workflows deploy from this runner, since the CI runner can't reach the cluster's API.
+        - name: Install the deploy runner
+          when: k3s_is_server
+          ansible.builtin.include_role:
+            name: runner
+
         - name: Record the successfully deployed image revision
           ansible.builtin.copy:
             content: "{{ source_revision.stdout }}\n"
             dest: "{{ remote_root }}/deployed-revision"
             mode: '0600'
+
+        # Without a db host the production play, which would release the lock, ends at once, and with an inline
+        # inventory (-i "$VCL_HOST,") there is no server group for it to run on at all. So this play releases it.
+        - name: Release the production lock when the inventory has no database host
+          when: groups['db'] | default([]) | length == 0 and production_lock_taken.rc | default(1) == 0
+          ansible.builtin.command:
+            argv: [bash, "{{ remote_root }}/{{ source_revision.stdout }}/scripts/release/lock.sh", release, production]
+          environment:
+            KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+            PATH: "/usr/local/bin:/usr/bin:/bin"
+            LOCK_HOLDER: "{{ production_lock_holder }}"
+          changed_when: false
       rescue:
         - name: Release the production lock after a failure
           ansible.builtin.include_tasks: tasks/release-lock-after-failure.yml

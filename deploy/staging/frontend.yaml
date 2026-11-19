@@ -18,6 +18,9 @@ spec:
         app.kubernetes.io/component: frontend
         version: SET-BY-DEPLOY
     spec:
+      # Lets staging pull release images from the private registry (scripts/release/pull-secret.sh)
+      imagePullSecrets:
+        - name: ghcr-pull
       # Replace pods on a lost node after 30 s instead of the default 300 s.
       tolerations:
         - key: node.kubernetes.io/not-ready
