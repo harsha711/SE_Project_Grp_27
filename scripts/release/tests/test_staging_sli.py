@@ -76,6 +76,20 @@ class GateTests(unittest.TestCase):
         self.assertNotIn(ENV['TEST_PASSWORD'], json.dumps(self.report()))
         self.assertTrue(self.report()['client']['checks']['no_dropped_iterations'])
 
+    def test_policy_window_is_exactly_five_minutes(self):
+        seen = []
+        def load(config, env, directory):
+            seen.append(config['seconds'])
+            return self.load(config, env, directory)
+        self.assertEqual(gate.execute(ENV, read, load, query,
+            iter([1700000000, 1700000300, 1700000301]).__next__), 0)
+        self.assertEqual(seen, [300])
+        self.assertTrue(self.report()['passed'])
+
+    def test_shared_identity_accepts_a_distinct_check_name(self):
+        self.assertEqual(gate.identity(ENV, 'backend-pod-recovery')['check'], 'backend-pod-recovery')
+        with self.assertRaises(ValueError): gate.identity(ENV, 'unsafe/name')
+
     def test_bad_server_slo_fails_even_with_healthy_client(self):
         def bad(expression, at):
             result = query(expression, at)

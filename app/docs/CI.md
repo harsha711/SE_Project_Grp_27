@@ -59,10 +59,10 @@ to a `release/` branch. Each job starts only when the ones before it passed:
 | --- | --- | --- |
 | `backend`, `frontend`, `static-analysis` | the CI runner | The three workflows above, called with `workflow_call`, on the release commit |
 | `build` | the CI runner | `scripts/release/build-images.sh`: builds both images from the commit, scans them with Trivy and pushes them to GHCR, tagged with the commit's full SHA. A component whose files didn't change since the previous commit reuses that commit's image |
-| `staging` | the cluster's runner (`deploy`) | Stores the GHCR login in the `ghcr-pull` Secret, then runs `deploy/staging/deploy.sh` with `IMAGE_REGISTRY`, so staging runs the images the build pushed. Then runs smoke and a six-minute, five-request/second backend SLI check using the shared SLO policy; failed or incomplete evidence fails the job, with reports retained as artifacts |
+| `staging` | the cluster's runner (`deploy`) | Stores the GHCR login in the `ghcr-pull` Secret, then runs `deploy/staging/deploy.sh` with `IMAGE_REGISTRY`, so staging runs the images the build pushed. Then runs smoke and a five-minute, five-request/second backend SLI check using the shared SLO policy; failed or incomplete evidence fails the job, with reports retained as artifacts |
 
-The staging job has a 35-minute timeout, including deployment waits, smoke,
-tool downloads and six minutes of SLI traffic plus bounded cleanup. The SLI
+The staging job has a 30-minute timeout, including deployment waits, smoke,
+tool downloads and five minutes of SLI traffic plus bounded cleanup. The SLI
 check requires all replicas declared by the Deployment to be ready and keeps
 zero tolerance for dropped iterations. A Prometheus outage or missing/stale SLO
 series blocks the staging job. Shared-cluster contention can invalidate the

@@ -105,12 +105,12 @@ def execute(env, read=resource, load=run_load, query=None, now=time.time):
     start = now()
     try:
         config = dict(**labels, backend_url=before['backend_url'], prometheus_url=prom_url,
-                      seconds=int(limits['WINDOW_SECONDS']) + 60, limits=limits)
+                      seconds=int(limits['WINDOW_SECONDS']), limits=limits)
         status = load(config, env, output)
         report['load_exit_code'] = status
         end = now()
         report['stage'] = 'candidate_revalidation'
-        need(end - start >= limits['WINDOW_SECONDS'] + 30, 'short_traffic_window')
+        need(end - start >= limits['WINDOW_SECONDS'], 'short_traffic_window')
         need(snapshot(labels['version'], read) == before, 'candidate_changed')
         report['stage'] = 'client_measurement'
         summary = output / 'client.json'
@@ -137,7 +137,7 @@ def interrupted(_signum, _frame):
 
 
 REFUSAL_CODES = {
-    'invalid_version', 'invalid_release', 'invalid_run', 'test_account_required',
+    'invalid_check', 'invalid_version', 'invalid_release', 'invalid_run', 'test_account_required',
     'resource_too_large', 'unsupported_service', 'candidate_not_ready', 'invalid_policy',
     'short_traffic_window', 'candidate_changed', 'invalid_client_measurement',
     'client_summary_missing', 'invalid_client_summary', 'no_arguments_expected',

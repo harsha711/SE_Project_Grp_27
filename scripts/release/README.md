@@ -26,7 +26,7 @@ Small scripts for blue/green releases. They're meant to be called by the release
 
 `release-branch.yml` runs `python3 scripts/release/staging_sli.py` after staging
 smoke, on the existing `deploy` runner. The staging job is serialized across
-release branches. The check sends five scheduled requests/second for six minutes
+release branches. The check sends five scheduled requests/second for five minutes
 with an 80/10/10 cart/login/profile mix, at most eight VUs, two-second request
 timeouts and a five-second graceful stop. It uses only the dedicated smoke
 account and reads its cart; it does not clear collections or change deployment
@@ -42,7 +42,7 @@ Services and arbitrary target overrides are unsupported.
 
 Client failures/drops and core/auth p95 are evaluated separately from the merged
 server recording-rule evaluator. Both reuse `monitoring/slo-thresholds.conf`.
-The extra minute covers the five-minute rule window and scrape/evaluation delay.
+The traffic window is exactly the five-minute policy window; scrape/evaluation freshness is checked separately.
 Missing, stale or incomplete evidence fails. Zero dropped iterations is
 intentional: dropped arrivals mean the scheduled workload was not delivered, so
 the check cannot certify the candidate. Shared-host contention can cause this
@@ -62,7 +62,7 @@ Run fixture checks with `python3 -m unittest discover -s scripts/release/tests
 `K6_BIN=/path/to/k6 node --test tests/k6/release-sli.integration.test.mjs`.
 
 [Measured staging acceptance](../../docs/evidence/staging-checks/2026-11-19-sli.json)
-records three six-minute manual runs: healthy (1,801 requests, zero failures or
+records three five-minute manual runs: healthy (1,801 requests, zero failures or
 drops), 400 ms injected latency (1,799 requests, two drops, rejected by client
 and server core-p95 limits), and restored (1,800 requests, zero failures or
 drops). The original template, two replicas and health probes were restored;

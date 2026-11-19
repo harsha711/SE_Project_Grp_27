@@ -68,8 +68,8 @@ jobs:
         runs-on: deploy
         environment: staging
         # deploy.sh waits up to 180 s each for MongoDB, the seed Job, the backend and the frontend, then the
-        # smoke check takes about a minute plus downloads; the SLI window adds six minutes
-        timeout-minutes: 35
+        # smoke check takes about a minute plus downloads; the SLI window adds five minutes
+        timeout-minutes: 30
         steps:
             - name: Check out code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
