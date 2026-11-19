@@ -53,6 +53,35 @@ cleanup; foreign replacements are preserved and cleanup is reported incomplete.
 SIGKILL or VM loss still requires an operator to check the ownership annotation,
 owned HPA and replicas before starting another run.
 
+If the API is unavailable during restoration, cleanup remains unverified: replicas
+can stay at the last requested value and an owned HPA can remain. Stop other
+experiments and restore API access first. Verify the context, cluster UID,
+Deployment UID and `howl2go.dev/capacity-owner` against this study's records;
+never clean up a replacement or another operator's objects. Inspect before acting:
+
+```bash
+kubectl --context "$CONTEXT" -n staging get deployment/backend hpa -o yaml
+```
+
+If the study's HPA remains, verify its recorded UID and owner, then delete only
+that UID (substitute its verified name and UID):
+
+```bash
+printf '{"preconditions":{"uid":"%s"}}' "$VERIFIED_HPA_UID" | kubectl --context "$CONTEXT" delete --raw "/apis/autoscaling/v2/namespaces/staging/horizontalpodautoscalers/$VERIFIED_HPA_NAME" -f -
+```
+
+After the HPA is gone, reread the Deployment and restore its two replicas with
+preconditions on the verified current count and resource version:
+
+```bash
+kubectl --context "$CONTEXT" -n staging scale deployment/backend --replicas=2 --current-replicas="$VERIFIED_CURRENT_REPLICAS" --resource-version="$VERIFIED_RESOURCE_VERSION"
+kubectl --context "$CONTEXT" -n staging rollout status deployment/backend --timeout=180s
+```
+
+Recheck dataset/cluster ownership and both ready backends before clearing only
+this study's owner annotation or starting another run. Manual restoration does
+not retroactively turn the failed run's cleanup receipt into a pass.
+
 `study.json` retains protocol, per-step report hashes, CPU/memory/restart summaries,
 capacity bounds, HPA observations and cleanup outcome. Exact per-step raw reports are
 under `cases/vcl/`. Keep failed steps; never count missing evidence as healthy. No
