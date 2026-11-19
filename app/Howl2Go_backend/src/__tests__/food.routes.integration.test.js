@@ -10,7 +10,7 @@ jest.unstable_mockModule("connect-mongo", () => ({
 }));
 
 const { default: app } = await import("../app.js");
-const { llmService } = await import("../services/llm.service.js");
+const { llmService, ProviderUnavailableError } = await import("../services/llm.service.js");
 
 // A real-provider smoke test is available through npm run test:live:groq.
 let parseQuery;
@@ -25,6 +25,8 @@ beforeEach(() => {
 
 test.each([
     ["missing query", {}],
+    ["missing body", undefined],
+    ["blank query", { query: "   " }],
     ["empty query", { query: "" }],
     ["null query", { query: null }],
     ["non-string query", { query: 123 }],
@@ -61,4 +63,15 @@ test("POST /api/food/recommend returns a JSON error when the LLM fails", async (
     expect(response.body.success).toBe(false);
     expect(response.body.error).toBe("Failed to parse query");
     expect(parseQuery).toHaveBeenCalledWith("low calorie");
+});
+
+test('temporary provider failures return a safe retryable 503 on repeated calls', async () => {
+    parseQuery.mockRejectedValue(new ProviderUnavailableError(new Error('private upstream headers')));
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await request(app).post('/api/food/recommend')
+            .send({ query: 'low calorie' }).expect(503);
+        expect(response.body.success).toBe(false);
+        expect(response.body.message).toContain('temporarily unavailable');
+        expect(JSON.stringify(response.body)).not.toContain('private');
+    }
 });
