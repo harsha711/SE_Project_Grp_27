@@ -75,18 +75,24 @@ no_leak() { ! grep -qF -- "$1" "$STATE/args.log" && [ ! -s "$STATE/childenv.log"
 
 P1='CorrectHorse2026Battery'
 echo "fresh cluster, variable not set"
-new_state; unset GRAFANA_ADMIN_PASSWORD; run
+for how in unset empty; do
+  new_state
+  if [ "$how" = unset ]; then unset GRAFANA_ADMIN_PASSWORD; run; else GRAFANA_ADMIN_PASSWORD="" run; fi
+  check "$how: exit 1, no call, no Secret" '[ "$(rc)" = 1 ] && [ ! -s "$STATE/args.log" ] && [ ! -f "$STATE/secret.yaml" ] && grep -q "set GRAFANA_ADMIN_PASSWORD" "$STATE/err"'
+done
+
+echo "fresh cluster, set"
+new_state; GRAFANA_ADMIN_PASSWORD="SecondPassword42" run
 check "exit 0" '[ "$(rc)" = 0 ]'
 check "Secret created once" '[ "$(writes)" = 1 ] && grep -q "^create$" "$STATE/writes.log"'
-check "generated 48 hex characters" '[[ "$(stored)" =~ ^[0-9a-f]{48}$ ]]'
+check "stored = the value" '[ "$(stored)" = SecondPassword42 ]'
 check "admin-user is admin" 'grep -q "admin-user: YWRtaW4=" "$STATE/secret.yaml"'
 check "no Grafana restart on a first install" '[ "$(restarts)" = 0 ]'
-gen="$(stored)"
-check "generated password not in any argument" 'no_leak "$gen"'
+check "password not in any argument" 'no_leak SecondPassword42'
 
-echo "rerun, not set"
-run
-check "exit 0, no write, same password, no restart" '[ "$(rc)" = 0 ] && [ "$(writes)" = 1 ] && [ "$(stored)" = "$gen" ] && [ "$(restarts)" = 0 ]'
+echo "rerun, same value"
+GRAFANA_ADMIN_PASSWORD="SecondPassword42" run
+check "exit 0, no write, same password, no restart" '[ "$(rc)" = 0 ] && [ "$(writes)" = 1 ] && [ "$(stored)" = SecondPassword42 ] && [ "$(restarts)" = 0 ]'
 
 echo "set to a new value on the existing Secret"
 GRAFANA_ADMIN_PASSWORD="$P1" run
@@ -104,11 +110,7 @@ check "exit 0, no write, no restart" '[ "$(rc)" = 0 ] && [ "$(writes)" = 2 ] && 
 
 echo "not set after a set value"
 unset GRAFANA_ADMIN_PASSWORD; run
-check "no write, still the set value" '[ "$(writes)" = 2 ] && [ "$(stored)" = "$P1" ]'
-
-echo "fresh cluster, set"
-new_state; GRAFANA_ADMIN_PASSWORD="$P1" run
-check "created with the value, one write, no restart" '[ "$(rc)" = 0 ] && [ "$(stored)" = "$P1" ] && [ "$(writes)" = 1 ] && [ "$(restarts)" = 0 ]'
+check "exit 1, no write, still the set value" '[ "$(rc)" = 1 ] && [ "$(writes)" = 2 ] && [ "$(stored)" = "$P1" ]'
 
 echo "refused values change nothing"
 nl=$'\n'
@@ -148,8 +150,6 @@ echo "Secret deleted while Grafana runs"
 new_state; GRAFANA_ADMIN_PASSWORD="$P1" run; rm "$STATE/secret.yaml"
 GRAFANA_ADMIN_PASSWORD="SecondPassword42" run
 check "Secret created, Grafana restarted" '[ "$(rc)" = 0 ] && [ "$(stored)" = SecondPassword42 ] && [ "$(restarts)" = 1 ]'
-new_state; run; rm "$STATE/secret.yaml"; unset GRAFANA_ADMIN_PASSWORD; run
-check "same when not set: new generated Secret, Grafana restarted" '[ "$(rc)" = 0 ] && [ "$(restarts)" = 1 ]'
 
 echo "Kubernetes API errors"
 new_state; FAIL_GET=1 GRAFANA_ADMIN_PASSWORD="$P1" run
