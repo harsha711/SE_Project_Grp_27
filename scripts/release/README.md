@@ -1,5 +1,39 @@
 # Release scripts
 
+## Staging SLI check
+
+`release-branch.yml` runs `python3 scripts/release/staging_sli.py` after staging
+smoke, on the existing `deploy` runner. The staging job is serialized across
+release branches. The check sends five scheduled requests/second for six minutes
+with an 80/10/10 cart/login/profile mix, at most eight VUs, two-second request
+timeouts and a five-second graceful stop. It uses only the dedicated smoke
+account and reads its cart; it does not clear collections or change deployment
+configuration. Setup may create that account's cart through the normal API.
+
+The command requires the workflow's `GITHUB_SHA`, `GITHUB_REF_NAME`,
+`GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, `TEST_EMAIL`, `TEST_PASSWORD` and `K6_BIN`.
+It discovers the internal staging backend and Prometheus Services through
+kubectl, checks two ready candidate replicas and the exact version, then checks
+that the deployment did not change during measurement. Production, external
+Services and arbitrary target overrides are unsupported.
+
+Client failures/drops and core/auth p95 are evaluated separately from the merged
+server recording-rule evaluator. Both reuse `monitoring/slo-thresholds.conf`.
+The extra minute covers the five-minute rule window and scrape/evaluation delay.
+Missing, stale or incomplete evidence fails. Request/response bodies and account
+credentials are excluded from the retained JSON under
+`artifacts/release-checks/<run>.<attempt>/`; a preflight refusal produces no
+passing report. Repeating an existing run directory is refused.
+
+Signals/timeouts stop the owned k6 process group and leave an unsuccessful
+report. Uploads run even after failure and cannot turn that failure into success.
+This staging check does not change production release behavior or configure
+repository branch protection. Recovery experiments are separate.
+
+Run fixture checks with `python3 -m unittest discover -s scripts/release/tests
+-p 'test_*.py' -v` and real k6 contracts with
+`K6_BIN=/path/to/k6 node --test tests/k6/release-sli.integration.test.mjs`.
+
 Small scripts for blue/green releases. They're meant to be called by the release workflow, and can also be run by hand. Each one exits with 0 on success and non-zero on failure. Run them with Bash (Git Bash on Windows).
 
 | Script                | Usage                                                     | What it does                                                                   |
