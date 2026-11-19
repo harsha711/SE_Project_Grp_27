@@ -83,6 +83,8 @@ live="$(cat "$s/svc-$1")"; candidate=green; [ "$live" = blue ] || candidate=blue
 case "${STUB_DEPLOY:-ok}" in
   ok) echo "$3" > "$s/version-$1-$candidate"; echo "$2" > "$s/image-$1-$candidate"; cp "$s/replicas-$1-$live" "$s/replicas-$1-$candidate" ;;
   refused) exit 1 ;;
+  # The slot was changed, then the rollout failed
+  changes-then-fails) echo "$3" > "$s/version-$1-$candidate"; echo "$2" > "$s/image-$1-$candidate"; exit 1 ;;
 esac
 EOF
 cat > "$copy/synthetic-traffic.sh" <<'EOF'
@@ -174,6 +176,7 @@ lock_is() { expect "$name: lock" "$1" "$([ -f "$STATE/lease" ] && echo kept || e
 lease_field() { [ -f "$STATE/lease" ] && cut -f"$1" "$STATE/lease"; }
 calls() { expect "$name: $1 calls" "$2" "$(grep -c "^$1" "$STATE/calls")"; }
 logged() { expect "$name: logged '$1'" yes "$(grep -qF "$1" "$STATE/log" && echo yes || echo no)"; }
+reason_has() { expect "$name: reason '$1'" yes "$(grep -qF "$1" "$STATE/out/release-backend.json" 2>/dev/null && echo yes || echo no)"; }
 # before <first> <second>: yes when the first call starting with <first> comes before the first starting with <second>
 before() {
   awk -v a="$1" -v b="$2" 'index($0, a) == 1 && !x {x = NR} index($0, b) == 1 && !y {y = NR}
@@ -195,6 +198,18 @@ exited 1; calls deploy-candidate.sh 0; lock_is removed
 
 name=deploy-refused; release "$name" STUB_DEPLOY=refused
 exited 1; result_is rejected; users_on blue; replicas green 2; lock_is removed
+
+# The idle slot already carries the requested version (it's the rollback copy) and the deploy is refused before it
+# changes anything: the copy stays as it was. The commits aren't in the copy's history, so the order check goes ahead.
+name=deploy-refused-rollback-copy-has-the-version; VERSION=0.9.0-9999999 IMAGE=registry/howl2go-backend:latest \
+  release "$name" STUB_DEPLOY=refused
+exited 1; result_is rejected; users_on blue; replicas green 2; calls scaled 0; lock_is removed
+expect "$name: green keeps its image" registry/howl2go-backend:9999999 "$(cat "$STATE/image-backend-green")"
+reason_has "deploy-candidate.sh stopped before changing green"
+
+name=deploy-changes-the-slot-then-fails; release "$name" STUB_DEPLOY=changes-then-fails
+exited 1; result_is rejected; users_on blue; replicas green 0; replicas blue 2; lock_is removed
+reason_has "the candidate didn't become ready"
 
 name=preview-fails; release "$name" STUB_GATE_PREVIEW=1
 exited 1; result_is rejected; users_on blue; replicas green 0; replicas blue 2; calls switch-slot.sh 0; lock_is removed
