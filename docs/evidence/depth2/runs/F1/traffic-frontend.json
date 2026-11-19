@@ -1,0 +1,1 @@
+{"component":"frontend","namespace":"production","target":"http://traefik.kube-system.svc.cluster.local","requests":1697,"failed":0,"failed_ratio":0,"connection_failures":0,"dropped_iterations":0,"p95_ms":7.464394999999988,"seconds":360,"started_at":1794957916,"ended_at":1794958276,"passed":true}

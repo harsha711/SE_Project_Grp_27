@@ -12,12 +12,12 @@ This uses the staging files merged in PR #42. The playbook checks for the commit
   uv tool install --python 3.13 ansible-core --with-requirements deploy/ansible/requirements.txt
   ```
 - On VCL: a fresh Ubuntu 24.04 amd64 reservation with Python 3, SSH access and sudo. Allow at least 2 CPUs, 4 GB RAM and 20 GB free disk; more memory helps the frontend image build.
-- The controller must reach SSH on the VM, using the campus network or VPN when needed. The VM needs outbound access to Ubuntu packages, GitHub, Docker Hub and npm. Allow inbound port 80 from the machine viewing staging. The Kubernetes API and admin kubeconfig do not need to be exposed.
+- The controller must reach SSH on the VM, using the campus network or VPN when needed. The VM needs outbound access to Ubuntu packages, GitHub, Docker Hub and npm, and the server also to `get.helm.sh`, the prometheus-community chart repository and the container registries its images come from (`quay.io`, `registry.k8s.io`, `docker.io`). Allow inbound port 80 from the machine viewing staging. The Kubernetes API and admin kubeconfig do not need to be exposed.
 - Commit the source you want to deploy. `git archive HEAD` transfers only committed application, CSV and staging files, so the VM needs no GitHub credentials. Uncommitted edits and local `.env` files are not transferred.
 
 The role pins K3s to `v1.37.2+k3s1`. The release's installer verifies the downloaded binary against the release checksums. A different existing K3s version is rejected instead of upgraded. See [K3s configuration](https://docs.k3s.io/installation/configuration).
 
-VCL's native nftables rules cannot be parsed by the iptables backend used by K3s. The role selects host legacy iptables, as described in [K3s known issues](https://docs.k3s.io/known-issues), and preserves the existing VCL nftables rules. It adds four native rules: API/kubelet access on ports 6443/10250 from `cni0` pods in `10.42.0.0/16`, forwarding to/from that pod bridge, and ports 6443/tcp, 10250/tcp and 8472/udp (flannel VXLAN) from the cluster nodes' private IPs. The node list is stored in `/etc/howl2go/k3s-peers` and in the rule's comment. A startup service restores these scoped rules after reboot.
+VCL's native nftables rules cannot be parsed by the iptables backend used by K3s. The role selects host legacy iptables, as described in [K3s known issues](https://docs.k3s.io/known-issues), and preserves the existing VCL nftables rules. It adds four native rules: API, kubelet and node-exporter access on ports 6443/10250/9100 from `cni0` pods in `10.42.0.0/16`, forwarding to/from that pod bridge, and ports 6443/tcp, 10250/tcp, 9100/tcp and 8472/udp (flannel VXLAN) from the cluster nodes' private IPs. Prometheus scrapes node-exporter on each node's private address: from a pod on the same node the request comes from `cni0`, and from another node it arrives from that node's address, so 9100 is in both rules. The node list is stored in `/etc/howl2go/k3s-peers` and in the rule's comment. A startup service restores these scoped rules after reboot.
 
 The cluster nodes and the `db` host share one script, `files/firewall.sh`. Each rule is found by its comment and compared in full with the rule the run wants. If it differs, or if more than one rule carries the comment, every rule with that comment is replaced in one nftables transaction. A changed node list, a rule left by an earlier run and a rule edited by hand are all repaired by the next run. Rules with other comments are never touched.
 
@@ -44,7 +44,7 @@ read -rsp 'Staging Groq key: ' GROQ_API_KEY; echo
 export GROQ_API_KEY
 ```
 
-The deploy task hides its environment and output from Ansible logs. The existing deploy script creates the staging Secret only once. Repeated runs preserve the JWT/session secrets, Groq key, MongoDB volume and seed Job. Changing the environment later does not rotate an existing Secret.
+The deploy task hands the key to the deploy script on stdin, so it stays out of process arguments and `-vvv` output, and hides its output from Ansible logs. The existing deploy script creates the staging Secret only once. Repeated runs preserve the JWT/session secrets, Groq key, MongoDB volume and seed Job. Changing the environment later does not rotate an existing Secret.
 
 Provision and record the elapsed time and task recap:
 
@@ -110,7 +110,7 @@ Add a third reservation in a `db` group. It stays out of the cluster:
 After the cluster play, two more plays run:
 
 - **On the `db` host:** Docker runs `mongo:4.4.30`, pinned by digest in `group_vars/all.yml`, with authentication, listening only on the private IP and localhost. The root password is generated once into `/opt/howl2go-db/mongo.env` (root-only) and kept on later runs. Each run logs in with it before production is touched; if the file was lost or edited, the run stops there, because the data volume keeps the original password. The root password never leaves the `db` host and is used only by this role, so keep a copy of that file somewhere safe. The backend logs in as a second user, `howl2go_app`, whose password is generated once into `/opt/howl2go-db/app.env` and kept on later runs. That user can read and write the `howl2go` database and nothing else: it can't drop another database or create users. Each run sets its password and role again, so a change made by hand doesn't last. Any pod on a cluster node can reach port 27017, because a pod's traffic leaves with its node's address and the cluster has no NetworkPolicy; only the `production` namespace is expected to connect, and only it holds the password. One nftables rule, tagged `howl2go-mongo` with the node list, lets only the cluster nodes reach port 27017, and a startup service restores it after reboot. Only rules with that tag are replaced; an untagged rule for 27017 added by hand stays until you delete it. A nightly backup is scheduled; see below.
-- **On the server:** the production lock that the release scripts also use (`scripts/release/README.md`) is taken at the start of the run, before any host changes, once production exists in a running cluster. The run holds it through the K3s, Traefik and `db` host changes and the production play, and releases it when the production play ends, or as soon as any play fails. While a release or another playbook run holds the lock, the run fails straight away and changes nothing on any host. On a cluster's first production deploy, or with K3s stopped, it is taken at the start of the production play instead. A run started with `--limit` that leaves out the server takes no lock. Each run takes it under its own name, so this includes a second run of the same commit. A run that was killed keeps the lock until it expires; the error says how to release it sooner. Before anything changes, the run stops if an existing production slot runs a tag that moves between builds (`:dev`, `:latest` or no tag), naming them. Delete the idle ones and rerun to recreate them on this commit; for a live one, release a fixed tag to the idle slot and switch first. `backend-secrets` is created in `production` once, with the application user's database URI and generated JWT and session secrets, sent through stdin so no value appears in process arguments or logs. If the database host's address changes, or the Secret still holds the root login from an older run, only `MONGODB_URI` is updated. Each backend slot records the Secret version it was started with and restarts whenever the Secret has changed since: after this run's update, on the rerun after a run that updated it and then failed, or after a hand edit. The first run that records the version restarts both backend slots once. `scripts/release/setup-production.sh` creates any missing slots, Services and ingress, with new slots on this commit's image tag. Existing slots keep their image, so a restart re-runs the same code; production changes version only through a release. Their replicas, pull secret, tolerations and node spread are brought to the current manifests, so a production built by an older commit ends up with the same shape as a new one. The menu is seeded with the staging seed Job only while production has no menu items, running the live backend slot's image. The run then checks backend readiness through the live `backend` Service and the frontend through the catch-all ingress.
+- **On the server:** the production lock that the release scripts also use (`scripts/release/README.md`) is taken at the start of the run, before any host changes, once production exists in a running cluster. The run holds it through the K3s, Traefik and `db` host changes and the production play, and releases it when the production play ends, or as soon as any play fails. While a release or another playbook run holds the lock, the run fails straight away and changes nothing on any host. On a cluster's first production deploy, or with K3s stopped, it is taken at the start of the production play instead. A run whose inventory has no `db` host still takes it when production exists, since it still changes K3s, Traefik and monitoring, and releases it at the end of the cluster play, since the production play doesn't run then (with an inline inventory it matches no host at all). A run started with `--limit` that leaves out the server takes no lock. Each run takes it under its own name, so this includes a second run of the same commit. A run that was killed keeps the lock until it expires; the error says how to release it sooner. Before anything changes, the run stops if an existing production slot runs a tag that moves between builds (`:dev`, `:latest` or no tag), naming them. Delete the idle ones and rerun to recreate them on this commit; for a live one, release a fixed tag to the idle slot and switch first. `backend-secrets` is created in `production` once, with the application user's database URI and generated JWT and session secrets, sent through stdin so no value appears in process arguments or logs. If the database host's address changes, or the Secret still holds the root login from an older run, only `MONGODB_URI` is updated. Each backend slot records the Secret version it was started with and restarts whenever the Secret has changed since: after this run's update, on the rerun after a run that updated it and then failed, or after a hand edit. The first run that records the version restarts both backend slots once. `scripts/release/setup-production.sh` creates any missing slots, Services and ingress, with new slots on this commit's image tag. Existing slots keep their image, so a restart re-runs the same code; production changes version only through a release. Their replicas, pull secret, tolerations and node spread are brought to the current manifests, so a production built by an older commit ends up with the same shape as a new one. The menu is seeded with the staging seed Job only while production has no menu items, running the live backend slot's image. The run then checks backend readiness through the live `backend` Service and the frontend through the catch-all ingress.
 
 MongoDB uses host networking rather than a published port. Docker accepts a published port in its own forwarding rules before the INPUT chain is checked, so a port published that way is reachable from any VCL address even with a scoped INPUT rule. With host networking, the scoped rule and VCL's final reject are what decide.
 
@@ -141,6 +141,39 @@ ssh "$VCL_USER@<server-vm-ip>" "rm ~/$dump"
 ```
 
 `howl2go-mongo-restore` checks the archive is complete and restores it into a separate `howl2go_restore_check` database first, so a dump that can't be read stops there with `howl2go` left as it was. It then replaces each collection in the dump (`--drop`) and drops the check copy, so the seeded menu is replaced by the saved one with its original IDs and saved carts keep working. A collection that isn't in the dump is left as it is. To restore on the same host after a bad write, use a dump from `/var/backups/howl2go-mongo` on the `db` host directly.
+
+## Monitoring
+
+The server also gets the monitoring stack from `monitoring/` (Prometheus, Grafana and Alertmanager; see `monitoring/README.md`), at the end of the cluster play and under the same production lock, so a monitoring upgrade never lands in the middle of a release's SLO gate:
+
+- Helm `v4.3.1` is downloaded from `get.helm.sh`, checked against its SHA-256 (`roles/monitoring/defaults/main.yml`) and unpacked into `/opt/howl2go/helm-v4.3.1`. It isn't put on the `PATH`.
+- `monitoring/install.sh` runs when the committed `monitoring/` directory or the Helm version differs from the last install, recorded in `/opt/howl2go/monitoring-installed`, when the `monitoring` release isn't deployed, or when `GRAFANA_ADMIN_PASSWORD` differs from Grafana's current password. Each run of `install.sh` makes a new Helm revision, so a rerun of the same commit doesn't run it.
+- Set `GRAFANA_ADMIN_PASSWORD` on the controller, like `GROQ_API_KEY`, to give Grafana the same `admin` password on every reservation (at least 12 letters and digits; `monitoring/README.md` explains why). A changed value updates the Secret and restarts Grafana. Without it, `install.sh` generates a random password once. Neither is logged: the playbook hands the password to `install.sh` on stdin, not in a command line, and hides the task's output, so if the install fails, rerun `monitoring/install.sh` on the server to see its error.
+- The run then waits up to 3 minutes for every active Prometheus target to be up and fails otherwise, since a target that is down is data the release gate can't read.
+
+To reach Grafana from your machine, forward it over SSH (VCL only lets your machine reach port 22):
+
+```sh
+ssh -L 3001:localhost:3001 "$VCL_USER@<server-vm-ip>" 'sudo kubectl port-forward -n monitoring svc/monitoring-grafana 3001:80'
+```
+
+Then open http://localhost:3001 and log in as `admin`.
+
+## Deploy runner
+
+The server also gets a GitHub Actions runner labelled only `deploy`, which the release workflows deploy from, since the CI runner can't reach the cluster's API:
+
+- Runner `2.338.2` is downloaded from `actions/runner`'s releases, checked against its SHA-256 (`roles/runner/defaults/main.yml`) and run by the `howl2go-runner` service as the `howl2go-runner` user, with a copy of the cluster's kubeconfig in that user's home.
+- To register it, set `GITHUB_ADMIN_TOKEN` on the controller to a token that can administer this repository's runners (for a fine-grained token, "Administration: read and write" on this repository), the same way as `GROQ_API_KEY`:
+
+  ```bash
+  read -rsp 'GitHub admin token: ' GITHUB_ADMIN_TOKEN; echo
+  export GITHUB_ADMIN_TOKEN
+  ```
+
+  The playbook uses it on the controller only, to ask GitHub for a one-hour registration token, which reaches `config.sh` on stdin. Neither is logged or put in a command line. The run then waits for the runner to show online in the repository. Without the token, the run skips registration and says so; a runner that is already registered keeps running.
+- Every reservation registers under the name `howl2go-deploy`. Before registering, the run deletes any runner with that name from the repository, which disconnects a previous reservation's runner that's still running, so jobs go only to the new server. `config.sh --replace` isn't used, because it keeps the old runner's session and the old server keeps taking the jobs. Two reservations provisioned at once would take it from each other.
+- Any branch's workflow can ask for the `deploy` label, so before each job a check (`roles/runner/files/check-job.sh`) fails every job that isn't `production.yml` from `main` or `release-branch.yml` from a `release/` branch. Anyone who can push a `release/` branch can still change what `release-branch.yml` runs there.
 
 ## Repeat and record idempotency
 
@@ -553,6 +586,41 @@ The same reservations, on `a8e8a89`, which differs from this commit only in the 
 - **Run and repeat:** a run passed in 364 s, changing only the tasks for the new revision: copying the source, building and importing the images and recording the revision. The next run reported `changed=0` on all four hosts. Production, staging and preview answered 200, and every production slot had 2 ready replicas.
 - **Removing and rejoining a node:** four more runs, recorded in "a node deleted before the run". All six runs exited 0, and none left the production Lease behind.
 
+### VCL results, 2026-11-18, the monitoring stack from the playbook
+
+Four reservations: the server, two agents and a `db` host. They were built from blank by an earlier commit, which released production as `0.4.0` from GHCR; monitoring was then installed by hand with `monitoring/install.sh` and Helm 3.19.0. Every node-exporter target was down with "no route to host", on the server too.
+
+A first round, with an earlier version of this change, added the firewall rules and upgraded that release with Helm `v4.3.1`: 7 tasks changed on each agent and 13 on the server, including both rules on every node, and every target was up afterwards, node-exporter on all three nodes included. A repeat reported `changed=0`. The runs below are on this commit, which also brings the newer monitoring files from `dev`.
+
+| Run | Elapsed | Recap | Interpretation |
+|---|---|---|---|
+| This commit | 389.50 s | 8 changed on the server, 5 on each agent, 0 on the `db` host | The new revision's images and staging, and `install.sh` for the changed monitoring files. The firewall rules were already in place. Every active Prometheus target was up |
+| Repeat | 160.43 s | `changed=0` on all four | `install.sh` didn't run |
+| With `GRAFANA_ADMIN_PASSWORD` set | 194.54 s | 1 changed, "Install or upgrade the monitoring stack" | The password differed from Grafana's, so `install.sh` updated the Secret and restarted Grafana. Logging in as `admin` with it returned 200, and with a wrong one 401 |
+| Repeat with the same password | 355.75 s | `changed=0` on all four | |
+
+The password appears in none of the run logs. Production stayed on its released `0.4.0` slots through all the runs.
+
+These runs upgraded an existing release; the next section starts from blank.
+
+### VCL results, 2026-11-18, a blank cluster, the password hand-off and runs without a `db` host
+
+Four new blank reservations (server, two agents, `db` host), on this commit.
+
+| Run | Elapsed | Recap | Interpretation |
+|---|---|---|---|
+| From blank, without `GRAFANA_ADMIN_PASSWORD` | 1219.69 s | 35 changed on the server, 18 on each agent, 17 on the `db` host | The playbook's first install of the monitoring stack, with nothing to hand over on stdin. Production, staging and preview answered 200, and every active Prometheus target was up: node-exporter 3/3, kubelet 9/9, backend 6/6, Traefik 2/2, the rest 1/1 or 2/2 |
+| Repeat | 392.50 s | `changed=0` on all four | |
+| With `GRAFANA_ADMIN_PASSWORD` set, at `-vvv` | 413.65 s | 1 changed, "Install or upgrade the monitoring stack" | A loop on the server read every process's arguments every 0.2 s: 1614 samples, none with the password. It had first caught a password placed in a test command's arguments. Logging in as `admin` with the password returned 200, and with a wrong one 401 |
+| Repeat with the same password | 349.19 s | `changed=0` on all four | |
+| No `db` host, with another holder's lock | 20.44 s | Failed at "Take the production lock before changing any host", `changed=0` | The Lease stayed with its holder |
+| No `db` host, lock free | 152.89 s | `changed=0` on the three hosts | The run took the lock, and "Release the production lock when the inventory has no database host" released it |
+| Repeat with all four hosts and the password | 367.17 s | `changed=0` on all four | Every target still up |
+
+The password appears in none of the run logs, the `-vvv` one included, and no run left the production Lease behind.
+
+Not tested on VCL: a target that stays down, which should stop the run after 3 minutes.
+
 ## Dedicated experiment VMs
 
 For reproducible performance/recovery testing, use a separate single-host VCL
@@ -564,7 +632,10 @@ ansible-playbook -i "$VCL_HOST," -u "$VCL_USER" -K deploy/ansible/site.yml \
   --extra-vars '{"staging_deployment_mode":"experiment"}'
 ```
 
-The playbook binds deployment to the target cluster's actual kube-system UID.
+The playbook records the actual kube-system UID in the experiment namespace's
+ownership annotation and checks it on repeat runs. Verify the selected inventory
+host independently. For a standalone preflight, an explicitly supplied
+`EXPECTED_CLUSTER_UID` is checked rather than replaced by the discovered value.
 Experiment mode uses `mongodb://mongo:27017/howl2go-staging` for both backend and
 menu seeding, with an explicit backend environment entry for runtime guards. It
 marks namespace ownership. The default mode still uses the namespace-local

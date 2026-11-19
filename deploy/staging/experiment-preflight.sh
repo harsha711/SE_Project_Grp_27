@@ -29,7 +29,7 @@ validate_experiment_deployment() {
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   [[ "${DEDICATED_EXPERIMENT_VM:-}" == true ]] || { echo 'Dedicated experiment acknowledgement required' >&2; exit 2; }
   mode=experiment
-  EXPECTED_CLUSTER_UID="$(kubectl get namespace kube-system -o 'jsonpath={.metadata.uid}')"
+  EXPECTED_CLUSTER_UID="${EXPECTED_CLUSTER_UID:-$(kubectl get namespace kube-system -o 'jsonpath={.metadata.uid}')}"
   [[ "$EXPECTED_CLUSTER_UID" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || { echo 'Invalid cluster identity' >&2; exit 2; }
   validate_experiment_deployment
 fi

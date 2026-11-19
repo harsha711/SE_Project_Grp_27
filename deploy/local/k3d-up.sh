@@ -25,4 +25,5 @@ docker build -t "howl2go-frontend:$IMAGE_TAG" "$repo/app/Howl2Go_frontend"
 k3d image import -c "$cluster" "howl2go-backend:$IMAGE_TAG" "howl2go-frontend:$IMAGE_TAG"
 
 kubectl config use-context "k3d-$cluster"
-"$repo/deploy/staging/deploy.sh"
+# The images were just loaded into the nodes, so a registry left set in the shell must not apply
+IMAGE_REGISTRY='' "$repo/deploy/staging/deploy.sh"

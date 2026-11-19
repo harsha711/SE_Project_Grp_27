@@ -28,11 +28,19 @@ Uses whatever cluster `kubectl` points at. It creates the `staging` and `product
 
 Secret values are encoded into a manifest sent on standard input, so they do not appear in `kubectl` process arguments. Existing Secrets are left unchanged.
 
-`IMAGE_TAG` is required. It selects the image tag for the backend, frontend and seed Job, and the `version` label the backend reports. `dev` and `latest` are refused, because a tag that moves between builds lets a restart change the code and makes the label meaningless. The manifests carry a placeholder tag, so applying one without `deploy.sh` fails to pull instead of running an old build. The images must already be on the cluster's nodes; `deploy.sh` doesn't build them. Re-running with the same tag leaves the running revision in place, and a bad tag stops the script before it changes anything:
+`IMAGE_TAG` is required. It selects the image tag for the backend, frontend and seed Job, and the `version` label the backend reports. `dev` and `latest` are refused, because a tag that moves between builds lets a restart change the code and makes the label meaningless. The manifests carry a placeholder tag, so applying one without `deploy.sh` fails to pull instead of running an old build. Unless `IMAGE_REGISTRY` is set (below), the images must already be on the cluster's nodes; `deploy.sh` doesn't build them. Re-running with the same tag leaves the running revision in place, and a bad tag stops the script before it changes anything:
 
     IMAGE_TAG=0f3c9a1 deploy/staging/deploy.sh
 
 Re-running it still replaces image overrides made with `kubectl set image`, so select a revision through `IMAGE_TAG` instead. The seed Job keeps the image it was created with until it is deleted (see below).
+
+`IMAGE_REGISTRY` is optional. Set it, for example to `ghcr.io/<owner>`, to run the images `scripts/release/build-images.sh` pushed there instead of images on the nodes. It's added when the manifests are rendered, never stored in them, and is refused unless it's lowercase like an image name. GHCR packages are private, so first store a login that can read them in the `ghcr-pull` Secret, which the app and seed pods refer to. On a new cluster the namespace has to exist before the Secret:
+
+    kubectl apply -f deploy/namespaces.yaml
+    REGISTRY_USER=<user> REGISTRY_TOKEN=<token> scripts/release/pull-secret.sh staging
+    IMAGE_REGISTRY=ghcr.io/<owner> IMAGE_TAG=<full sha> deploy/staging/deploy.sh
+
+Without the Secret, images already on the nodes still run, and a private image fails to pull. The Ansible playbook runs `deploy.sh` without `IMAGE_REGISTRY` and puts staging back on the images it built on the VM, so whichever ran last decides what staging runs. `deploy/local/k3d-up.sh` ignores `IMAGE_REGISTRY`, because it loads its images into the nodes.
 
 ## What other areas can rely on
 
