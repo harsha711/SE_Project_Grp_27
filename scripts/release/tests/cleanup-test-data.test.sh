@@ -57,10 +57,14 @@ expect "default: backend's database settings" 1 "$(applied 'name: backend-secret
 expect "default: pull secret" 1 "$(applied 'name: ghcr-pull')"
 expect "default: in the namespace" 1 "$(applied 'namespace: production')"
 expect "default: removed an hour after it finishes" 1 "$(applied 'ttlSecondsAfterFinished: 3600')"
+expect "default: test user's email from the k6-test-user Secret" "name: k6-test-user|key: email" \
+  "$(grep -A4 -- '- name: RELEASE_TEST_EMAIL$' "$tmp/applied" | grep -oE 'name: k6-test-user|key: email' | paste -sd'|' -)"
+expect "default: given up after the delay plus 15 minutes" 1 "$(applied 'activeDeadlineSeconds: 1200$')"
 expect "default: pending cleanup replaced first" "delete job release-test-cleanup" "$(grep -n '' "$tmp/calls" | grep -E 'delete|apply' | head -1 | cut -d: -f2- | cut -d' ' -f1-3)"
 
 run -- production 0
 expect "delay 0: runs straight away" 1 "$(applied 'sleep 0 && exec')"
+expect "delay 0: deadline 15 minutes" 1 "$(applied 'activeDeadlineSeconds: 900$')"
 
 for args in "" "Production" "production 3601" "production -1" "production 5s" "production 1 2"; do
   # shellcheck disable=SC2086

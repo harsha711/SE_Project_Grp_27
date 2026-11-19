@@ -2,15 +2,17 @@ import mongoose from "mongoose";
 import Cart from "../models/Cart.js";
 import User from "../models/User.js";
 
-// The user the release checks log in as (scripts/release/synthetic-traffic.sh)
-export const RELEASE_TEST_EMAIL = "k6-release@example.com";
-
 /**
  * Deletes the release test user's carts that haven't changed for minAgeMs, and the session each of
  * them belongs to. Newer carts are kept, since a release that has just started may be using them.
+ * The email is the one the release checks log in as, from the k6-test-user Secret that
+ * scripts/release/synthetic-traffic.sh creates, so it's kept in one place.
  * Returns how many carts and sessions were deleted.
  */
-export const cleanupReleaseTestData = async ({ email = RELEASE_TEST_EMAIL, minAgeMs, now = new Date() }) => {
+export const cleanupReleaseTestData = async ({ email, minAgeMs, now = new Date() }) => {
+    if (typeof email !== "string" || email.trim() === "") {
+        throw new Error("the release test user's email is required");
+    }
     const deleted = { carts: 0, sessions: 0 };
     const user = await User.findOne({ email }, "_id").lean();
     if (!user) return deleted;

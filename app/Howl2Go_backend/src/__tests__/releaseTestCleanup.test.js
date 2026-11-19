@@ -3,8 +3,9 @@ import mongoose from "mongoose";
 import connectDB from "../config/database.js";
 import Cart from "../models/Cart.js";
 import User from "../models/User.js";
-import { cleanupReleaseTestData, RELEASE_TEST_EMAIL } from "../services/releaseTestCleanup.service.js";
+import { cleanupReleaseTestData } from "../services/releaseTestCleanup.service.js";
 
+const RELEASE_TEST_EMAIL = "k6-release@example.com";
 const OTHER_EMAIL = "cleanup-other-user@example.com";
 const MIN_AGE_MS = 5 * 60 * 1000;
 const now = new Date();
@@ -55,7 +56,7 @@ describe("cleanupReleaseTestData", () => {
         await cartWithSession(otherUser, "other-old", minutesAgo(60));
         await sessions.insertOne({ _id: "no-cart", expires: minutesAgo(-60), session: "{}" });
 
-        const deleted = await cleanupReleaseTestData({ minAgeMs: MIN_AGE_MS, now });
+        const deleted = await cleanupReleaseTestData({ email: RELEASE_TEST_EMAIL, minAgeMs: MIN_AGE_MS, now });
 
         expect(deleted).toEqual({ carts: 2, sessions: 2 });
         expect(await cartIds()).toEqual(["other-old", "test-recent"]);
@@ -67,8 +68,8 @@ describe("cleanupReleaseTestData", () => {
         await cartWithSession(testUser, "test-old", minutesAgo(60));
         await cartWithSession(testUser, "test-recent", minutesAgo(1));
 
-        await cleanupReleaseTestData({ minAgeMs: MIN_AGE_MS, now });
-        const second = await cleanupReleaseTestData({ minAgeMs: MIN_AGE_MS, now });
+        await cleanupReleaseTestData({ email: RELEASE_TEST_EMAIL, minAgeMs: MIN_AGE_MS, now });
+        const second = await cleanupReleaseTestData({ email: RELEASE_TEST_EMAIL, minAgeMs: MIN_AGE_MS, now });
 
         expect(second).toEqual({ carts: 0, sessions: 0 });
         expect(await cartIds()).toEqual(["test-recent"]);
@@ -79,7 +80,7 @@ describe("cleanupReleaseTestData", () => {
         await cartWithSession(otherUser, "other-old", minutesAgo(60));
         await User.deleteOne({ email: RELEASE_TEST_EMAIL });
 
-        expect(await cleanupReleaseTestData({ minAgeMs: MIN_AGE_MS, now })).toEqual({ carts: 0, sessions: 0 });
+        expect(await cleanupReleaseTestData({ email: RELEASE_TEST_EMAIL, minAgeMs: MIN_AGE_MS, now })).toEqual({ carts: 0, sessions: 0 });
         expect(await cartIds()).toEqual(["other-old"]);
         expect(await sessionIds()).toEqual(["other-old"]);
     });
@@ -88,7 +89,15 @@ describe("cleanupReleaseTestData", () => {
         await cartWithSession(testUser, "test-old", minutesAgo(60));
         await sessions.deleteOne({ _id: "test-old" });
 
-        expect(await cleanupReleaseTestData({ minAgeMs: MIN_AGE_MS, now })).toEqual({ carts: 1, sessions: 0 });
+        expect(await cleanupReleaseTestData({ email: RELEASE_TEST_EMAIL, minAgeMs: MIN_AGE_MS, now })).toEqual({ carts: 1, sessions: 0 });
         expect(await cartIds()).toEqual([]);
+    });
+
+    test.each([undefined, "", "  "])("refuses to run without the test user's email (%p) and deletes nothing", async (email) => {
+        await cartWithSession(testUser, "test-old", minutesAgo(60));
+
+        await expect(cleanupReleaseTestData({ email, minAgeMs: MIN_AGE_MS, now })).rejects.toThrow("email is required");
+        expect(await cartIds()).toEqual(["test-old"]);
+        expect(await sessionIds()).toEqual(["test-old"]);
     });
 });
