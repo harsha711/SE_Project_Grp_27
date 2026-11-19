@@ -5,11 +5,15 @@ on:
     push:
         branches: [main, dev]
         paths:
+            - "scripts/resilience/**"
+            - "tests/k6/release-sli*"
             - "scripts/release/**"
             - "monitoring/slo-thresholds.conf"
             - ".github/workflows/release-scripts.yml"
     pull_request:
         paths:
+            - "scripts/resilience/**"
+            - "tests/k6/release-sli*"
             - "scripts/release/**"
             - "monitoring/slo-thresholds.conf"
             - ".github/workflows/release-scripts.yml"
@@ -36,8 +40,9 @@ jobs:
               with:
                   node-version-file: .nvmrc
 
+            - name: Test staging check Python contracts
+              run: python3 -m unittest discover -s scripts/release/tests -p 'test_*.py' -v
+
             # A fake kubectl stands in for the cluster, so nothing here reaches one
             - name: Test the release scripts
               run: bash scripts/release/tests/run.sh
-            - name: Test the staging SLI gate without a cluster
-              run: python3 -m unittest discover -s scripts/release/tests -p 'test_*.py' -v

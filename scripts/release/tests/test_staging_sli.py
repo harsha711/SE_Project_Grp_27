@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -136,6 +137,31 @@ class GateTests(unittest.TestCase):
                 gate.execute(ENV, unsafe, lambda *_: self.fail('unexpected load'))
         self.assertFalse((self.root / 'artifacts').exists())
 
+    def test_declared_replica_count_is_respected(self):
+        for replicas in [1, 2, 3]:
+            def scaled(kind, name, namespace):
+                item = read(kind, name, namespace)
+                if kind == 'deployment':
+                    item['spec']['replicas'] = replicas
+                    for key in ['replicas', 'updatedReplicas', 'readyReplicas', 'availableReplicas']:
+                        item['status'][key] = replicas
+                return item
+            self.assertEqual(gate.snapshot(ENV['GITHUB_SHA'], scaled)['desired_replicas'], replicas)
+            def incomplete(kind, name, namespace):
+                item = scaled(kind, name, namespace)
+                if kind == 'deployment': item['status']['readyReplicas'] = replicas - 1
+                return item
+            with self.assertRaises(ValueError): gate.snapshot(ENV['GITHUB_SHA'], incomplete)
+
+    def test_preflight_prints_only_allowlisted_reason(self):
+        output = io.StringIO()
+        with patch('sys.stderr', output):
+            self.assertEqual(gate.main(dict(ENV, GITHUB_SHA='private-invalid-value')), 1)
+        self.assertIn('invalid_version', output.getvalue())
+        self.assertNotIn('private-invalid-value', output.getvalue())
+        self.assertNotIn(ENV['TEST_PASSWORD'], output.getvalue())
+        self.assertEqual(gate.refusal_code(ValueError('private server response')), 'collection_failed')
+
     def test_external_services_are_rejected(self):
         for mutate in [lambda s: s.update(clusterIP='8.8.8.8'), lambda s: s.update(type='LoadBalancer'),
                        lambda s: s.update(externalIPs=['8.8.8.8'])]:
@@ -182,7 +208,7 @@ class GateTests(unittest.TestCase):
                 return -15
             def poll(self): return None
         child = Child()
-        with patch.object(gate.subprocess, 'Popen', return_value=child), patch.object(gate.os, 'killpg') as kill:
+        with patch.object(gate.subprocess, 'Popen', return_value=child), patch.object(gate.os, 'killpg', create=True) as kill:
             with self.assertRaises(subprocess.TimeoutExpired):
                 gate.run_load({'seconds': 360}, ENV, self.root)
         kill.assert_called_once_with(child.pid, gate.signal.SIGTERM)

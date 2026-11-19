@@ -14,8 +14,10 @@ test('real k6 staging workload validates sessions, body failures and latency', {
   const password = randomBytes(16).toString('hex');
   let mode = 'healthy';
   let cartReads = 0;
+  let writeAttempts = 0;
   const server = http.createServer(async (req, res) => {
     for await (const _chunk of req) { /* drain request before reusing the connection */ }
+    if (req.url === '/remote-write') { writeAttempts += 1; res.statusCode = 503; return res.end(); }
     if (mode === 'slow' && req.url !== '/api/health') await new Promise(resolve => setTimeout(resolve, 350));
     res.setHeader('Content-Type', 'application/json');
     const send = data => res.end(JSON.stringify(data));
@@ -41,14 +43,17 @@ test('real k6 staging workload validates sessions, body failures and latency', {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
-  for (const candidate of ['healthy', 'body', 'slow']) {
+  for (const candidate of ['healthy', 'body', 'slow', 'receiver-unavailable']) {
     await t.test(candidate, async () => {
       mode = candidate;
       cartReads = 0;
       const path = join(directory, candidate + '.json');
+      const remoteWrite = candidate === 'receiver-unavailable';
       const child = spawn(process.env.K6_BIN || 'k6', ['run', '--quiet', '--no-thresholds=false',
+        ...(remoteWrite ? ['--out', 'experimental-prometheus-rw'] : []),
         '--summary-mode=compact', 'tests/k6/release-sli.js'], { env: { PATH: process.env.PATH,
         HOME: directory, K6_NO_USAGE_REPORT: 'true',
+        K6_PROMETHEUS_RW_SERVER_URL: `http://127.0.0.1:${server.address().port}/remote-write`,
         TEST_EMAIL: 'fixture@example.com', TEST_PASSWORD: password, RELEASE_SLI_SUMMARY: path,
         RELEASE_SLI_CONFIG: JSON.stringify({ backend_url: `http://127.0.0.1:${server.address().port}`,
           seconds: 4, version: 'a'.repeat(40), release: 'release/fixture', run_id: '123.1', check: 'staging-sli',
@@ -59,7 +64,11 @@ test('real k6 staging workload validates sessions, body failures and latency', {
       child.stderr.on('data', chunk => { output += chunk; });
       const [code] = await once(child, 'close');
       const report = JSON.parse(readFileSync(path));
-      assert.equal(code === 0, candidate === 'healthy', output);
+      assert.equal(code === 0, candidate === 'healthy' || remoteWrite, output);
+      if (remoteWrite) {
+        assert.ok(writeAttempts > 0, 'k6 must attempt the rejected write');
+        assert.equal(report.metrics.release_failures.values.count, 0);
+      }
       assert.ok(report.metrics.release_requests.values.count >= 20, output);
       assert.ok(report.metrics['release_requests{operation:login}'].values.count > 0);
       assert.ok(report.metrics['release_requests{operation:profile}'].values.count > 0);

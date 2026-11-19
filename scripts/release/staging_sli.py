@@ -1,48 +1,20 @@
 #!/usr/bin/env python3
 """Run light traffic against the deployed staging candidate and enforce backend SLOs."""
 from datetime import datetime, timezone
-import ipaddress
 import json
 import math
 import os
 from pathlib import Path
-import re
 import signal
 import subprocess
 import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from staging_common import identity, resource, service_url  # noqa: E402
 sys.path.insert(0, str(ROOT / 'scripts/resilience'))
 from server_sli import Prometheus, assess_window, need, policy  # noqa: E402
-
-
-def identity(env):
-    version = env.get('GITHUB_SHA', '')
-    release = env.get('GITHUB_REF_NAME', '')
-    run = env.get('GITHUB_RUN_ID', '') + '.' + env.get('GITHUB_RUN_ATTEMPT', '')
-    need(re.fullmatch('[a-f0-9]{40}', version), 'invalid_version')
-    need(re.fullmatch(r'release/[A-Za-z0-9][A-Za-z0-9._-]{0,62}', release), 'invalid_release')
-    need(re.fullmatch(r'[1-9][0-9]{0,19}\.[1-9][0-9]{0,5}', run), 'invalid_run')
-    need(env.get('TEST_EMAIL') and env.get('TEST_PASSWORD'), 'test_account_required')
-    return dict(namespace='staging', check='staging-sli', version=version, release=release, run_id=run,
-                execution='github-actions' if env.get('GITHUB_ACTIONS') == 'true' else 'manual-validation')
-
-
-def resource(kind, name, namespace):
-    result = subprocess.run(['kubectl', '--request-timeout=10s', 'get', kind, name,
-                             '-n', namespace, '-o', 'json'], capture_output=True, timeout=15, check=True)
-    need(len(result.stdout) <= 1048576, 'resource_too_large')
-    return json.loads(result.stdout)
-
-
-def service_url(service, port):
-    spec = service['spec']
-    address = ipaddress.ip_address(spec['clusterIP'])
-    need(address.is_private and not address.is_loopback and
-         spec.get('type', 'ClusterIP') == 'ClusterIP' and not spec.get('externalIPs') and
-         any(p['port'] == port for p in spec['ports']), 'unsupported_service')
-    return f'http://{f"[{address}]" if address.version == 6 else address}:{port}'
 
 
 def snapshot(version, read=resource):
@@ -51,16 +23,18 @@ def snapshot(version, read=resource):
     spec, status = deployment['spec'], deployment['status']
     selector = {'app.kubernetes.io/name': 'howl2go', 'app.kubernetes.io/component': 'backend'}
     template = spec['template']
+    desired = spec.get('replicas')
+    need(type(desired) is int and desired > 0, 'candidate_not_ready')
     need(service['metadata']['namespace'] == deployment['metadata']['namespace'] == 'staging' and
          service['spec']['selector'] == selector and
          all(template['metadata']['labels'].get(k) == v for k, v in selector.items()) and
          template['metadata']['labels'].get('version') == version and
          status.get('observedGeneration') == deployment['metadata']['generation'] and
-         spec.get('replicas') == status.get('replicas') == status.get('updatedReplicas') == status.get('readyReplicas') ==
-         status.get('availableReplicas') == 2, 'candidate_not_ready')
-    backend = service_url(service, 4000)
+         desired == status.get('replicas') == status.get('updatedReplicas') == status.get('readyReplicas') ==
+         status.get('availableReplicas') == desired, 'candidate_not_ready')
+    backend = service_url(service, 4000, 'staging')
     return {'deployment_uid': deployment['metadata']['uid'],
-            'generation': deployment['metadata']['generation'], 'template': template,
+            'generation': deployment['metadata']['generation'], 'desired_replicas': desired, 'template': template,
             'service_uid': service['metadata']['uid'], 'backend_url': backend}
 
 
@@ -121,9 +95,10 @@ def iso(at):
 
 def execute(env, read=resource, load=run_load, query=None, now=time.time):
     labels = identity(env)
+    need(env.get('TEST_EMAIL') and env.get('TEST_PASSWORD'), 'test_account_required')
     limits = policy((ROOT / 'monitoring/slo-thresholds.conf').read_text())
     before = snapshot(labels['version'], read)
-    prom_url = service_url(read('service', 'monitoring-kube-prometheus-prometheus', 'monitoring'), 9090)
+    prom_url = service_url(read('service', 'monitoring-kube-prometheus-prometheus', 'monitoring'), 9090, 'monitoring')
     output = ROOT / 'artifacts/release-checks' / labels['run_id']
     output.mkdir(parents=True, exist_ok=False)
     report = dict(schema_version=1, **labels, passed=False, reason='incomplete', stage='traffic', client=None, server=None)
@@ -132,12 +107,16 @@ def execute(env, read=resource, load=run_load, query=None, now=time.time):
         config = dict(**labels, backend_url=before['backend_url'], prometheus_url=prom_url,
                       seconds=int(limits['WINDOW_SECONDS']) + 60, limits=limits)
         status = load(config, env, output)
+        report['load_exit_code'] = status
         end = now()
         report['stage'] = 'candidate_revalidation'
         need(end - start >= limits['WINDOW_SECONDS'] + 30, 'short_traffic_window')
         need(snapshot(labels['version'], read) == before, 'candidate_changed')
         report['stage'] = 'client_measurement'
-        report['client'] = client_measurement(json.loads((output / 'client.json').read_text()), limits)
+        summary = output / 'client.json'
+        need(summary.is_file(), 'client_summary_missing')
+        need(summary.stat().st_size <= 1048576, 'invalid_client_summary')
+        report['client'] = client_measurement(json.loads(summary.read_text()), limits)
         report['stage'] = 'server_measurement'
         report['server'] = assess_window({'start': iso(start), 'end': iso(end)}, labels['version'], limits,
                                          query or Prometheus(prom_url).query)
@@ -145,8 +124,7 @@ def execute(env, read=resource, load=run_load, query=None, now=time.time):
         report['reason'] = 'passed' if report['passed'] else 'sli_failed'
         report['stage'] = 'complete'
     except Exception as error:
-        allowed = {'short_traffic_window', 'candidate_changed', 'invalid_client_measurement'}
-        report['reason'] = str(error) if isinstance(error, ValueError) and str(error) in allowed else 'collection_failed'
+        report['reason'] = refusal_code(error)
     finally:
         report.update(started_at=iso(start), ended_at=iso(now()))
         (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
@@ -158,12 +136,39 @@ def interrupted(_signum, _frame):
     raise InterruptedError('stopped')
 
 
+REFUSAL_CODES = {
+    'invalid_version', 'invalid_release', 'invalid_run', 'test_account_required',
+    'resource_too_large', 'unsupported_service', 'candidate_not_ready', 'invalid_policy',
+    'short_traffic_window', 'candidate_changed', 'invalid_client_measurement',
+    'client_summary_missing', 'invalid_client_summary', 'no_arguments_expected',
+}
+
+
+def refusal_code(error):
+    if isinstance(error, ValueError) and str(error) in REFUSAL_CODES:
+        return str(error)
+    if isinstance(error, FileExistsError):
+        return 'run_output_exists'
+    if isinstance(error, FileNotFoundError):
+        return 'required_file_or_tool_missing'
+    if isinstance(error, subprocess.TimeoutExpired):
+        return 'command_timeout'
+    if isinstance(error, InterruptedError):
+        return 'interrupted'
+    return 'collection_failed'
+
+
+def main(env, argv=()):
+    try:
+        need(not argv, 'no_arguments_expected')
+        return execute(env)
+    except Exception as error:
+        print('Staging SLI preflight failed: ' + refusal_code(error) +
+              '; no passing verdict was produced', file=sys.stderr)
+        return 1
+
+
 if __name__ == '__main__':
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
-    try:
-        need(len(sys.argv) == 1, 'no_arguments_expected')
-        raise SystemExit(execute(os.environ))
-    except Exception:
-        print('Staging SLI preflight failed; no passing verdict was produced', file=sys.stderr)
-        raise SystemExit(1)
+    raise SystemExit(main(os.environ, sys.argv[1:]))

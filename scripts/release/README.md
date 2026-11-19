@@ -1,5 +1,27 @@
 # Release scripts
 
+Small scripts for blue/green releases. They're meant to be called by the release workflow, and can also be run by hand. Each one exits with 0 on success and non-zero on failure. Run them with Bash (Git Bash on Windows).
+
+| Script                | Usage                                                     | What it does                                                                   |
+| --------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `build-images.sh`     | `build-images.sh <registry> [commit]`                     | Builds both images from a commit, scans them and pushes them, tagged with its full SHA |
+| `pull-secret.sh`      | `pull-secret.sh <namespace> [registry]`                   | Stores the registry login the slots use to pull private images                 |
+| `setup-production.sh` | `setup-production.sh <namespace> <tag>`                   | Creates the slots, Services and ingress if they don't exist yet, new slots on `<tag>` (not `dev`, `latest` or the manifests' `SET-BY-DEPLOY` placeholder), clearing any rollback or candidate record that names a new slot. Existing slots keep their image and version, and get the manifests' replicas, pull secret, tolerations and node spread; a slot scaled to 0 stays at 0 |
+| `active-slot.sh`      | `active-slot.sh <component> <namespace>`                  | Prints the live slot                                                           |
+| `deploy-candidate.sh` | `deploy-candidate.sh <component> <image> <version> <namespace>` | Updates the idle slot, waits until it's ready and points preview at it   |
+| `switch-slot.sh`      | `switch-slot.sh <component> <namespace>`                  | Moves users to the candidate slot                                              |
+| `rollback.sh`         | `rollback.sh <component> <namespace>`                     | Moves users back to the slot they were on before the last switch               |
+| `synthetic-traffic.sh` | `synthetic-traffic.sh <component> <namespace> <live\|preview> [seconds] [rate]` | Sends test traffic from a k6 Job in the cluster and saves the results |
+| `slo-gate.sh`         | `slo-gate.sh <component> <namespace> <live\|preview>`     | Checks that slot against the SLOs after test traffic, from Prometheus and the traffic's results |
+| `release.sh`          | `release.sh <component> <image> <version> <namespace>`    | Runs a whole release: candidate, test traffic and gate, switch, live check, rollback if needed |
+| `changed-components.sh` | `changed-components.sh <namespace> [commit]`            | Prints the components whose code differs from what's live                     |
+| `release-version.sh`  | `release-version.sh [commit]`                             | Prints the version label for a commit: `X.Y.Z-<short sha>` or the short sha     |
+| `cut-release.sh`      | `cut-release.sh <X.Y.Z>`                                  | Cuts `release/vX.Y.Z` from `dev` once its checks passed, and opens the release issue and draft PR (`DRY_RUN=1` prints them instead) |
+| `cleanup-test-data.sh` | `cleanup-test-data.sh <namespace> [delay-seconds]`       | Starts a Job that deletes the test user's old carts and sessions after a delay |
+| `lock.sh`             | `LOCK_HOLDER=<who> lock.sh <acquire\|release> <namespace>` | Holds the production lock across several steps, such as a whole release       |
+
+`component` is `backend` or `frontend`.
+
 ## Staging SLI check
 
 `release-branch.yml` runs `python3 scripts/release/staging_sli.py` after staging
@@ -11,16 +33,21 @@ account and reads its cart; it does not clear collections or change deployment
 configuration. Setup may create that account's cart through the normal API.
 
 The command requires the workflow's `GITHUB_SHA`, `GITHUB_REF_NAME`,
-`GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, `TEST_EMAIL`, `TEST_PASSWORD` and `K6_BIN`.
+`GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, `TEST_EMAIL` and `TEST_PASSWORD`.
+`K6_BIN` optionally selects the executable; otherwise `k6` is resolved on PATH.
 It discovers the internal staging backend and Prometheus Services through
-kubectl, checks two ready candidate replicas and the exact version, then checks
+kubectl, checks every declared candidate replica is ready and the exact version, then checks
 that the deployment did not change during measurement. Production, external
 Services and arbitrary target overrides are unsupported.
 
 Client failures/drops and core/auth p95 are evaluated separately from the merged
 server recording-rule evaluator. Both reuse `monitoring/slo-thresholds.conf`.
 The extra minute covers the five-minute rule window and scrape/evaluation delay.
-Missing, stale or incomplete evidence fails. Request/response bodies and account
+Missing, stale or incomplete evidence fails. Zero dropped iterations is
+intentional: dropped arrivals mean the scheduled workload was not delivered, so
+the check cannot certify the candidate. Shared-host contention can cause this
+without an application regression; investigate and rerun instead of relaxing
+the check. Request/response bodies and account
 credentials are excluded from the retained JSON under
 `artifacts/release-checks/<run>.<attempt>/`; a preflight refusal produces no
 passing report. Repeating an existing run directory is refused.
@@ -44,27 +71,11 @@ report hash are retained. These dedicated single-node, direct-Service results
 are manual acceptance, not an actual release-branch Actions run or production
 certification. Merging and activating the deploy runner remain operational steps.
 
-Small scripts for blue/green releases. They're meant to be called by the release workflow, and can also be run by hand. Each one exits with 0 on success and non-zero on failure. Run them with Bash (Git Bash on Windows).
-
-| Script                | Usage                                                     | What it does                                                                   |
-| --------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `build-images.sh`     | `build-images.sh <registry> [commit]`                     | Builds both images from a commit, scans them and pushes them, tagged with its full SHA |
-| `pull-secret.sh`      | `pull-secret.sh <namespace> [registry]`                   | Stores the registry login the slots use to pull private images                 |
-| `setup-production.sh` | `setup-production.sh <namespace> <tag>`                   | Creates the slots, Services and ingress if they don't exist yet, new slots on `<tag>` (not `dev`, `latest` or the manifests' `SET-BY-DEPLOY` placeholder), clearing any rollback or candidate record that names a new slot. Existing slots keep their image and version, and get the manifests' replicas, pull secret, tolerations and node spread; a slot scaled to 0 stays at 0 |
-| `active-slot.sh`      | `active-slot.sh <component> <namespace>`                  | Prints the live slot                                                           |
-| `deploy-candidate.sh` | `deploy-candidate.sh <component> <image> <version> <namespace>` | Updates the idle slot, waits until it's ready and points preview at it   |
-| `switch-slot.sh`      | `switch-slot.sh <component> <namespace>`                  | Moves users to the candidate slot                                              |
-| `rollback.sh`         | `rollback.sh <component> <namespace>`                     | Moves users back to the slot they were on before the last switch               |
-| `synthetic-traffic.sh` | `synthetic-traffic.sh <component> <namespace> <live\|preview> [seconds] [rate]` | Sends test traffic from a k6 Job in the cluster and saves the results |
-| `slo-gate.sh`         | `slo-gate.sh <component> <namespace> <live\|preview>`     | Checks that slot against the SLOs after test traffic, from Prometheus and the traffic's results |
-| `release.sh`          | `release.sh <component> <image> <version> <namespace>`    | Runs a whole release: candidate, test traffic and gate, switch, live check, rollback if needed |
-| `changed-components.sh` | `changed-components.sh <namespace> [commit]`            | Prints the components whose code differs from what's live                     |
-| `release-version.sh`  | `release-version.sh [commit]`                             | Prints the version label for a commit: `X.Y.Z-<short sha>` or the short sha     |
-| `cut-release.sh`      | `cut-release.sh <X.Y.Z>`                                  | Cuts `release/vX.Y.Z` from `dev` once its checks passed, and opens the release issue and draft PR (`DRY_RUN=1` prints them instead) |
-| `cleanup-test-data.sh` | `cleanup-test-data.sh <namespace> [delay-seconds]`       | Starts a Job that deletes the test user's old carts and sessions after a delay |
-| `lock.sh`             | `LOCK_HOLDER=<who> lock.sh <acquire\|release> <namespace>` | Holds the production lock across several steps, such as a whole release       |
-
-`component` is `backend` or `frontend`.
+The shared `staging-release` concurrency group has one running and one pending
+job. A third queued branch can replace the older pending job; that cancelled
+branch needs a rerun before its staging result can be accepted. Preflight
+failures print an allowlisted refusal code; raw runtime errors stay suppressed.
+The retained report includes k6 exit status and the failing collection stage.
 
 ## Example release
 
