@@ -6,6 +6,7 @@
 # Backend releases need FOOD_ITEM_ID (see synthetic-traffic.sh). TRAFFIC_SECONDS sets each test run (default 360).
 # A version older than the live one is refused: going back is done with rollback.sh or a revert.
 # Holds the production lock for the whole run (scripts/release/README.md, "One change at a time").
+# Cancels a pending test data cleanup when it takes the lock and starts a new one at the end (cleanup-test-data.sh).
 # Exit 0 if the version is live (or already was), 1 if it was not released.
 set -euo pipefail
 
@@ -178,6 +179,12 @@ finish() {
   fi
   if [ "$have_lock" = true ]; then
     write_summary || log "could not write $summary_file"
+    # This run cancelled any pending cleanup when it took the lock, so it starts the next one, which deletes the
+    # test user's carts and sessions after a delay. Not while the lock stays: nothing changes production then.
+    if [ "$keep_lock" != true ]; then
+      bash "$here/cleanup-test-data.sh" "$namespace" \
+        || log "could not start the test data cleanup; start it with scripts/release/cleanup-test-data.sh $namespace"
+    fi
     # In a subshell, since the lock helpers end with fail (exit) when the API refuses them. The long
     # LOCK_SECONDS is meant for that one call only.
     # shellcheck disable=SC2030,SC2031
@@ -228,6 +235,11 @@ acquire_lock "$namespace" "$LOCK_HOLDER"
 have_lock=true
 # Cleared only once the lock is held, so a refused run can't remove a running release's results
 rm -f -- "$summary_file" "$out_dir/gate-$component-preview.json" "$out_dir/gate-$component-live.json"
+# A cleanup still waiting from an earlier run is cancelled; finish starts the next one. If that fails, the release
+# goes ahead: the cleanup only deletes carts that haven't changed for 5 minutes, and every cart a running check is
+# using changes on each of its journeys.
+kubectl delete job release-test-cleanup -n "$namespace" --ignore-not-found >/dev/null \
+  || log "could not cancel a pending test data cleanup (release-test-cleanup), going ahead"
 
 live="$(active_slot "$component" "$namespace")" || stop "could not read the $component Service in $namespace"
 [ "$live" = blue ] || [ "$live" = green ] || stop "$component in $namespace doesn't point at a slot"
