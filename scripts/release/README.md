@@ -16,6 +16,7 @@ Small scripts for blue/green releases. They're meant to be called by the release
 | `release.sh`          | `release.sh <component> <image> <version> <namespace>`    | Runs a whole release: candidate, test traffic and gate, switch, live check, rollback if needed |
 | `changed-components.sh` | `changed-components.sh <namespace> [commit]`            | Prints the components whose code differs from what's live                     |
 | `release-version.sh`  | `release-version.sh [commit]`                             | Prints the version label for a commit: `X.Y.Z-<short sha>` or the short sha     |
+| `cut-release.sh`      | `cut-release.sh <X.Y.Z>`                                  | Cuts `release/vX.Y.Z` from `dev` once its checks passed, and opens the release issue and draft PR (`DRY_RUN=1` prints them instead) |
 | `cleanup-test-data.sh` | `cleanup-test-data.sh <namespace> [delay-seconds]`       | Starts a Job that deletes the test user's old carts and sessions after a delay |
 | `lock.sh`             | `LOCK_HOLDER=<who> lock.sh <acquire\|release> <namespace>` | Holds the production lock across several steps, such as a whole release       |
 

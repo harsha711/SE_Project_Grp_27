@@ -5,7 +5,7 @@ Production runs each component in two slots, blue and green (see `deploy/product
 ## From a feature to production
 
 1.  Feature branches go into `dev` through pull requests, where CI runs lint, tests and Semgrep (see [CI.md](CI.md)).
-2.  A release starts as a branch from `dev` named `release/vX.Y.Z`. Fixes found while testing it go onto that branch.
+2.  A release starts as a branch from `dev` named `release/vX.Y.Z`. Start it from the Actions tab with **Cut release** and the version: it checks that `backend-test`, `frontend-test` and `semgrep` passed on `dev`'s tip, cuts the branch there, and opens the release issue and a draft pull request into `main` that lists the included pull requests and the issues they close. Fill in what wasn't verified and check each `Closes` line before marking it ready. The branch and pull request are made with the `RELEASE_TOKEN` repository secret, a token with the `repo` and `workflow` scopes, because GitHub starts no workflows for ones made with a workflow's own token. Fixes found while testing go onto that branch.
 3.  The release branch goes into `main` through a pull request. `main` only accepts it once CI's lint and test gates (`backend-test`, `frontend-test` and `semgrep`) pass on that pull request. CI runs them again on the push to `main`, but the release doesn't wait for that run.
 4.  Merging into `main` starts `.github/workflows/production.yml`, which releases every component whose code changed (below).
 5.  Once the release has gone live (the production run below passed), `main` goes back into `dev` through a pull request and the release is published with `gh release create vX.Y.Z --target main --generate-notes`.
