@@ -88,6 +88,9 @@ jobs:
         needs: [plan, build]
         if: needs.plan.outputs.components != ''
         runs-on: deploy
+        # Records each release under the repository's Deployments. The environment allows only main, and has no
+        # reviewers, so it doesn't hold the release up.
+        environment: production
         # Worst case per component: about 3 min to deploy, then the preview and live checks, each run twice after
         # an inconclusive result, at up to ~9.5 min a run (6 min traffic, 3 min for the k6 Job to start, the gate):
         # about 41 min, so about 82 min for both. A timeout cuts finish short and can leave the lock, so leave room.
@@ -132,3 +135,4 @@ jobs:
                   name: release-${{ github.run_id }}-${{ github.run_attempt }}
                   path: out/
                   if-no-files-found: ignore
+
