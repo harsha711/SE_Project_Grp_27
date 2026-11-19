@@ -99,6 +99,7 @@ The staging release job publishes k6 measurements and explicit check verdicts
 to the staging release-check dashboard. These `k6_*` series report test outcomes;
 the gate still evaluates the existing `sli:*` backend recording rules and client
 evidence. Receiver write failures produce publication warnings/receipts without
-changing the gate verdict. The receiver accepts arbitrary series from trusted
-cluster workloads, so forged backend series can also affect those SLOs; see the
-receiver trust assumptions and pending monitoring-owner acceptance in README.md.
+changing the gate verdict. Prometheus ingress is limited to the
+monitoring namespace and exact cluster-node IPs before the receiver is enabled;
+application and preview pods cannot push series into production SLO inputs. See
+README.md for the K3s enforcement and node-membership requirements.

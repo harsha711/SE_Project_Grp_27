@@ -93,7 +93,8 @@ class PublicationTests(unittest.TestCase):
             for target in panel['targets']:
                 self.assertIn('namespace="staging"', target['expr'])
                 self.assertNotIn('or vector(0)', target['expr'])
-        self.assertIn('useValueForTime', dashboard['annotations']['list'][0])
+        self.assertFalse(dashboard.get('annotations', {}).get('list'))
+        self.assertFalse(any('Recovery' in panel['title'] for panel in dashboard['panels']))
 
     def test_readback_requires_every_current_gauge_with_matching_scope(self):
         identity = publish.labels(ENV)

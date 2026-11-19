@@ -1,7 +1,7 @@
 {
   "uid": "howl2go-staging-release-checks",
   "title": "HOWL2GO staging release checks",
-  "description": "Staging-only check results. Empty panels mean no measurement; no zero-fill is applied. Recovery and fault annotations appear only when supplied by a recovery check. Workload p95 values are per test series and are not averaged across releases. Execution labels distinguish manual validation from GitHub Actions.",
+  "description": "Staging SLI measurements and verdicts by release and run. Missing measurements remain absent; p95 values are not averaged across releases.",
   "tags": [
     "howl2go",
     "staging"
@@ -95,23 +95,6 @@
           "text": "All",
           "value": "$__all"
         }
-      }
-    ]
-  },
-  "annotations": {
-    "list": [
-      {
-        "name": "Fault injected",
-        "enable": true,
-        "datasource": {
-          "type": "prometheus",
-          "uid": "${datasource}"
-        },
-        "iconColor": "red",
-        "expr": "k6_release_check_fault_seconds{namespace=\"staging\",execution=~\"$execution\",release=~\"$release\",check=~\"$check\",run_id=~\"$run\"} * 1000",
-        "useValueForTime": true,
-        "titleFormat": "Fault injected: {{check}}",
-        "textFormat": "{{release}} / {{run_id}}"
       }
     ]
   },
@@ -340,46 +323,6 @@
       "fieldConfig": {
         "defaults": {
           "unit": "reqps",
-          "noValue": "No result",
-          "custom": {
-            "drawStyle": "line",
-            "lineInterpolation": "stepAfter",
-            "spanNulls": false
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        }
-      }
-    },
-    {
-      "id": 7,
-      "title": "Recovery time (only when measured)",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 24,
-        "w": 12,
-        "h": 8
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "k6_release_check_recovery_seconds{namespace=\"staging\",execution=~\"$execution\",release=~\"$release\",check=~\"$check\",run_id=~\"$run\"}",
-          "legendFormat": "{{execution}} {{release}} {{check}} {{run_id}} {{operation}} {{route_class}}"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
           "noValue": "No result",
           "custom": {
             "drawStyle": "line",

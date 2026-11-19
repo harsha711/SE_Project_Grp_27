@@ -1,66 +1,5 @@
 # Monitoring
 
-## Staging release-check results
-
-The internal Prometheus remote-write receiver accepts the existing k6 tool's
-low-volume release metrics. It adds no ingress or external Service. After the
-monitoring owner reviews and deploys `helm/values.yaml`, `install.sh` also installs
-`dashboards/staging-release-checks.json` through the existing dashboard sidecar.
-
-After the staging SLI integration, the release job sets
-`RELEASE_CHECK_METRICS=true` to stream workload metrics.
-The separate `scripts/release/publish_check.py` step publishes only allowlisted
-gauges from that exact run's report, using k6's built-in remote-write output,
-then queries Prometheus to verify every gauge was ingested. Labels are fixed
-`namespace=staging`, check name, release branch, candidate version and run/attempt.
-No URLs, bodies, credentials, user IDs or account emails become labels. Standard
-request tags exclude the URL and connection IP. Retention remains seven days.
-
-The receiver is unauthenticated and accepts arbitrary metric names from any
-reachable pod. A pod can forge both `k6_*` dashboard results and backend
-`http_server_request_duration_seconds_*` series that feed production SLO rules.
-Internal ClusterIP access and the absence of an external route limit exposure,
-but there is no NetworkPolicy or write authentication protecting it from pods.
-This relies on trusted workloads/operators in the class cluster and requires
-explicit monitoring-owner acceptance before enabling it on the release cluster;
-that acceptance is still pending. Untrusted workloads require an isolated or
-authenticated receiving path.
-
-Enabling the receiver restarts Prometheus once. Prefer the Ansible monitoring
-role, which holds the production lock. Apply a manual install only between
-releases with no active gate; a restart can leave gaps that make a gate fail.
-
-The dashboard distinguishes failed verdicts (`0`), passes (`1`), incomplete
-evidence (`release_check_complete=0`) and absent results (No result). It does not
-zero-fill missing data or average p95 values across releases. Finished runs'
-series naturally stop after Prometheus's lookback; select their time range to
-inspect their history. Recovery and fault markers remain empty unless a check
-actually supplies them. The release workflow currently produces neither
-`fault_at` nor `recovery_seconds` and injects no faults. These are placeholders
-for a recovery producer; the recorded annotation came from the separate manual
-validation controller, not the release workflow.
-
-Publication failure emits a workflow warning and a retained unsuccessful
-`publication.json` receipt. It never rewrites the gate report or makes a failed
-gate succeed. A failed preflight with no report can publish an explicit incomplete
-result; a missing report from a supposedly successful gate is refused.
-
-This integration expects the staging SLI step (`id: staging_sli`) to be present.
-The publication step follows that producer and uses the
-existing `deploy` runner and requires no second runner, SSH controller, Pushgateway
-or additional application dependency. Validate deployed receiver ingestion and
-Grafana installation separately from the fixture tests.
-
-[Measured ingestion and dashboard acceptance](../docs/evidence/staging-checks/2026-11-19-metrics.json)
-retains successful publication/readback for healthy, degraded and restored
-staging runs. Queries through Grafana's actual Prometheus data source returned
-the three verdicts (1, 0, 1), all three workload operations, p95 series and the
-real injection-time annotation. No recovery time was invented for the SLI check.
-The dashboard model and data-source queries were checked; browser rendering was
-not checked. These are manual test-VM results. A release-branch Actions execution
-still requires the merged workflow and owner activation of the deploy runner;
-the monitoring owner must deploy the receiving change on the release cluster.
-
 Prometheus, Grafana and Alertmanager, installed from the kube-prometheus-stack Helm chart.
 
 - Prometheus collects and stores metrics. It keeps 7 days of data, up to 4 GB, on a 5 GB volume.
@@ -68,6 +7,28 @@ Prometheus, Grafana and Alertmanager, installed from the kube-prometheus-stack H
 - Alertmanager receives alerts from Prometheus and routes them.
 
 The settings are in `helm/values.yaml`. The chart version is pinned in `install.sh`.
+
+## Staging release-check results
+
+The release job streams k6 measurements and publishes the staging SLI verdict,
+request count, error ratio and p95. The publisher queries Prometheus to verify
+those values arrived. A publication failure leaves a warning and receipt; it
+cannot change a failed gate into a pass. Results carry the release, version,
+check, run and execution labels. Credentials and request bodies are excluded.
+
+The installer applies `prometheus-trusted-ingress` before enabling the internal
+remote-write receiver. It permits TCP 9090 from the monitoring namespace and
+exact cluster-node InternalIP addresses. Application and preview pods are not
+allowed to read or write Prometheus. K3s network-policy enforcement must be
+active. The Ansible role reconciles the allowlist on every run; after a manual
+node change, rerun the installer to remove departed addresses. This trusts the
+monitoring namespace and cluster nodes, not arbitrary application pods.
+
+The dashboard shows SLI measurements, completeness and verdict history. Missing
+results stay absent. It has no fault annotations or recovery panels because the
+current release check does not produce them. Enabling the receiver restarts
+Prometheus; use the Ansible production lock or install between releases with no
+active gate. The receiving configuration still needs monitoring-owner review.
 
 ## Install or upgrade
 
