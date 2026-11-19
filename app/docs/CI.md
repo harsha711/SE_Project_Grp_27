@@ -21,7 +21,8 @@ branch workflow's build or staging deploy, and they test the PR's merge with
 PR's checks for release branches with an `if:` doesn't work either: GitHub counts
 a job skipped that way as passed, so `main`'s required checks would pass without
 running. The second run costs about three minutes of runner time per release
-push. `production.yml` runs only after the merge into `main`
+push (backend-test 1.5 min, frontend-test 1.5 min and semgrep 10 s on #234's
+release branch). `production.yml` runs only after the merge into `main`
 (see [RELEASE.md](RELEASE.md)). There are no path filters, so documentation-only PRs
 also report checks.
 
