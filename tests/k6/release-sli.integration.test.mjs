@@ -48,6 +48,7 @@ test('real k6 staging workload validates sessions, body failures and latency', {
       const path = join(directory, candidate + '.json');
       const child = spawn(process.env.K6_BIN || 'k6', ['run', '--quiet', '--no-thresholds=false',
         '--summary-mode=compact', 'tests/k6/release-sli.js'], { env: { PATH: process.env.PATH,
+        HOME: directory, K6_NO_USAGE_REPORT: 'true',
         TEST_EMAIL: 'fixture@example.com', TEST_PASSWORD: password, RELEASE_SLI_SUMMARY: path,
         RELEASE_SLI_CONFIG: JSON.stringify({ backend_url: `http://127.0.0.1:${server.address().port}`,
           seconds: 4, version: 'a'.repeat(40), release: 'release/fixture', run_id: '123.1', check: 'staging-sli',

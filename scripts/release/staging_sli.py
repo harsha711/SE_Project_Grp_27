@@ -94,7 +94,7 @@ def run_load(config, env, directory):
     child_env = {k: env[k] for k in ('PATH', 'HOME', 'TMPDIR') if k in env}
     child_env.update(TEST_EMAIL=env['TEST_EMAIL'], TEST_PASSWORD=env['TEST_PASSWORD'],
                      RELEASE_SLI_CONFIG=json.dumps(config), RELEASE_SLI_SUMMARY=str(directory / 'client.json'),
-                     NO_PROXY='*')
+                     NO_PROXY='*', K6_NO_USAGE_REPORT='true')
     command = [env.get('K6_BIN', 'k6'), 'run', '--quiet', '--no-thresholds=false', '--summary-mode=compact']
     if env.get('RELEASE_CHECK_METRICS') == 'true':
         child_env.update(K6_PROMETHEUS_RW_SERVER_URL=config['prometheus_url'] + '/api/v1/write',
