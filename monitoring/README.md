@@ -1,5 +1,38 @@
 # Monitoring
 
+## Staging release-check results
+
+The internal Prometheus remote-write receiver accepts the existing k6 tool's
+low-volume release metrics. It adds no ingress or external Service. After the
+monitoring owner reviews and deploys `helm/values.yaml`, `install.sh` also installs
+`dashboards/staging-release-checks.json` through the existing dashboard sidecar.
+
+The SLI workflow enables `RELEASE_CHECK_METRICS=true` to stream workload metrics.
+The separate `scripts/release/publish_check.py` step publishes only allowlisted
+gauges from that exact run's report, using k6's built-in remote-write output,
+then queries Prometheus to verify every gauge was ingested. Labels are fixed
+`namespace=staging`, check name, release branch, candidate version and run/attempt.
+No URLs, bodies, credentials, user IDs or account emails become labels. Standard
+request tags exclude the URL and connection IP. Retention remains seven days.
+
+The dashboard distinguishes failed verdicts (`0`), passes (`1`), incomplete
+evidence (`release_check_complete=0`) and absent results (No result). It does not
+zero-fill missing data or average p95 values across releases. Finished runs'
+series naturally stop after Prometheus's lookback; select their time range to
+inspect their history. Recovery and fault markers remain empty unless a check
+actually supplies them; this change does not inject faults.
+
+Publication failure emits a workflow warning and a retained unsuccessful
+`publication.json` receipt. It never rewrites the gate report or makes a failed
+gate succeed. A failed preflight with no report can publish an explicit incomplete
+result; a missing report from a supposedly successful gate is refused.
+
+This integration expects the staging SLI step (`id: staging_sli`) to be present.
+Before that implementation merges, the publication step is skipped. It uses the
+existing `deploy` runner and requires no second runner, SSH controller, Pushgateway
+or additional application dependency. Validate deployed receiver ingestion and
+Grafana installation separately from the fixture tests.
+
 Prometheus, Grafana and Alertmanager, installed from the kube-prometheus-stack Helm chart.
 
 - Prometheus collects and stores metrics. It keeps 7 days of data, up to 4 GB, on a 5 GB volume.
