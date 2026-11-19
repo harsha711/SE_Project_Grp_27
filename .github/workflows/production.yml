@@ -136,3 +136,36 @@ jobs:
                   path: out/
                   if-no-files-found: ignore
 
+    publish:
+        # Publishes vX.Y.Z with generated notes once a release branch's merge has gone live, or when it changed no
+        # app code. A commit that didn't come from a release branch (a hotfix) has no X.Y.Z, so it's published by hand.
+        needs: [plan, release]
+        if: >-
+            !cancelled() && needs.plan.result == 'success' && contains(needs.plan.outputs.version, '-') &&
+            (needs.release.result == 'success' || needs.plan.outputs.components == '')
+        # Doesn't need the cluster, so the write token stays off the deploy runner
+        runs-on: self-hosted
+        timeout-minutes: 5
+        permissions:
+            contents: write
+        steps:
+            - name: Publish the GitHub release
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  VERSION: ${{ needs.plan.outputs.version }}
+              run: |
+                  tag="v${VERSION%-*}"
+                  api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases"
+                  # The token goes to curl through a config on stdin, so it never shows up in process arguments
+                  auth() { printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN"; }
+                  # A run started again by hand finds the release already there
+                  status="$(auth | curl -sS --config - -o /dev/null -w '%{http_code}' "$api/tags/$tag")"
+                  if [ "$status" = 200 ]; then
+                    echo "$tag is already published" >> "$GITHUB_STEP_SUMMARY"
+                    exit 0
+                  fi
+                  [ "$status" = 404 ] || { echo "::error::looking up $tag returned HTTP $status"; exit 1; }
+                  body="$(jq -n --arg tag "$tag" --arg sha "$GITHUB_SHA" \
+                    '{tag_name: $tag, target_commitish: $sha, name: $tag, generate_release_notes: true}')"
+                  url="$(auth | curl -fsS --config - -H "Accept: application/vnd.github+json" --data "$body" "$api" | jq -r .html_url)"
+                  echo "Published [$tag]($url)" >> "$GITHUB_STEP_SUMMARY"
