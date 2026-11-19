@@ -14,7 +14,14 @@ its base branch, so a PR based on another feature branch also gets checks.
 Pushing a feature branch alone does not run CI; open a PR. A push to a
 `release/` branch runs the same checks through the release branch workflow
 (below), so a release branch with an open PR is checked twice, once from the PR
-and once from the push. `production.yml` runs only after the merge into `main`
+and once from the push. Both runs are needed. A job can only wait for jobs in the
+same workflow run (`needs:`), so the PR's checks can't hold back the release
+branch workflow's build or staging deploy, and they test the PR's merge with
+`main` rather than the release commit that is built and deployed. Skipping the
+PR's checks for release branches with an `if:` doesn't work either: GitHub counts
+a job skipped that way as passed, so `main`'s required checks would pass without
+running. The second run costs about three minutes of runner time per release
+push. `production.yml` runs only after the merge into `main`
 (see [RELEASE.md](RELEASE.md)). There are no path filters, so documentation-only PRs
 also report checks.
 
