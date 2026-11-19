@@ -10,6 +10,8 @@
     source_root: "{{ playbook_dir }}/../.."
     remote_root: /opt/howl2go
     staging_deployment_mode: standard
+    # Optional independent pin for an existing dedicated cluster; blank VMs have no UID yet.
+    expected_cluster_uid: ""
     # An inline single-host inventory has no groups; that host is the server.
     k3s_server_host: "{{ groups['server'][0] if 'server' in groups else groups['all'][0] }}"
     k3s_is_server: "{{ inventory_hostname == k3s_server_host }}"
@@ -31,6 +33,7 @@
           - ansible_architecture == 'x86_64'
           - not ansible_check_mode
           - staging_deployment_mode in ['standard', 'experiment']
+          - expected_cluster_uid == '' or expected_cluster_uid is match('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
           - staging_deployment_mode != 'experiment' or (groups['all'] | length == 1 and groups['db'] | default([]) | length == 0)
         fail_msg: Use dedicated Ubuntu 24.04 amd64 VCL VMs, with exactly one in the server group when there are several and at most one separate db host. Check mode is unsupported.
 
@@ -48,6 +51,7 @@
         KUBECONFIG: /etc/rancher/k3s/k3s.yaml
         PATH: "/usr/local/bin:/usr/bin:/bin"
         DEDICATED_EXPERIMENT_VM: 'true'
+        EXPECTED_CLUSTER_UID: "{{ expected_cluster_uid }}"
       changed_when: false
 
     - name: Read the committed source revision on the controller
@@ -175,7 +179,7 @@
           register: images
           changed_when: "'IMAGES_IMPORTED' in images.stdout"
 
-        - name: Bind an explicitly dedicated experiment VM to its cluster identity
+        - name: Read the experiment cluster UID for namespace ownership
           when: k3s_is_server and staging_deployment_mode == 'experiment'
           ansible.builtin.command:
             argv: [/usr/local/bin/k3s, kubectl, get, namespace, kube-system, '-o', 'jsonpath={.metadata.uid}']
@@ -202,7 +206,7 @@
             IMAGE_TAG: "{{ source_revision.stdout }}"
             STAGING_DEPLOYMENT_MODE: "{{ staging_deployment_mode }}"
             DEDICATED_EXPERIMENT_VM: "{{ 'true' if staging_deployment_mode == 'experiment' else 'false' }}"
-            EXPECTED_CLUSTER_UID: "{{ experiment_cluster.stdout | default('') }}"
+            EXPECTED_CLUSTER_UID: "{{ expected_cluster_uid if expected_cluster_uid else (experiment_cluster.stdout | default('')) }}"
           register: deployment
           changed_when: "deployment.stdout is search('(?m) (created|configured)$')"
           no_log: true

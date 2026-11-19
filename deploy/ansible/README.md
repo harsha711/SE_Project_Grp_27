@@ -633,9 +633,15 @@ ansible-playbook -i "$VCL_HOST," -u "$VCL_USER" -K deploy/ansible/site.yml \
 ```
 
 The playbook records the actual kube-system UID in the experiment namespace's
-ownership annotation and checks it on repeat runs. Verify the selected inventory
-host independently. For a standalone preflight, an explicitly supplied
-`EXPECTED_CLUSTER_UID` is checked rather than replaced by the discovered value.
+ownership annotation and checks it on repeat runs. First provisioning discovers
+that UID after K3s starts; it is an ownership record, not an independent identity
+pin. Verify the selected inventory host independently. For an existing cluster,
+copy its independently verified kube-system UID into the optional extra var
+`expected_cluster_uid`. Ansible passes that value unchanged to both its early
+preflight and deployment, so a wrong pin fails instead of being replaced by a
+freshly discovered value. For a standalone preflight, the corresponding explicit
+input is `EXPECTED_CLUSTER_UID`. Fixed refusal messages remain visible; only the
+separate Groq-secret deployment task suppresses output.
 Experiment mode uses `mongodb://mongo:27017/howl2go-staging` for both backend and
 menu seeding, with an explicit backend environment entry for runtime guards. It
 marks namespace ownership. The default mode still uses the namespace-local
