@@ -13,14 +13,15 @@ function fakeK6(f, mode = 'valid') {
   const values = measurementFixture();
   writeFileSync(path, `#!${process.execPath}\n
 import { writeFileSync, readFileSync } from 'node:fs';
-if (process.argv[2] === 'version') { console.log(process.env.FAKE_K6_VERSION || 'k6 v2.3.0'); process.exit(0); }
-if (process.env.FAKE_WORKLOAD_STARTED) writeFileSync(process.env.FAKE_WORKLOAD_STARTED, 'started');
+if (process.argv[2] === 'version') { console.log(${JSON.stringify(f.env.FAKE_K6_VERSION || 'k6 v2.3.0')}); process.exit(0); }
+if (${JSON.stringify(f.env.FAKE_WORKLOAD_STARTED || '')}) writeFileSync(${JSON.stringify(f.env.FAKE_WORKLOAD_STARTED || '')}, 'started');
+if (process.env.RUNNER_SENTINEL_SECRET || process.env.K6_HTTP_DEBUG) throw new Error('Runner environment leaked');
 if (process.env.K6_SUMMARY_MODE === 'legacy') throw new Error('Legacy summary mode is unsupported');
 const config = JSON.parse(process.env.PERF_K6_CONFIG);
 const path = process.env.PERF_SUMMARY_PATH;
 const value = ${JSON.stringify(values)};
 if (${JSON.stringify(mode)} === 'wait') {
-  writeFileSync(process.env.FAKE_STARTED_PATH, 'started');
+  writeFileSync(${JSON.stringify(join(f.directory, 'started'))}, 'started');
   await new Promise(resolve => setTimeout(resolve, 60000));
 }
 if (${JSON.stringify(mode)} === 'missing') process.exit(0);
@@ -56,7 +57,7 @@ test('plan validates input without executing tools, sending requests, or creatin
 });
 
 test('valid local contract run writes three separate measurements and a validation-only report', t => {
-  const f = fixture(t);
+  const f = fixture(t, { RUNNER_SENTINEL_SECRET: 'fixture-private', K6_HTTP_DEBUG: 'full' });
   f.env.K6_BIN = fakeK6(f);
   const result = invoke(f);
   assert.equal(result.status, 0, result.stderr);

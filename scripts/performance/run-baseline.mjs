@@ -5,6 +5,7 @@ import { cpus, totalmem, platform, arch } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import { k6Environment } from './lib/k6-environment.mjs';
 import { readBaselineConfig, publicConfig } from './lib/baseline-config.mjs';
 import { assessRun, buildReport, markdownReport, validMeasurement } from './lib/baseline-report.mjs';
 import { createSampler, queryTelemetry, snapshot, snapshotHealthy, summarizeTelemetry, verifyBackendDatabase } from './lib/telemetry.mjs';
@@ -15,6 +16,7 @@ const workloadFiles = [
   'tests/k6/baselines/profiles.json', 'tests/k6/baselines/config.mjs', 'tests/k6/baselines/workload.js',
   'scripts/performance/run-baseline.mjs', 'scripts/performance/lib/baseline-config.mjs',
   'scripts/performance/lib/baseline-report.mjs', 'scripts/performance/lib/telemetry.mjs',
+  'scripts/performance/lib/k6-environment.mjs',
 ];
 const digest = value => createHash('sha256').update(value).digest('hex');
 const writeJson = (path, data) => writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
@@ -59,7 +61,7 @@ function runK6(config, phase, seconds, summaryPath, env, control) {
       '--address=127.0.0.1:0',
       join(root, 'tests/k6/baselines/workload.js')], {
       cwd: root, stdio: ['ignore', 'inherit', 'inherit'],
-      env: { ...env, K6_SUMMARY_MODE: 'compact', K6_NEW_MACHINE_READABLE_SUMMARY: 'false', PERF_K6_CONFIG: JSON.stringify(k6Config),
+      env: { ...k6Environment(env), K6_SUMMARY_MODE: 'compact', K6_NEW_MACHINE_READABLE_SUMMARY: 'false', PERF_K6_CONFIG: JSON.stringify(k6Config),
         PERF_USERS_FILE: config.usersFile, PERF_SUMMARY_PATH: summaryPath },
     });
     control.child = child;
@@ -85,7 +87,7 @@ export async function main(env = process.env, args = process.argv.slice(2)) {
       return 0;
     }
     if (existsSync(config.output)) throw new Error('Run output already exists; choose a fresh PERF_RUN_ID');
-    const version = spawnSync(env.K6_BIN || 'k6', ['version'], { encoding: 'utf8', timeout: 10000 });
+    const version = spawnSync(env.K6_BIN || 'k6', ['version'], { env: k6Environment(env), encoding: 'utf8', timeout: 10000 });
     if (version.status !== 0) throw new Error('k6 is unavailable; install k6 or set K6_BIN');
     // Never save arbitrary executable stdout in the report.
     config.k6Version = validateK6Version(version.stdout);
