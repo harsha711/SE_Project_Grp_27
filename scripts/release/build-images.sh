@@ -53,7 +53,9 @@ registry_digest() {
   fi
 }
 
-trivy_image="aquasec/trivy:0.76.2"
+# Pinned by digest as well as version, so a re-pushed tag can't change the scanner without a commit.
+# The digest is the multi-arch index from `docker buildx imagetools inspect aquasec/trivy:0.76.2`.
+trivy_image="aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb"
 
 # Trivy reads a saved copy of the image, so its container gets no access to Docker itself. The
 # vulnerability database stays in the trivy-cache volume between runs.
