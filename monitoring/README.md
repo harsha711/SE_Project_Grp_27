@@ -33,6 +33,16 @@ existing `deploy` runner and requires no second runner, SSH controller, Pushgate
 or additional application dependency. Validate deployed receiver ingestion and
 Grafana installation separately from the fixture tests.
 
+[Measured ingestion and dashboard acceptance](../docs/evidence/staging-checks/2026-11-19-metrics.json)
+retains successful publication/readback for healthy, degraded and restored
+staging runs. Queries through Grafana's actual Prometheus data source returned
+the three verdicts (1, 0, 1), all three workload operations, p95 series and the
+real injection-time annotation. No recovery time was invented for the SLI check.
+The dashboard model and data-source queries were checked; browser rendering was
+not checked. These are manual test-VM results. A release-branch Actions execution
+still requires the merged workflow and owner activation of the deploy runner;
+the monitoring owner must deploy the receiving change on the release cluster.
+
 Prometheus, Grafana and Alertmanager, installed from the kube-prometheus-stack Helm chart.
 
 - Prometheus collects and stores metrics. It keeps 7 days of data, up to 4 GB, on a 5 GB volume.
