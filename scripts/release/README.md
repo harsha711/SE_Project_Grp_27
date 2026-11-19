@@ -34,6 +34,16 @@ Run fixture checks with `python3 -m unittest discover -s scripts/release/tests
 -p 'test_*.py' -v` and real k6 contracts with
 `K6_BIN=/path/to/k6 node --test tests/k6/release-sli.integration.test.mjs`.
 
+[Measured staging acceptance](../../docs/evidence/staging-checks/2026-11-19-sli.json)
+records three six-minute manual runs: healthy (1,801 requests, zero failures or
+drops), 400 ms injected latency (1,799 requests, two drops, rejected by client
+and server core-p95 limits), and restored (1,800 requests, zero failures or
+drops). The original template, two replicas and health probes were restored;
+owned load and restore timers stopped. The source hashes and original failed
+report hash are retained. These dedicated single-node, direct-Service results
+are manual acceptance, not an actual release-branch Actions run or production
+certification. Merging and activating the deploy runner remain operational steps.
+
 Small scripts for blue/green releases. They're meant to be called by the release workflow, and can also be run by hand. Each one exits with 0 on success and non-zero on failure. Run them with Bash (Git Bash on Windows).
 
 | Script                | Usage                                                     | What it does                                                                   |
