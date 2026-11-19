@@ -7,7 +7,8 @@ low-volume release metrics. It adds no ingress or external Service. After the
 monitoring owner reviews and deploys `helm/values.yaml`, `install.sh` also installs
 `dashboards/staging-release-checks.json` through the existing dashboard sidecar.
 
-The SLI workflow enables `RELEASE_CHECK_METRICS=true` to stream workload metrics.
+After the staging SLI integration, the release job sets
+`RELEASE_CHECK_METRICS=true` to stream workload metrics.
 The separate `scripts/release/publish_check.py` step publishes only allowlisted
 gauges from that exact run's report, using k6's built-in remote-write output,
 then queries Prometheus to verify every gauge was ingested. Labels are fixed
@@ -15,12 +16,29 @@ then queries Prometheus to verify every gauge was ingested. Labels are fixed
 No URLs, bodies, credentials, user IDs or account emails become labels. Standard
 request tags exclude the URL and connection IP. Retention remains seven days.
 
+The receiver is unauthenticated and accepts arbitrary metric names from any
+reachable pod. A pod can forge both `k6_*` dashboard results and backend
+`http_server_request_duration_seconds_*` series that feed production SLO rules.
+Internal ClusterIP access and the absence of an external route limit exposure,
+but there is no NetworkPolicy or write authentication protecting it from pods.
+This relies on trusted workloads/operators in the class cluster and requires
+explicit monitoring-owner acceptance before enabling it on the release cluster;
+that acceptance is still pending. Untrusted workloads require an isolated or
+authenticated receiving path.
+
+Enabling the receiver restarts Prometheus once. Prefer the Ansible monitoring
+role, which holds the production lock. Apply a manual install only between
+releases with no active gate; a restart can leave gaps that make a gate fail.
+
 The dashboard distinguishes failed verdicts (`0`), passes (`1`), incomplete
 evidence (`release_check_complete=0`) and absent results (No result). It does not
 zero-fill missing data or average p95 values across releases. Finished runs'
 series naturally stop after Prometheus's lookback; select their time range to
 inspect their history. Recovery and fault markers remain empty unless a check
-actually supplies them; this change does not inject faults.
+actually supplies them. The release workflow currently produces neither
+`fault_at` nor `recovery_seconds` and injects no faults. These are placeholders
+for a recovery producer; the recorded annotation came from the separate manual
+validation controller, not the release workflow.
 
 Publication failure emits a workflow warning and a retained unsuccessful
 `publication.json` receipt. It never rewrites the gate report or makes a failed
@@ -28,7 +46,7 @@ gate succeed. A failed preflight with no report can publish an explicit incomple
 result; a missing report from a supposedly successful gate is refused.
 
 This integration expects the staging SLI step (`id: staging_sli`) to be present.
-Before that implementation merges, the publication step is skipped. It uses the
+The publication step follows that producer and uses the
 existing `deploy` runner and requires no second runner, SSH controller, Pushgateway
 or additional application dependency. Validate deployed receiver ingestion and
 Grafana installation separately from the fixture tests.

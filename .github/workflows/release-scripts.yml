@@ -5,6 +5,8 @@ on:
     push:
         branches: [main, dev]
         paths:
+            - "scripts/resilience/**"
+            - "tests/k6/release-sli*"
             - "scripts/release/**"
             - "monitoring/slo-thresholds.conf"
             - "monitoring/dashboards/staging-release-checks.json"
@@ -13,6 +15,8 @@ on:
             - ".github/workflows/release-scripts.yml"
     pull_request:
         paths:
+            - "scripts/resilience/**"
+            - "tests/k6/release-sli*"
             - "scripts/release/**"
             - "monitoring/slo-thresholds.conf"
             - "monitoring/dashboards/staging-release-checks.json"
@@ -42,7 +46,7 @@ jobs:
               with:
                   node-version-file: .nvmrc
 
-            - name: Test staging check publication without a cluster
+            - name: Test staging check Python contracts
               run: python3 -m unittest discover -s scripts/release/tests -p 'test_*.py' -v
 
             # A fake kubectl stands in for the cluster, so nothing here reaches one

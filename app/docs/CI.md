@@ -80,6 +80,13 @@ The `staging` job needs:
 | `GROQ_API_KEY` | secret, optional | Stored in staging's `backend-secrets` when `deploy.sh` first creates it, to enable search |
 | `SMOKE_TEST_EMAIL`, `SMOKE_TEST_PASSWORD` | secrets | The dedicated account the smoke check logs in with. The job registers it on a new staging database and only checks the login after that (`tests/k6/README.md`) |
 
+Staging check reporting uses `RELEASE_CHECK_METRICS=true` and a publication
+step after the SLI producer. Metrics and verdicts appear in the staging
+release-check dashboard once the monitoring owner deploys/accepts the internal
+receiver. Publication failure retains a receipt and warns without overwriting
+the gate verdict. The normal release workflow supplies no recovery/fault events;
+those dashboard fields remain unmeasured until a recovery check supplies them.
+
 The Ansible playbook sets up the cluster this job deploys to, and the job needs
 nothing else from it: `deploy.sh` creates the namespace, MongoDB and
 `backend-secrets` when they're missing. The playbook also deploys staging

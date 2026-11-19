@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Publish allowlisted staging check gauges and verify ingestion; never change a gate verdict."""
 from datetime import datetime, timezone
-import ipaddress
 import json
 import math
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import time
@@ -14,6 +12,8 @@ import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from staging_common import identity as check_identity, resource, service_url, NoRedirect  # noqa: E402
 
 
 def require(value):
@@ -22,14 +22,8 @@ def require(value):
 
 
 def labels(env):
-    version, release = env.get('GITHUB_SHA', ''), env.get('GITHUB_REF_NAME', '')
-    run = env.get('GITHUB_RUN_ID', '') + '.' + env.get('GITHUB_RUN_ATTEMPT', '')
-    require(re.fullmatch('[a-f0-9]{40}', version) and
-            re.fullmatch(r'release/[A-Za-z0-9][A-Za-z0-9._-]{0,62}', release) and
-            re.fullmatch(r'[1-9][0-9]{0,19}\.[1-9][0-9]{0,5}', run) and
-            env.get('CHECK_OUTCOME') in ('success', 'failure'))
-    return dict(namespace='staging', check='staging-sli', version=version, release=release, run_id=run,
-                execution='github-actions' if env.get('GITHUB_ACTIONS') == 'true' else 'manual-validation')
+    require(env.get('CHECK_OUTCOME') in ('success', 'failure'))
+    return check_identity(env)
 
 
 def number(value, maximum=None):
@@ -63,21 +57,8 @@ def metrics(report, identity, outcome):
 
 
 def receiver():
-    result = subprocess.run(['kubectl', '--request-timeout=10s', 'get', 'service',
-        'monitoring-kube-prometheus-prometheus', '-n', 'monitoring', '-o', 'json'],
-        capture_output=True, timeout=15, check=True)
-    require(len(result.stdout) <= 1048576)
-    service = json.loads(result.stdout)
-    address = ipaddress.ip_address(service['spec']['clusterIP'])
-    require(service['metadata']['namespace'] == 'monitoring' and address.is_private and not address.is_loopback and
-            service['spec'].get('type', 'ClusterIP') == 'ClusterIP' and not service['spec'].get('externalIPs') and
-            any(p['port'] == 9090 for p in service['spec']['ports']))
-    return f'http://{f"[{address}]" if address.version == 6 else address}:9090'
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_args):
-        return None
+    return service_url(resource('service', 'monitoring-kube-prometheus-prometheus', 'monitoring'),
+                       9090, 'monitoring')
 
 
 def verify(url, identity, values, started):

@@ -92,3 +92,13 @@ The frontend's login flow is about 2% of its requests, below the 5% a p95 leaves
     monitoring/test-rules.sh
 
 Needs Docker. It checks the rules with promtool and runs their unit tests (see the README).
+
+## Staging check reporting
+
+The staging release job publishes k6 measurements and explicit check verdicts
+to the staging release-check dashboard. These `k6_*` series report test outcomes;
+the gate still evaluates the existing `sli:*` backend recording rules and client
+evidence. Receiver write failures produce publication warnings/receipts without
+changing the gate verdict. The receiver accepts arbitrary series from trusted
+cluster workloads, so forged backend series can also affect those SLOs; see the
+receiver trust assumptions and pending monitoring-owner acceptance in README.md.
