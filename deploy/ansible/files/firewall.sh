@@ -33,11 +33,13 @@ ensure() {
 # The node list is kept in the comment as well, so the listing shows which run wrote the rule.
 if [[ -n "${K3S_PEERS:-}" ]]; then
   peers="$(saddr "$K3S_PEERS")"
-  ensure INPUT howl2go-pod-api 'iifname "cni0" ip saddr 10.42.0.0/16 tcp dport { 6443, 10250 } accept comment "howl2go-pod-api"'
+  # API, kubelet and node-exporter (Prometheus scrapes it on the node's address) from pods on this node
+  ensure INPUT howl2go-pod-api 'iifname "cni0" ip saddr 10.42.0.0/16 tcp dport { 6443, 9100, 10250 } accept comment "howl2go-pod-api"'
   ensure FORWARD howl2go-pod-egress 'iifname "cni0" ip saddr 10.42.0.0/16 accept comment "howl2go-pod-egress"'
   ensure FORWARD howl2go-pod-ingress 'oifname "cni0" ip daddr 10.42.0.0/16 accept comment "howl2go-pod-ingress"'
-  # API, kubelet and flannel VXLAN from cluster nodes only. nft prints the ports in this order.
-  ensure INPUT howl2go-peers "ip saddr $peers meta l4proto . th dport { tcp . 10250, udp . 8472, tcp . 6443 } accept comment \"howl2go-peers $K3S_PEERS\""
+  # API, kubelet, flannel VXLAN and node-exporter from cluster nodes only: a pod's scrape of another node arrives from
+  # its own node's address. nft prints the ports in this order, whatever order they are written in.
+  ensure INPUT howl2go-peers "ip saddr $peers meta l4proto . th dport { tcp . 10250, udp . 8472, tcp . 6443, tcp . 9100 } accept comment \"howl2go-peers $K3S_PEERS\""
 fi
 if [[ -n "${MONGO_PEERS:-}" ]]; then
   peers="$(saddr "$MONGO_PEERS")"

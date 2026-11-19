@@ -1,0 +1,98 @@
+---
+- name: Download the pinned Helm release
+  ansible.builtin.get_url:
+    url: "https://get.helm.sh/helm-{{ helm_version }}-linux-amd64.tar.gz"
+    dest: "/var/tmp/howl2go-helm-{{ helm_version }}.tar.gz"
+    checksum: "sha256:{{ helm_sha256 }}"
+    mode: '0600'
+
+- name: Create the Helm directory
+  ansible.builtin.file:
+    path: "{{ remote_root }}/helm-{{ helm_version }}"
+    state: directory
+    mode: '0755'
+
+- name: Unpack Helm
+  ansible.builtin.unarchive:
+    src: "/var/tmp/howl2go-helm-{{ helm_version }}.tar.gz"
+    dest: "{{ remote_root }}/helm-{{ helm_version }}"
+    remote_src: true
+    creates: "{{ remote_root }}/helm-{{ helm_version }}/linux-amd64/helm"
+
+# install.sh makes a new Helm revision on every run, so it runs only when the monitoring files, Helm or
+# GRAFANA_ADMIN_PASSWORD changed, or the release isn't deployed. A rerun of the same commit then changes nothing.
+- name: Read the monitoring files' revision on the controller
+  ansible.builtin.command:
+    argv: [git, -C, "{{ source_root }}", rev-parse, 'HEAD:monitoring']
+  delegate_to: localhost
+  become: false
+  register: monitoring_tree
+  changed_when: false
+
+- name: Read which monitoring revision was installed last
+  ansible.builtin.command:
+    argv: [cat, "{{ remote_root }}/monitoring-installed"]
+  register: monitoring_installed
+  changed_when: false
+  failed_when: false
+
+- name: Check the monitoring release
+  ansible.builtin.command:
+    argv: ["{{ remote_root }}/helm-{{ helm_version }}/linux-amd64/helm", status, monitoring, '-n', monitoring, '-o', json]
+  environment: "{{ monitoring_env }}"
+  register: monitoring_release
+  changed_when: false
+  failed_when: false
+
+# Compared base64 to base64 like install.sh does, so a changed GRAFANA_ADMIN_PASSWORD reruns it.
+- name: Read Grafana's current password
+  when: grafana_admin_password != ''
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, get, secret, grafana-admin, '-n', monitoring, '-o', 'jsonpath={.data.admin-password}', '--ignore-not-found']
+  register: grafana_password
+  changed_when: false
+  no_log: true
+
+- name: Install or upgrade the monitoring stack
+  when: >-
+    monitoring_installed.stdout != monitoring_tree.stdout ~ ' ' ~ helm_version
+    or monitoring_release.rc != 0
+    or (monitoring_release.stdout | from_json).info.status != 'deployed'
+    or (grafana_admin_password != '' and grafana_password.stdout != grafana_admin_password | b64encode)
+  # The password goes in on stdin: Ansible puts `environment` values in the command line it runs over SSH, where ps
+  # and -vvv show them. install.sh refuses an empty GRAFANA_ADMIN_PASSWORD, so it's only exported when one was given.
+  # The prefix keeps stdin non-empty: Ansible opens no pipe for empty stdin, and read would wait on the SSH session's.
+  ansible.builtin.command:
+    argv:
+      - bash
+      - -c
+      - 'IFS= read -r line || true; password=${line#password=}; unset line; if [ -n "$password" ]; then export GRAFANA_ADMIN_PASSWORD="$password"; fi; unset password; exec bash "$1"'
+      - install
+      - "{{ remote_root }}/{{ source_revision.stdout }}/monitoring/install.sh"
+    stdin: "password={{ grafana_admin_password }}"
+  environment: "{{ monitoring_env }}"
+  no_log: true
+
+- name: Record the installed monitoring revision
+  ansible.builtin.copy:
+    content: "{{ monitoring_tree.stdout }} {{ helm_version }}"
+    dest: "{{ remote_root }}/monitoring-installed"
+    mode: '0600'
+
+# A target that is down means a gap in what the release gate reads, such as node-exporter behind the firewall.
+- name: Wait for every Prometheus target to be up
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - get
+      - '--raw'
+      - /api/v1/namespaces/monitoring/services/monitoring-kube-prometheus-prometheus:9090/proxy/api/v1/targets?state=active
+  register: prometheus_targets
+  changed_when: false
+  retries: 18
+  delay: 10
+  until: >-
+    prometheus_targets.rc == 0 and
+    (prometheus_targets.stdout | from_json).data.activeTargets | length > 0 and
+    (prometheus_targets.stdout | from_json).data.activeTargets | rejectattr('health', 'eq', 'up') | list | length == 0
