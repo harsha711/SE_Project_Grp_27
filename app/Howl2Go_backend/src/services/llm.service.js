@@ -1,4 +1,5 @@
 import Groq from "groq-sdk/index.mjs";
+import { APIError, APIConnectionError } from "groq-sdk/error.mjs";
 import { config } from "../config/env.js";
 import { priceToCalorieRange } from "../utils/pricing.js";
 import { normalizeCriteria } from "../utils/searchCriteria.js";
@@ -16,6 +17,13 @@ import { normalizeCriteria } from "../utils/searchCriteria.js";
  */
 const toNameRegex = (name) =>
     name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['’]/g, "['’]");
+
+export class ProviderUnavailableError extends Error {
+    constructor(cause) {
+        super("Recommendation service is temporarily unavailable. Please try again later.", { cause });
+        this.name = "ProviderUnavailableError";
+    }
+}
 
 class LLMService {
     constructor() {
@@ -160,7 +168,13 @@ User request: ${userPrompt}
                 rawResponse: content,
             };
         } catch (error) {
-            console.error("LLM Service Error:", error);
+            // SDK response bodies and headers are untrusted and may contain sensitive data.
+            console.error("LLM Service Error:", error.name);
+            if (error instanceof APIConnectionError ||
+                (error instanceof APIError &&
+                 (error.status === 429 || (error.status >= 500 && error.status <= 599)))) {
+                throw new ProviderUnavailableError(error);
+            }
             throw new Error(`Failed to parse query: ${error.message}`, { cause: error });
         }
     }

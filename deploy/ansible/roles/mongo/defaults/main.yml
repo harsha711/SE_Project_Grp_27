@@ -1,5 +1,4 @@
 ---
-mongo_image: mongo:4.4
 # VCL routes by default through the public interface; the cluster reaches the database over the private one.
 mongo_iface: eth0
 mongo_dir: /opt/howl2go-db
