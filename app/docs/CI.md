@@ -84,8 +84,8 @@ Staging check reporting uses `RELEASE_CHECK_METRICS=true` and a publication
 step after the SLI producer. Metrics and verdicts appear in the staging
 release-check dashboard once the monitoring owner deploys/accepts the internal
 receiver. Publication failure retains a receipt and warns without overwriting
-the gate verdict. The normal release workflow supplies no recovery/fault events;
-those dashboard fields remain unmeasured until a recovery check supplies them.
+the gate verdict. The dashboard currently contains SLI measurements and verdicts only; the
+normal release workflow supplies no recovery or fault events.
 
 The Ansible playbook sets up the cluster this job deploys to, and the job needs
 nothing else from it: `deploy.sh` creates the namespace, MongoDB and
