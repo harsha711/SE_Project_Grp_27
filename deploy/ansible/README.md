@@ -46,6 +46,13 @@ export GROQ_API_KEY
 
 The deploy task hands the key to the deploy script on stdin, so it stays out of process arguments and `-vvv` output, and hides its output from Ansible logs. The existing deploy script creates the staging Secret only once. Repeated runs preserve the JWT/session secrets, Groq key, MongoDB volume and seed Job. Changing the environment later does not rotate an existing Secret.
 
+The Grafana admin password is required (see [Monitoring](#monitoring)). Use the team's shared one, so every reservation has the same login:
+
+```bash
+read -rsp 'Grafana admin password: ' GRAFANA_ADMIN_PASSWORD; echo
+export GRAFANA_ADMIN_PASSWORD
+```
+
 Provision and record the elapsed time and task recap:
 
 ```bash
@@ -148,7 +155,7 @@ The server also gets the monitoring stack from `monitoring/` (Prometheus, Grafan
 
 - Helm `v4.3.1` is downloaded from `get.helm.sh`, checked against its SHA-256 (`roles/monitoring/defaults/main.yml`) and unpacked into `/opt/howl2go/helm-v4.3.1`. It isn't put on the `PATH`.
 - `monitoring/install.sh` runs when the committed `monitoring/` directory or the Helm version differs from the last install, recorded in `/opt/howl2go/monitoring-installed`, when the `monitoring` release isn't deployed, or when `GRAFANA_ADMIN_PASSWORD` differs from Grafana's current password. Each run of `install.sh` makes a new Helm revision, so a rerun of the same commit doesn't run it.
-- Set `GRAFANA_ADMIN_PASSWORD` on the controller, like `GROQ_API_KEY`, to give Grafana the same `admin` password on every reservation (at least 12 letters and digits; `monitoring/README.md` explains why). A changed value updates the Secret and restarts Grafana. Without it, `install.sh` generates a random password once. Neither is logged: the playbook hands the password to `install.sh` on stdin, not in a command line, and hides the task's output, so if the install fails, rerun `monitoring/install.sh` on the server to see its error.
+- `GRAFANA_ADMIN_PASSWORD` must be set on the controller, like `GROQ_API_KEY`, and gives Grafana the same `admin` password on every reservation (at least 12 letters and digits; `monitoring/README.md` explains why). The play checks it before changing any host, whenever the server is in the run, and stops if it's missing or invalid. A changed value updates the Secret and restarts Grafana. It isn't logged: the playbook hands the password to `install.sh` on stdin, not in a command line, and hides the task's output, so if the install fails, rerun `monitoring/install.sh` on the server to see its error.
 - The run then waits up to 3 minutes for every active Prometheus target to be up and fails otherwise, since a target that is down is data the release gate can't read.
 
 To reach Grafana from your machine, forward it over SSH (VCL only lets your machine reach port 22):
