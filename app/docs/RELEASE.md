@@ -5,10 +5,10 @@ Production runs each component in two slots, blue and green (see `deploy/product
 ## From a feature to production
 
 1.  Feature branches go into `dev` through pull requests, where CI runs lint, tests and Semgrep (see [CI.md](CI.md)).
-2.  A release starts as a branch from `dev` named `release/vX.Y.Z`. Fixes found while testing it go onto that branch.
+2.  A release starts as a branch from `dev` named `release/vX.Y.Z`. Start it from the Actions tab with **Cut release** and the version: it checks that `backend-test`, `frontend-test` and `semgrep` passed on `dev`'s tip, cuts the branch there, and opens the release issue and a draft pull request into `main` that lists the included pull requests and the issues they close. Fill in what wasn't verified and check each `Closes` line before marking it ready. The branch and pull request are made with the `RELEASE_TOKEN` repository secret, a token with the `repo` and `workflow` scopes, because GitHub starts no workflows for ones made with a workflow's own token. Fixes found while testing go onto that branch.
 3.  The release branch goes into `main` through a pull request. `main` only accepts it once CI's lint and test gates (`backend-test`, `frontend-test` and `semgrep`) pass on that pull request. CI runs them again on the push to `main`, but the release doesn't wait for that run.
 4.  Merging into `main` starts `.github/workflows/production.yml`, which releases every component whose code changed (below).
-5.  Once the release has gone live (the production run below passed), `main` goes back into `dev` through a pull request and the release is published with `gh release create vX.Y.Z --target main --generate-notes`.
+5.  Once the release has gone live, the production run publishes it as `vX.Y.Z` with generated notes, and `main` goes back into `dev` through a pull request.
 
 A hotfix branches from `main`, goes into `main` through a pull request, which releases it the same way, and then into `dev`.
 
@@ -23,6 +23,7 @@ The preview a release goes through is something else: it's the idle slot in `pro
 | `plan` | the cluster's runner (`deploy`) | Works out the version with `release-version.sh` and the components to release with `changed-components.sh` |
 | `build` | the CI runner | Builds both images for the commit with `build-images.sh` and pushes them to GHCR. Skipped when nothing needs releasing |
 | `release` | the cluster's runner (`deploy`) | Refreshes the image pull secret, then runs `release.sh` for the backend and then the frontend. It stops after a component that isn't released, and keeps `out/` (results, gate verdicts, logs of a rejected slot) as an artifact |
+| `publish` | the CI runner | Publishes `vX.Y.Z` with generated notes once `release` passed, or when nothing needed releasing. Skipped for a commit that didn't come from a release branch, and when the release is already published |
 
 When both components changed, the backend goes first and the frontend starts only once the backend has been released. The frontend calls the live backend, and a frontend change often relies on a backend change from the same release, so releasing it against the old backend could break it for users without its own checks noticing. If the backend is rejected or rolled back, the frontend isn't started, and both go out together in the next release after the fix. If the backend is released and the frontend isn't, users get the new backend with the old frontend, so a release must keep the backend working for the frontend before it.
 
@@ -41,6 +42,7 @@ The workflow also needs:
 | --- | --- | --- |
 | `PRODUCTION_RELEASES` | repository variable | `on` lets a push to `main` release (see below). Anything else, or not set, skips the run |
 | `FOOD_ITEM_ID` | repository variable | The menu item the backend's test traffic puts in its cart. Any item in production's database |
+| `production` | environment | The `release` job runs in it, so each release shows under the repository's Deployments. Allows only `main`, with no reviewers |
 | `GHCR_PULL_USER`, `GHCR_PULL_TOKEN` | repository secrets | A login with `read:packages`, stored in the `ghcr-pull` Secret so the slots can pull the private images. Without them the workflow warns, and only images already on the node can run |
 
 The gate reads Prometheus, so the monitoring stack (`monitoring/install.sh`) has to be installed on the cluster first.

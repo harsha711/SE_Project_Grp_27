@@ -93,7 +93,7 @@ expect "clean scan: both scanned before the first push" yes "$([ "$last_scan" -l
 expect "clean scan: report in the job summary" 2 "$(grep -c '^### Scan of ghcr.io/test/howl2go-' "$tmp/summary")"
 expect "clean scan: report printed" yes "$(grep -q 'report for frontend' <<< "$out" && echo yes)"
 trivy_call="$(grep '^run' "$tmp/calls" | head -1)"
-expect "trivy pinned" yes "$([[ "$trivy_call" == *"aquasec/trivy:0.76.2 image"* ]] && echo yes)"
+expect "trivy pinned" yes "$([[ "$trivy_call" == *"aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb image"* ]] && echo yes)"
 expect "trivy only fixable" yes "$([[ "$trivy_call" == *"--ignore-unfixed"* ]] && echo yes)"
 expect "trivy gets a read-only copy, not Docker" yes "$([[ "$trivy_call" == *":/scan:ro"* && "$trivy_call" != *docker.sock* ]] && echo yes)"
 

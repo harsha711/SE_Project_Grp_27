@@ -6,6 +6,7 @@
 # Backend releases need FOOD_ITEM_ID (see synthetic-traffic.sh). TRAFFIC_SECONDS sets each test run (default 360).
 # A version older than the live one is refused: going back is done with rollback.sh or a revert.
 # Holds the production lock for the whole run (scripts/release/README.md, "One change at a time").
+# Cancels a pending test data cleanup when it takes the lock and starts a new one at the end (cleanup-test-data.sh).
 # Exit 0 if the version is live (or already was), 1 if it was not released.
 set -euo pipefail
 
@@ -43,6 +44,8 @@ live_gate=skipped
 live=""
 live_version=""
 candidate=""
+# The idle slot's version, image and replicas just before deploy-candidate.sh runs, empty if they couldn't be read
+candidate_before=""
 have_lock=false
 keep_lock=false
 # The production lock (the production-change Lease from helpers.sh). Every script this one runs takes it under the
@@ -120,6 +123,27 @@ keep_both_slots() {
   keep_lock=true
 }
 
+# Prints the idle slot's version, image and replicas on one line, or nothing if any of them can't be read
+candidate_state() {
+  local v i r
+  v="$(slot_version "$component" "$candidate" "$namespace" 2>/dev/null)" \
+    && i="$(slot_image "$component" "$candidate" "$namespace" 2>/dev/null)" \
+    && r="$(slot_replicas "$component" "$candidate" "$namespace" 2>/dev/null)" \
+    && echo "$v $i $r"
+  return 0
+}
+
+# Whether this run changed the idle slot. The version label alone can't tell: a rollback copy can carry the version
+# being requested, and deploy-candidate.sh refuses bad input before it touches the slot. So the slot counts as this
+# run's candidate when it carries the new version and differs from how it was before the deploy, or when either
+# reading failed, so nothing is known to be the rollback copy.
+candidate_is_ours() {
+  local now
+  [ "$(slot_version "$component" "$candidate" "$namespace" 2>/dev/null)" = "$version" ] || return 1
+  now="$(candidate_state)"
+  [ -z "$candidate_before" ] || [ -z "$now" ] || [ "$now" != "$candidate_before" ]
+}
+
 # Keeps a rejected slot's logs, then frees its resources. It holds the candidate, not the rollback copy.
 # Returns 0 explicitly: a bare return in a trap handler returns the status from before the trap, and set -e
 # would then end finish before it writes the result and removes the lock.
@@ -171,13 +195,19 @@ finish() {
     fi
     code=1
   elif [ "$stage" = deploying ] || [ "$stage" = preview ] || [ "$stage" = switching ]; then
-    # Only a slot that already carries the new version is retired; otherwise it still holds the rollback copy
-    if [ "$(slot_version "$component" "$candidate" "$namespace" 2>/dev/null)" = "$version" ]; then
+    # Only a slot this run changed is retired; otherwise it still holds the rollback copy
+    if candidate_is_ours; then
       retire_candidate
     fi
   fi
   if [ "$have_lock" = true ]; then
     write_summary || log "could not write $summary_file"
+    # This run cancelled any pending cleanup when it took the lock, so it starts the next one, which deletes the
+    # test user's carts and sessions after a delay. Not while the lock stays: nothing changes production then.
+    if [ "$keep_lock" != true ]; then
+      bash "$here/cleanup-test-data.sh" "$namespace" \
+        || log "could not start the test data cleanup; start it with scripts/release/cleanup-test-data.sh $namespace"
+    fi
     # In a subshell, since the lock helpers end with fail (exit) when the API refuses them. The long
     # LOCK_SECONDS is meant for that one call only.
     # shellcheck disable=SC2030,SC2031
@@ -228,6 +258,11 @@ acquire_lock "$namespace" "$LOCK_HOLDER"
 have_lock=true
 # Cleared only once the lock is held, so a refused run can't remove a running release's results
 rm -f -- "$summary_file" "$out_dir/gate-$component-preview.json" "$out_dir/gate-$component-live.json"
+# A cleanup still waiting from an earlier run is cancelled; finish starts the next one. If that fails, the release
+# goes ahead: the cleanup only deletes carts that haven't changed for 5 minutes, and every cart a running check is
+# using changes on each of its journeys.
+kubectl delete job release-test-cleanup -n "$namespace" --ignore-not-found >/dev/null \
+  || log "could not cancel a pending test data cleanup (release-test-cleanup), going ahead"
 
 live="$(active_slot "$component" "$namespace")" || stop "could not read the $component Service in $namespace"
 [ "$live" = blue ] || [ "$live" = green ] || stop "$component in $namespace doesn't point at a slot"
@@ -278,11 +313,12 @@ slot_ready "$component" "$live" "$namespace" \
 
 log "releasing $component $version: live is $live ($live_version), candidate goes to $candidate"
 
+candidate_before="$(candidate_state)"
 stage=deploying
 if ! bash "$here/deploy-candidate.sh" "$component" "$image" "$version" "$namespace"; then
   result=rejected
   # Refused input leaves the idle slot untouched, and it still holds the rollback copy (finish checks the same)
-  if [ "$(slot_version "$component" "$candidate" "$namespace" 2>/dev/null)" != "$version" ]; then
+  if ! candidate_is_ours; then
     reason="deploy-candidate.sh stopped before changing $candidate, see the error above"
   else
     reason="the candidate didn't become ready"

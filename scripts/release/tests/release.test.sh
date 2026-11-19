@@ -50,6 +50,8 @@ case "$*" in
   "get pods "*) echo "NAME READY STATUS" ;;
   "logs "*) echo "a log line" ;;
   "scale deployment "*) echo 0 > "$s/replicas-$3"; echo "scaled $3" >> "$s/calls" ;;
+  # Cancelling a pending test data cleanup; STUB_CANCEL=fails makes it fail
+  "delete job release-test-cleanup "*) [ "${STUB_CANCEL:-ok}" != fails ] || exit 1; echo "cancel cleanup" >> "$s/calls" ;;
   *) echo "fake kubectl: unexpected: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -81,6 +83,8 @@ live="$(cat "$s/svc-$1")"; candidate=green; [ "$live" = blue ] || candidate=blue
 case "${STUB_DEPLOY:-ok}" in
   ok) echo "$3" > "$s/version-$1-$candidate"; echo "$2" > "$s/image-$1-$candidate"; cp "$s/replicas-$1-$live" "$s/replicas-$1-$candidate" ;;
   refused) exit 1 ;;
+  # The slot was changed, then the rollout failed
+  changes-then-fails) echo "$3" > "$s/version-$1-$candidate"; echo "$2" > "$s/image-$1-$candidate"; exit 1 ;;
 esac
 EOF
 cat > "$copy/synthetic-traffic.sh" <<'EOF'
@@ -125,6 +129,11 @@ live="$(cat "$s/svc-$1")"; previous=green; [ "$live" = blue ] || previous=blue
 echo "$previous" > "$s/svc-$1"
 [ "${STUB_ROLLBACK:-ok}" != works-then-api-down ] || echo always > "$s/svc-fail"
 EOF
+# STUB_CLEANUP=fails: the test data cleanup can't be started
+cat > "$copy/cleanup-test-data.sh" <<'EOF'
+echo "cleanup-test-data.sh $*" >> "$STATE/calls"
+[ "${STUB_CLEANUP:-ok}" != fails ] || exit 1
+EOF
 
 export FOOD_ITEM_ID=6af7cf0b308a8dfeef10defd
 new_image=registry/howl2go-backend:bbbbbbb
@@ -167,6 +176,12 @@ lock_is() { expect "$name: lock" "$1" "$([ -f "$STATE/lease" ] && echo kept || e
 lease_field() { [ -f "$STATE/lease" ] && cut -f"$1" "$STATE/lease"; }
 calls() { expect "$name: $1 calls" "$2" "$(grep -c "^$1" "$STATE/calls")"; }
 logged() { expect "$name: logged '$1'" yes "$(grep -qF "$1" "$STATE/log" && echo yes || echo no)"; }
+reason_has() { expect "$name: reason '$1'" yes "$(grep -qF "$1" "$STATE/out/release-backend.json" 2>/dev/null && echo yes || echo no)"; }
+# before <first> <second>: yes when the first call starting with <first> comes before the first starting with <second>
+before() {
+  awk -v a="$1" -v b="$2" 'index($0, a) == 1 && !x {x = NR} index($0, b) == 1 && !y {y = NR}
+    END {print (x && y && x < y) ? "yes" : "no"}' "$STATE/calls"
+}
 
 name=healthy; release "$name"
 exited 0; result_is released; users_on green; replicas green 2; replicas blue 2; lock_is removed
@@ -183,6 +198,18 @@ exited 1; calls deploy-candidate.sh 0; lock_is removed
 
 name=deploy-refused; release "$name" STUB_DEPLOY=refused
 exited 1; result_is rejected; users_on blue; replicas green 2; lock_is removed
+
+# The idle slot already carries the requested version (it's the rollback copy) and the deploy is refused before it
+# changes anything: the copy stays as it was. The commits aren't in the copy's history, so the order check goes ahead.
+name=deploy-refused-rollback-copy-has-the-version; VERSION=0.9.0-9999999 IMAGE=registry/howl2go-backend:latest \
+  release "$name" STUB_DEPLOY=refused
+exited 1; result_is rejected; users_on blue; replicas green 2; calls scaled 0; lock_is removed
+expect "$name: green keeps its image" registry/howl2go-backend:9999999 "$(cat "$STATE/image-backend-green")"
+reason_has "deploy-candidate.sh stopped before changing green"
+
+name=deploy-changes-the-slot-then-fails; release "$name" STUB_DEPLOY=changes-then-fails
+exited 1; result_is rejected; users_on blue; replicas green 0; replicas blue 2; lock_is removed
+reason_has "the candidate didn't become ready"
 
 name=preview-fails; release "$name" STUB_GATE_PREVIEW=1
 exited 1; result_is rejected; users_on blue; replicas green 0; replicas blue 2; calls switch-slot.sh 0; lock_is removed
@@ -263,5 +290,27 @@ expect "$name: lock duration" 4200 "$(grep -m1 '^lease take' "$STATE/calls" | aw
 
 name=lock-seconds-refused; release "$name" LOCK_SECONDS=soon
 exited 1; calls deploy-candidate.sh 0; lock_is removed
+
+# The test data cleanup: a pending one is cancelled before anything changes, and the next one starts before the lock
+# is released. A failure of either doesn't change the result, and none starts while the lock stays.
+name=cleanup-around-a-release; release "$name"
+exited 0; calls "cancel cleanup" 1; calls "cleanup-test-data.sh production" 1
+expect "$name: cancelled before the deploy" yes "$(before "cancel cleanup" deploy-candidate.sh)"
+expect "$name: started before the lock is released" yes "$(before cleanup-test-data.sh "lease release")"
+
+name=cleanup-after-a-rollback; release "$name" STUB_GATE_LIVE=1
+exited 1; result_is rolled_back; calls "cleanup-test-data.sh production" 1; lock_is removed
+
+name=cleanup-cancel-fails; release "$name" STUB_CANCEL=fails
+exited 0; result_is released; calls "cleanup-test-data.sh production" 1; logged "could not cancel a pending test data cleanup"
+
+name=cleanup-start-fails; release "$name" STUB_CLEANUP=fails
+exited 0; result_is released; lock_is removed; logged "could not start the test data cleanup"
+
+name=cleanup-not-started-while-the-lock-stays; release "$name" STUB_SWITCH=fails-after-moving-users STUB_ROLLBACK=fails
+exited 1; lock_is kept; calls "cancel cleanup" 1; calls cleanup-test-data.sh 0
+
+name=cleanup-untouched-when-another-run-holds-the-lock; LOCKED=1 release "$name"
+exited 1; calls "cancel cleanup" 0; calls cleanup-test-data.sh 0
 
 report
