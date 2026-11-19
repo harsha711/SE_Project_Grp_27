@@ -18,10 +18,13 @@ class PolicyTests(unittest.TestCase):
         result = module.policy(nodes('10.40.0.10', 'fd00::10', '10.40.0.10'))
         self.assertEqual(result['metadata']['namespace'], 'monitoring')
         self.assertEqual(result['spec']['podSelector']['matchLabels'], {'app.kubernetes.io/name': 'prometheus'})
-        rule, = result['spec']['ingress']
-        self.assertEqual(rule['ports'], [{'protocol': 'TCP', 'port': 9090}])
-        self.assertEqual(rule['from'], [
-            {'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'monitoring'}}},
+        monitoring, node_rule = result['spec']['ingress']
+        self.assertEqual(monitoring, {
+            'from': [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'monitoring'}}}],
+            'ports': [{'protocol': 'TCP', 'port': 9090}, {'protocol': 'TCP', 'port': 8080}],
+        })
+        self.assertEqual(node_rule['ports'], [{'protocol': 'TCP', 'port': 9090}])
+        self.assertEqual(node_rule['from'], [
             {'ipBlock': {'cidr': '10.40.0.10/32'}}, {'ipBlock': {'cidr': 'fd00::10/128'}},
         ])
         self.assertEqual(result['spec']['policyTypes'], ['Ingress'])
@@ -38,7 +41,7 @@ class PolicyTests(unittest.TestCase):
         before = module.policy(nodes('10.40.0.10', '10.40.0.11'))
         after = module.policy(nodes('10.40.0.11'))
         self.assertNotEqual(before, after)
-        self.assertEqual(after['spec']['ingress'][0]['from'][1:], [{'ipBlock': {'cidr': '10.40.0.11/32'}}])
+        self.assertEqual(after['spec']['ingress'][1]['from'], [{'ipBlock': {'cidr': '10.40.0.11/32'}}])
 
 
 if __name__ == '__main__':

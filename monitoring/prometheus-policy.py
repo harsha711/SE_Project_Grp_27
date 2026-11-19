@@ -25,10 +25,13 @@ def policy(nodes):
         'spec': {
             'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'prometheus'}},
             'policyTypes': ['Ingress'],
-            'ingress': [{'from': [
-                {'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'monitoring'}}},
-                *[{'ipBlock': {'cidr': address}} for address in sorted(addresses)],
-            ], 'ports': [{'protocol': 'TCP', 'port': 9090}]}],
+            'ingress': [
+                {'from': [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'monitoring'}}}],
+                 # The pinned chart also scrapes the config reloader's metrics.
+                 'ports': [{'protocol': 'TCP', 'port': 9090}, {'protocol': 'TCP', 'port': 8080}]},
+                {'from': [{'ipBlock': {'cidr': address}} for address in sorted(addresses)],
+                 'ports': [{'protocol': 'TCP', 'port': 9090}]},
+            ],
         },
     }
 
