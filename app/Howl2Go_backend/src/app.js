@@ -91,8 +91,9 @@ app.get('/', (req, res) => {
   });
 });
 
-// 404 handler
+// 404 handler. The mark makes the request count as unmatched in the metrics, also when a route called next().
 app.use((req, res) => {
+  res.locals.unmatched = true;
   res.status(404).json({
     message: 'Resource not found',
   });
