@@ -7,11 +7,17 @@ on:
         paths:
             - "scripts/release/**"
             - "monitoring/slo-thresholds.conf"
+            - "monitoring/dashboards/staging-release-checks.json"
+            - "monitoring/helm/values.yaml"
+            - "tests/k6/publish-check.js"
             - ".github/workflows/release-scripts.yml"
     pull_request:
         paths:
             - "scripts/release/**"
             - "monitoring/slo-thresholds.conf"
+            - "monitoring/dashboards/staging-release-checks.json"
+            - "monitoring/helm/values.yaml"
+            - "tests/k6/publish-check.js"
             - ".github/workflows/release-scripts.yml"
 
 concurrency:
@@ -35,6 +41,9 @@ jobs:
               uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version-file: .nvmrc
+
+            - name: Test staging check publication without a cluster
+              run: python3 -m unittest discover -s scripts/release/tests -p 'test_*.py' -v
 
             # A fake kubectl stands in for the cluster, so nothing here reaches one
             - name: Test the release scripts
