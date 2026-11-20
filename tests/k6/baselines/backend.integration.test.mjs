@@ -38,6 +38,11 @@ test('real production-mode backend preserves cart sessions and completes three l
       writeFileSync(f.usersFile, JSON.stringify([user]), { mode: 0o600 });
       const appModule = await import('../../../app/Howl2Go_backend/src/app.js');
       sessionStore = appModule.sessionStore;
+      // An early runner failure must not close Mongo while the store still creates its indexes.
+      await new Promise((resolve, reject) => sessionStore.get('fixture-bootstrap', error => {
+        if (error) reject(error);
+        else resolve();
+      }));
       server = appModule.default.listen(0, '127.0.0.1');
       await once(server, 'listening');
       const child = spawn(process.execPath, ['scripts/performance/run-baseline.mjs'], {
