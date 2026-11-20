@@ -24,6 +24,10 @@ image="$(slot_image backend "$slot" "$namespace")"
 [[ "$image" =~ ^[a-z0-9][a-z0-9._/:@-]*$ ]] || fail "could not read the image of backend-$slot, got '$image'"
 
 kubectl delete job "$job" -n "$namespace" --ignore-not-found --wait=true >/dev/null
+# The test user's email comes from the k6-test-user Secret that synthetic-traffic.sh creates and the release traffic
+# logs in with, so it's kept in one place. Without that Secret the pod can't start, and the deadline (the delay plus
+# 15 minutes) ends the Job instead of leaving it waiting.
+deadline=$((delay + 900))
 printf '%s\n' \
   "apiVersion: batch/v1" \
   "kind: Job" \
@@ -35,6 +39,7 @@ printf '%s\n' \
   "    app.kubernetes.io/component: release-cleanup" \
   "spec:" \
   "  backoffLimit: 1" \
+  "  activeDeadlineSeconds: $deadline" \
   "  ttlSecondsAfterFinished: 3600" \
   "  template:" \
   "    metadata:" \
@@ -49,6 +54,12 @@ printf '%s\n' \
   "        - name: cleanup" \
   "          image: $image" \
   "          command: [sh, -c, \"sleep $delay && exec node src/scripts/cleanupReleaseTestData.js\"]" \
+  "          env:" \
+  "            - name: RELEASE_TEST_EMAIL" \
+  "              valueFrom:" \
+  "                secretKeyRef:" \
+  "                  name: k6-test-user" \
+  "                  key: email" \
   "          envFrom:" \
   "            - secretRef:" \
   "                name: backend-secrets" | kubectl apply -f - >/dev/null
