@@ -22,8 +22,8 @@ exact cluster-node InternalIP addresses. On this K3s IPv4 VXLAN setup, it also
 allows each node's reserved Flannel subnet-base address as a single `/32`,
 because cross-node host traffic is masqueraded to that address. It validates
 the node's private `/24` pod subnet and never allows that whole pod range.
-Monitoring also retains port 8080 for
-the config reloader scrape. Application and preview pods are not
+Monitoring also retains port 8080 for the config reloader scrape. Application
+and preview pods are not
 allowed to read or write Prometheus. K3s network-policy enforcement must be
 active. The Ansible role reconciles the allowlist on every run; after a manual
 node change, rerun the installer to remove departed addresses. This trusts the
@@ -33,7 +33,8 @@ The dashboard shows SLI measurements, completeness and verdict history. Missing
 results stay absent. It has no fault annotations or recovery panels because the
 current release check does not produce them. Enabling the receiver restarts
 Prometheus; use the Ansible production lock or install between releases with no
-active gate. The receiving configuration still needs monitoring-owner review.
+active gate. Two-node validation is recorded in the
+[acceptance report](../docs/evidence/staging-checks/2026-11-20-two-node-acceptance.md).
 
 ## Install or upgrade
 
