@@ -334,6 +334,27 @@ class RecoveryTests(unittest.TestCase):
         )
 
 
+class DashboardTests(unittest.TestCase):
+    def test_recovery_dashboard_preserves_scope_missing_values_and_fault_time(self):
+        value = json.loads(
+            (
+                Path(__file__).resolve().parents[3]
+                / "monitoring/dashboards/staging-pod-recovery.json"
+            ).read_text()
+        )
+        self.assertEqual(value["uid"], "howl2go-staging-pod-recovery")
+        for panel in value["panels"]:
+            self.assertEqual(panel["fieldConfig"]["defaults"]["noValue"], "No result")
+            for target in panel["targets"]:
+                self.assertIn('namespace="staging"', target["expr"])
+                self.assertIn('check="backend-pod-recovery"', target["expr"])
+                self.assertNotIn("or vector(0)", target["expr"])
+        annotation = value["annotations"]["list"][0]
+        self.assertTrue(annotation["useValueForTime"])
+        self.assertIn("k6_release_check_fault_seconds", annotation["expr"])
+        self.assertIn('namespace="staging"', annotation["expr"])
+
+
 class StreamTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

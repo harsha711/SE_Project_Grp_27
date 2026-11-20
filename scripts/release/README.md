@@ -262,3 +262,10 @@ Do not delete a lock owned by an unknown run.
 Recovery metric publication uses the protected publisher supplied by the monitoring
 change. Publication is best effort and never converts a failed gate into a pass.
 A deployment uses this gate only after that prerequisite has merged.
+
+The **HOWL2GO staging backend recovery** dashboard shows readiness, functional
+recovery, completeness and dropped iterations. Its fault annotation uses the
+recorded deletion timestamp as the event time, rather than the later publication
+time (`useValueForTime`, as defined by the
+[Grafana dashboard schema](https://grafana.github.io/grafana-foundation-sdk/java/Reference/dashboard/builder-AnnotationQueryBuilder/)).
+It is installed by the existing dashboard loader with the monitoring stack.
