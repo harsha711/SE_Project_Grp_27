@@ -6,9 +6,10 @@ no traffic and changes no deployment. Inputs are the version-1 baseline reports
 produced by the baseline runner. The result contains only sanitized reason codes,
 explicit commit pins and derived latency/throughput comparisons.
 
-This component is part of the release-gate work tracked in the parent issue. It
-is not a complete release gate or production promotion authority. Its baseline
-and traffic-evidence modules are prerequisite increments; integrate those before
+This is an optional manual baseline comparison. Releases use the bounded
+staging SLI check and reporting on the existing deploy runner; this draft is not
+a release prerequisite or production promotion authority. Its baseline and
+traffic-evidence modules are prerequisite increments; integrate those before
 running this focused draft independently.
 
 ## Input contract
@@ -53,9 +54,9 @@ SLOs. A median-based comparison also does not promise that every individual run
 has identical latency; retain per-run distributions and the independent server
 SLO evidence. There is no runtime threshold override.
 
-## Remaining gate integration
+## Remaining manual comparison integration
 
-The controller must additionally run and verify the fresh candidate smoke checks,
+A manual experiment caller must additionally verify the fresh candidate smoke checks,
 selected bounded staging recovery cases, independent server SLO supplements,
 cleanup and stopped-workload evidence. Bind every artifact to its job, candidate,
 reference and source checksum; preserve failures and publish sanitized artifacts.
