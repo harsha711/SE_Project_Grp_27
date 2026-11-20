@@ -1,0 +1,172 @@
+name: Production release
+# Merging a release branch into main deploys it. Each component whose code changed since the version that's
+# live goes through scripts/release/release.sh: blue/green with test traffic, the SLO gate and automatic
+# rollback. Lint and tests gate the merge: main only accepts a pull request once backend-test, frontend-test
+# and semgrep pass on it. CI runs them again on this push, but this workflow doesn't wait for that run.
+on:
+    push:
+        branches: [main]
+    # Runs the same release again, for example after a rollback once the cause is fixed elsewhere
+    workflow_dispatch:
+concurrency:
+    # One release at a time. A release is never cancelled by a newer push, which waits instead. GitHub keeps one
+    # waiting run, so with several pushes only the newest waits, and it holds the changes of the ones before it.
+    group: production-release
+    cancel-in-progress: false
+permissions:
+    contents: read
+defaults:
+    run:
+        # Sets pipefail, so a script that fails before a pipe stops the step
+        shell: bash
+jobs:
+    plan:
+        # Only main is released, also when the workflow is started by hand. The repository variable
+        # PRODUCTION_RELEASES turns releases on once the deploy runner exists (app/docs/RELEASE.md); until then
+        # the run is skipped instead of waiting for a runner that isn't there.
+        if: github.ref == 'refs/heads/main' && vars.PRODUCTION_RELEASES == 'on'
+        # The cluster's own runner: the only machine that reaches its Kubernetes API. It's registered with
+        # this label alone, so the CI workflows' self-hosted jobs, pull requests included, never land on it.
+        runs-on: deploy
+        timeout-minutes: 10
+        permissions:
+            contents: read
+            # release-version.sh asks which pull request brought the commit in
+            pull-requests: read
+        outputs:
+            version: ${{ steps.plan.outputs.version }}
+            components: ${{ steps.plan.outputs.components }}
+        steps:
+            - name: Check out code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  # changed-components.sh compares with the commit that's live, which can be any earlier one
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Work out the version and what changed
+              id: plan
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+              run: |
+                  version="$(scripts/release/release-version.sh "$GITHUB_SHA")"
+                  components="$(scripts/release/changed-components.sh production "$GITHUB_SHA" | paste -sd ' ' -)"
+                  echo "version=$version" >> "$GITHUB_OUTPUT"
+                  echo "components=$components" >> "$GITHUB_OUTPUT"
+                  echo "Version $version. To release: ${components:-nothing, no app code changed}" >> "$GITHUB_STEP_SUMMARY"
+
+    build:
+        needs: plan
+        if: needs.plan.outputs.components != ''
+        # The CI runner, which has Docker
+        runs-on: self-hosted
+        timeout-minutes: 30
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - name: Check out code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  # With the merge commit's parents, build-images.sh can give it the release branch's images
+                  # instead of building new ones, so production runs what staging tested
+                  fetch-depth: 2
+                  persist-credentials: false
+            - name: Log in to GHCR
+              env:
+                  TOKEN: ${{ github.token }}
+                  ACTOR: ${{ github.actor }}
+              run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+            - name: Build and push images
+              env:
+                  OWNER: ${{ github.repository_owner }}
+              run: scripts/release/build-images.sh "ghcr.io/${OWNER,,}" "$GITHUB_SHA"
+            - name: Log out of GHCR
+              if: always()
+              run: docker logout ghcr.io
+
+    release:
+        needs: [plan, build]
+        if: needs.plan.outputs.components != ''
+        runs-on: deploy
+        # Records each release under the repository's Deployments. The environment allows only main, and has no
+        # reviewers, so it doesn't hold the release up.
+        environment: production
+        # Worst case per component: about 3 min to deploy, then the preview and live checks, each run twice after
+        # an inconclusive result, at up to ~9.5 min a run (6 min traffic, 3 min for the k6 Job to start, the gate):
+        # about 41 min, so about 82 min for both. A timeout cuts finish short and can leave the lock, so leave room.
+        timeout-minutes: 120
+        env:
+            OUT_DIR: out
+            FOOD_ITEM_ID: ${{ vars.FOOD_ITEM_ID }}
+        steps:
+            - name: Check out code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  # release.sh checks that the release doesn't go back to an older commit than the live one
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Refresh the image pull secret
+              env:
+                  REGISTRY_USER: ${{ secrets.GHCR_PULL_USER }}
+                  REGISTRY_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+              run: |
+                  if [ -z "$REGISTRY_USER" ] || [ -z "$REGISTRY_TOKEN" ]; then
+                    echo "::warning::GHCR_PULL_USER or GHCR_PULL_TOKEN isn't set, so slots can only run images already on the node"
+                  else
+                    scripts/release/pull-secret.sh production
+                  fi
+            # Backend first: the frontend calls it. A component that isn't released stops the job.
+            - name: Release
+              env:
+                  VERSION: ${{ needs.plan.outputs.version }}
+                  COMPONENTS: ${{ needs.plan.outputs.components }}
+                  OWNER: ${{ github.repository_owner }}
+              run: |
+                  for component in $COMPONENTS; do
+                    scripts/release/release.sh "$component" "ghcr.io/${OWNER,,}/howl2go-$component:$GITHUB_SHA" "$VERSION" production
+                  done
+            # The results only record what happened, so a failed upload (for example a full artifact storage quota)
+            # shows as a warning instead of marking a release that already finished as failed
+            - name: Keep the release results
+              if: always()
+              continue-on-error: true
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: release-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: out/
+                  if-no-files-found: ignore
+
+    publish:
+        # Publishes vX.Y.Z with generated notes once a release branch's merge has gone live, or when it changed no
+        # app code. A commit that didn't come from a release branch (a hotfix) has no X.Y.Z, so it's published by hand.
+        needs: [plan, release]
+        if: >-
+            !cancelled() && needs.plan.result == 'success' && contains(needs.plan.outputs.version, '-') &&
+            (needs.release.result == 'success' || needs.plan.outputs.components == '')
+        # Doesn't need the cluster, so the write token stays off the deploy runner
+        runs-on: self-hosted
+        timeout-minutes: 5
+        permissions:
+            contents: write
+        steps:
+            - name: Publish the GitHub release
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+                  VERSION: ${{ needs.plan.outputs.version }}
+              run: |
+                  tag="v${VERSION%-*}"
+                  api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases"
+                  # The token goes to curl through a config on stdin, so it never shows up in process arguments
+                  auth() { printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN"; }
+                  # A run started again by hand finds the release already there
+                  status="$(auth | curl -sS --config - -o /dev/null -w '%{http_code}' "$api/tags/$tag")"
+                  if [ "$status" = 200 ]; then
+                    echo "$tag is already published" >> "$GITHUB_STEP_SUMMARY"
+                    exit 0
+                  fi
+                  [ "$status" = 404 ] || { echo "::error::looking up $tag returned HTTP $status"; exit 1; }
+                  # No jq: it may not be on every CI runner. The tag and sha are digits, dots and hex, so they need no escaping.
+                  body="$(printf '{"tag_name":"%s","target_commitish":"%s","name":"%s","generate_release_notes":true}' "$tag" "$GITHUB_SHA" "$tag")"
+                  url="$(auth | curl -fsS --config - -H "Accept: application/vnd.github+json" --data "$body" "$api" \
+                    | grep -oE '"html_url": *"[^"]*"' | head -1 | sed -E 's/.*"([^"]*)"$/\1/')"
+                  echo "Published [$tag]($url)" >> "$GITHUB_STEP_SUMMARY"

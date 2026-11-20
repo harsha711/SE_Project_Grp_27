@@ -3,8 +3,16 @@
   "version": "1.0.0",
   "description": "Howl2Go: natural-language fast food search with nutrition-aware recommendations",
   "scripts": {
+    "test:performance": "node --test tests/k6/baselines/profiles.test.mjs",
+    "lint:performance": "npm run lint:smoke",
     "test": "echo \"Error: no test specified\" && exit 1",
-    "prepare": "husky"
+    "smoke": "node scripts/performance/run-smoke.mjs",
+    "lint:smoke": "node app/Howl2Go_backend/node_modules/eslint/bin/eslint.js --config scripts/performance/eslint.config.mjs scripts/performance tests/k6",
+    "test:smoke": "node --test tests/k6/*.test.mjs",
+    "test:smoke:unit": "node --test tests/k6/config.test.mjs tests/k6/seed-api.test.mjs",
+    "test:smoke:integration": "node --test tests/k6/smoke.integration.test.mjs",
+    "prepare": "husky",
+    "seed:smoke:api": "node scripts/performance/seed-smoke-api.mjs"
   },
   "repository": {
     "type": "git",

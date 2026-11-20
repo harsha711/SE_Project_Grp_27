@@ -14,7 +14,10 @@
     k3s_is_server: "{{ inventory_hostname == k3s_server_host }}"
     k3s_node_ip: "{{ hostvars[inventory_hostname]['ansible_' + k3s_node_iface].ipv4.address | default('') }}"
     k3s_server_ip: "{{ hostvars[k3s_server_host]['ansible_' + k3s_node_iface].ipv4.address }}"
-    k3s_peers: "{{ ansible_play_hosts_all | map('extract', hostvars, ['ansible_' + k3s_node_iface, 'ipv4', 'address']) | join(',') }}"
+    # Every cluster node in the inventory, not only the hosts in this run: a --limit run must not drop the others
+    # from the firewall rules. Sorted, so the rule and its config file don't change between runs.
+    k3s_nodes: "{{ groups['all'] | difference(groups['db'] | default([])) }}"
+    k3s_peers: "{{ k3s_nodes | map('extract', hostvars, ['ansible_' + k3s_node_iface, 'ipv4', 'address']) | sort | join(',') }}"
   pre_tasks:
     - name: Validate the target before changing it
       ansible.builtin.assert:
@@ -72,15 +75,12 @@
               - deploy/staging
               - deploy/production
               - deploy/namespaces.yaml
+              - monitoring
               - scripts/release
           run_once: true
           delegate_to: localhost
           become: false
           changed_when: false
-
-        - name: Install the K3s platform
-          ansible.builtin.include_role:
-            name: k3s
 
         - name: Create the revision directory
           ansible.builtin.file:
@@ -101,6 +101,53 @@
             dest: "{{ remote_root }}/{{ source_revision.stdout }}/.extracted"
             mode: '0600'
 
+        # One production change at a time: a release under its SLO gate must not have this run restart K3s, change
+        # Traefik, change the database user or restart the backend, and two runs must not both seed the menu. Taken
+        # before the first change on any host and held until the production play ends; a failure releases it.
+        # The holder names this run, not the commit: two runs of one commit would otherwise both get in, and the first
+        # to finish would release the lock while the other is still changing production.
+        - name: Name this run's lock holder
+          when: k3s_is_server
+          ansible.builtin.set_fact:
+            production_lock_holder: "ansible-playbook {{ source_revision.stdout[:12] }} {{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}-{{ 999999 | random }}"
+
+        # With K3s down nothing can be changing production, and before the first production deploy there is nothing
+        # to protect; the production play takes the lock then. Also checked without a db host in the inventory: the
+        # cluster may still run production, and this run still changes K3s, Traefik and monitoring under it.
+        - name: Check whether the cluster is running
+          when: k3s_is_server
+          ansible.builtin.command:
+            argv: [systemctl, is-active, k3s]
+          register: k3s_active
+          changed_when: false
+          failed_when: false
+
+        - name: Look for production in the cluster
+          when: k3s_active.stdout | default('') == 'active'
+          ansible.builtin.command:
+            argv: [/usr/local/bin/k3s, kubectl, get, namespace, production, '--ignore-not-found', '-o', name, '--request-timeout=10s']
+          register: production_namespace
+          changed_when: false
+          # A server that was just started answers after a few seconds.
+          retries: 6
+          delay: 10
+          until: production_namespace.rc == 0
+
+        - name: Take the production lock before changing any host
+          when: production_namespace.stdout | default('') != ''
+          ansible.builtin.command:
+            argv: [bash, "{{ remote_root }}/{{ source_revision.stdout }}/scripts/release/lock.sh", acquire, production]
+          environment:
+            KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+            PATH: "/usr/local/bin:/usr/bin:/bin"
+            LOCK_HOLDER: "{{ production_lock_holder }}"
+          register: production_lock_taken
+          changed_when: false
+
+        - name: Install the K3s platform
+          ansible.builtin.include_role:
+            name: k3s
+
         - name: Build and import images when the revision changes
           ansible.builtin.script:
             cmd: "files/images.sh {{ remote_root }}/{{ source_revision.stdout }}"
@@ -109,14 +156,22 @@
           register: images
           changed_when: "'IMAGES_IMPORTED' in images.stdout"
 
+        # The key goes in on stdin: Ansible puts `environment` values in the command line it runs over SSH, where ps
+        # and -vvv show them. The prefix keeps stdin non-empty: Ansible opens no pipe for empty stdin, and read would
+        # wait on the SSH session's.
         - name: Deploy staging without logging the optional Groq key
           when: k3s_is_server
           ansible.builtin.command:
-            argv: [bash, "{{ remote_root }}/{{ source_revision.stdout }}/deploy/staging/deploy.sh"]
+            argv:
+              - bash
+              - -c
+              - 'IFS= read -r line || true; export GROQ_API_KEY="${line#key=}"; unset line; exec bash "$1"'
+              - deploy
+              - "{{ remote_root }}/{{ source_revision.stdout }}/deploy/staging/deploy.sh"
+            stdin: "key={{ lookup('ansible.builtin.env', 'GROQ_API_KEY') }}"
           environment:
             KUBECONFIG: /etc/rancher/k3s/k3s.yaml
             PATH: "/usr/local/bin:{{ ansible_env.PATH }}"
-            GROQ_API_KEY: "{{ lookup('ansible.builtin.env', 'GROQ_API_KEY') }}"
             # Each node imported this revision's tag, so a new revision rolls the pods and a rerun keeps them
             IMAGE_TAG: "{{ source_revision.stdout }}"
           register: deployment
@@ -197,11 +252,39 @@
           changed_when: false
           failed_when: menu_count.rc != 0 or menu_count.stdout | int <= 0
 
+        # Under the production lock like the rest of this block: a monitoring upgrade during a release would change
+        # what the release gate reads.
+        - name: Install the monitoring stack
+          when: k3s_is_server
+          ansible.builtin.include_role:
+            name: monitoring
+
+        # The release workflows deploy from this runner, since the CI runner can't reach the cluster's API.
+        - name: Install the deploy runner
+          when: k3s_is_server
+          ansible.builtin.include_role:
+            name: runner
+
         - name: Record the successfully deployed image revision
           ansible.builtin.copy:
             content: "{{ source_revision.stdout }}\n"
             dest: "{{ remote_root }}/deployed-revision"
             mode: '0600'
+
+        # Without a db host the production play, which would release the lock, ends at once, and with an inline
+        # inventory (-i "$VCL_HOST,") there is no server group for it to run on at all. So this play releases it.
+        - name: Release the production lock when the inventory has no database host
+          when: groups['db'] | default([]) | length == 0 and production_lock_taken.rc | default(1) == 0
+          ansible.builtin.command:
+            argv: [bash, "{{ remote_root }}/{{ source_revision.stdout }}/scripts/release/lock.sh", release, production]
+          environment:
+            KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+            PATH: "/usr/local/bin:/usr/bin:/bin"
+            LOCK_HOLDER: "{{ production_lock_holder }}"
+          changed_when: false
+      rescue:
+        - name: Release the production lock after a failure
+          ansible.builtin.include_tasks: tasks/release-lock-after-failure.yml
       always:
         - name: Remove the temporary controller archive
           ansible.builtin.file:
@@ -220,16 +303,30 @@
     # The cluster play records each node's private address, on the interface K3s uses. difference() has no fixed
     # order, so the list is sorted to keep the firewall rule and its config file unchanged on a repeat run.
     mongo_peers: "{{ groups['all'] | difference(groups['db']) | map('extract', hostvars, 'k3s_node_address') | sort | join(',') }}"
-  pre_tasks:
-    - name: Validate the database host before changing it
-      ansible.builtin.assert:
-        that:
-          - ansible_distribution == 'Ubuntu'
-          - ansible_distribution_version == '24.04'
-          - ansible_architecture == 'x86_64'
-        fail_msg: Use a dedicated Ubuntu 24.04 amd64 VCL VM for the database.
-  roles:
-    - mongo
+  tasks:
+    - name: Provision the database host under the run's production lock
+      block:
+        - name: Validate the database host before changing it
+          ansible.builtin.assert:
+            that:
+              - ansible_distribution == 'Ubuntu'
+              - ansible_distribution_version == '24.04'
+              - ansible_architecture == 'x86_64'
+            fail_msg: Use a dedicated Ubuntu 24.04 amd64 VCL VM for the database.
+
+        # The cluster play reads every node's address, also those a --limit leaves out, but it doesn't run when the
+        # limit has no cluster node. Stopping here keeps the firewall from being built from a partial list.
+        - name: Require every cluster node's private address
+          ansible.builtin.assert:
+            that: groups['all'] | difference(groups['db']) | map('extract', hostvars) | selectattr('k3s_node_address', 'undefined') | list | length == 0
+            fail_msg: A --limit run that includes the db host has to include at least one cluster node.
+
+        - name: Provision MongoDB
+          ansible.builtin.include_role:
+            name: mongo
+      rescue:
+        - name: Release the production lock after a failure
+          ansible.builtin.include_tasks: tasks/release-lock-after-failure.yml
 
 - name: Deploy production against the database host
   hosts: server
@@ -243,5 +340,28 @@
     - name: Skip production when the inventory has no database host
       ansible.builtin.meta: end_play
       when: groups['db'] | default([]) | length == 0
-  roles:
-    - production
+  tasks:
+    # Released in always, also when taking it fails: the first play may already hold it under this name, and releasing
+    # leaves a lock held by anyone else alone.
+    - name: Deploy production under the lock
+      block:
+        # Already held since the first play, unless this is the cluster's first production deploy. Taking it again
+        # under the same name renews it.
+        - name: Take the production lock
+          ansible.builtin.command:
+            argv: [bash, "{{ revision_dir }}/scripts/release/lock.sh", acquire, production]
+          environment: &production_lock
+            KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+            PATH: "/usr/local/bin:/usr/bin:/bin"
+            LOCK_HOLDER: "{{ production_lock_holder }}"
+          changed_when: false
+
+        - name: Deploy production
+          ansible.builtin.include_role:
+            name: production
+      always:
+        - name: Release the production lock
+          ansible.builtin.command:
+            argv: [bash, "{{ revision_dir }}/scripts/release/lock.sh", release, production]
+          environment: *production_lock
+          changed_when: false

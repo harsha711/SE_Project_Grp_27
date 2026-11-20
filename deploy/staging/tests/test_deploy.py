@@ -165,6 +165,51 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
                     self.assertIn("wasn't rewritten to :0f3c9a1", result.stderr)
                     self.assertFalse(self.calls.exists())
 
+    def test_image_registry_reaches_the_app_and_seed(self):
+        for registry in ('ghcr.io/owner', 'localhost:5000/team/apps'):
+            with self.subTest(registry=registry):
+                for name in ('applied', 'created', 'calls'):
+                    (self.root / name).unlink(missing_ok=True)
+                self.env['IMAGE_REGISTRY'] = registry
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                applied = (self.root / 'applied').read_text()
+                self.assertEqual(re.findall(r'image: (\S*howl2go-\S+)', applied),
+                                 [f'{registry}/howl2go-backend:0f3c9a1', f'{registry}/howl2go-frontend:0f3c9a1'])
+                self.assertIn('image: mongo:4.4.30\n', applied)
+                self.assertEqual(re.findall(r'image: (\S*howl2go-\S+)', (self.root / 'created').read_text()),
+                                 [f'{registry}/howl2go-backend:0f3c9a1'])
+
+    def test_empty_image_registry_keeps_the_images_on_the_nodes(self):
+        self.env['IMAGE_REGISTRY'] = ''
+        result = self.run_deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.images_and_versions('applied')[0], ['howl2go-backend:0f3c9a1', 'howl2go-frontend:0f3c9a1'])
+        self.assertEqual(self.images_and_versions('created')[0], ['howl2go-backend:0f3c9a1'])
+
+    def test_invalid_image_registry_changes_nothing(self):
+        for registry in ('GHCR.io/owner', 'ghcr.io/Owner', 'ghcr.io/owner/', '/owner', 'ghcr.io//owner',
+                         'https://ghcr.io/owner', 'ghcr.io/o|x', 'ghcr.io/o&x', 'ghcr.io/o\\1', 'ghcr.io/owner;rm',
+                         'ghcr.io/owner x', 'ghcr.io/owner\nimage: evil', '-ghcr.io'):
+            with self.subTest(registry=registry):
+                self.env['IMAGE_REGISTRY'] = registry
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('IMAGE_REGISTRY must be lowercase', result.stderr)
+                self.assertFalse(self.calls.exists())
+
+    def test_every_app_pod_can_use_the_pull_secret(self):
+        result = self.run_deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'applied').read_text().count('- name: ghcr-pull\n'), 2)
+        self.assertIn('- name: ghcr-pull\n', (self.root / 'created').read_text())
+
+    def test_failed_job_hint_keeps_the_registry(self):
+        self.env.update(EXISTING_SECRET='true', EXISTING_JOB='true', FAILED_JOB='true', IMAGE_REGISTRY='ghcr.io/owner')
+        result = self.run_deploy()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('IMAGE_REGISTRY=ghcr.io/owner IMAGE_TAG=0f3c9a1 deploy/staging/deploy.sh', result.stderr)
+
     def test_secret_lookup_error_does_not_attempt_creation(self):
         self.env['SECRET_ERROR'] = 'true'
         result = self.run_deploy()
@@ -186,6 +231,23 @@ class K3dUpTests(unittest.TestCase):
                                             env=dict(env, IMAGE_TAG=tag), capture_output=True, text=True)
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertFalse(calls.exists())
+
+    def test_a_registry_left_in_the_shell_is_not_used(self):
+        with tempfile.TemporaryDirectory() as temp:
+            applied = Path(temp) / 'applied'
+            for tool in ('k3d', 'docker'):
+                (Path(temp) / tool).write_text('#!/bin/bash\n')
+                (Path(temp) / tool).chmod(0o700)
+            (Path(temp) / 'kubectl').write_text(
+                f'#!/bin/bash\nif [ "$1" = apply ] && [ "${{@: -1}}" = - ]; then cat >> "{applied}"; fi\n')
+            (Path(temp) / 'kubectl').chmod(0o700)
+            env = dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}",
+                       IMAGE_TAG='0f3c9a1', IMAGE_REGISTRY='ghcr.io/owner')
+            result = subprocess.run(['bash', str(SCRIPT.parents[1] / 'local/k3d-up.sh')],
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(re.findall(r'image: (\S*howl2go-\S+)', applied.read_text()),
+                             ['howl2go-backend:0f3c9a1', 'howl2go-frontend:0f3c9a1'])
 
 
 if __name__ == '__main__':
