@@ -19,6 +19,14 @@ def policy(nodes):
             if address.is_loopback or address.is_unspecified or address.is_multicast or address.is_link_local:
                 raise ValueError('invalid_node_address')
             addresses.add(str(address) + ('/32' if address.version == 4 else '/128'))
+        annotations = node.get('metadata', {}).get('annotations', {})
+        if annotations.get('flannel.alpha.coreos.com/backend-type') == 'vxlan':
+            # Cross-node host traffic is masqueraded to flannel.1, the reserved
+            # subnet base. Allow that /32, never the subnet containing app pods.
+            subnet = ipaddress.ip_network(node['spec']['podCIDR'], strict=True)
+            if subnet.version != 4 or subnet.prefixlen != 24 or not subnet.is_private:
+                raise ValueError('unsupported_flannel_subnet')
+            addresses.add(str(subnet.network_address) + '/32')
     return {
         'apiVersion': 'networking.k8s.io/v1', 'kind': 'NetworkPolicy',
         'metadata': {'name': 'prometheus-trusted-ingress', 'namespace': 'monitoring'},

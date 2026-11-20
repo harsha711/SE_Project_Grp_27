@@ -1,4 +1,5 @@
 import importlib.util
+import ipaddress
 from pathlib import Path
 import unittest
 
@@ -29,6 +30,28 @@ class PolicyTests(unittest.TestCase):
         ])
         self.assertEqual(result['spec']['policyTypes'], ['Ingress'])
         self.assertNotIn('egress', result['spec'])
+
+    def test_flannel_host_routes_allow_reserved_bases_but_no_application_pod_range(self):
+        data = nodes('10.40.0.10', '10.40.0.11')
+        for index, node in enumerate(data['items']):
+            node['metadata'] = {'annotations': {'flannel.alpha.coreos.com/backend-type': 'vxlan'}}
+            node['spec'] = {'podCIDR': f'10.42.{index}.0/24'}
+        result = module.policy(data)
+        cidrs = {row['ipBlock']['cidr'] for row in result['spec']['ingress'][1]['from']}
+        self.assertEqual(cidrs, {'10.40.0.10/32', '10.40.0.11/32', '10.42.0.0/32', '10.42.1.0/32'})
+        for pod in ['10.42.0.2', '10.42.0.254', '10.42.1.2', '10.42.1.254']:
+            self.assertFalse(any(ipaddress.ip_address(pod) in ipaddress.ip_network(cidr) for cidr in cidrs))
+        data['items'].pop(0)
+        remaining = module.policy(data)['spec']['ingress'][1]['from']
+        self.assertEqual({row['ipBlock']['cidr'] for row in remaining}, {'10.40.0.11/32', '10.42.1.0/32'})
+
+    def test_invalid_flannel_subnets_refuse_to_render_a_policy(self):
+        for subnet in [None, '', '10.42.0.2/24', '10.42.0.0/16', '8.8.8.0/24', 'fd00::/64']:
+            data = nodes('10.40.0.10')
+            data['items'][0].update(metadata={'annotations': {'flannel.alpha.coreos.com/backend-type': 'vxlan'}},
+                                    spec={'podCIDR': subnet})
+            with self.subTest(subnet=subnet), self.assertRaises(ValueError):
+                module.policy(data)
 
     def test_malformed_or_missing_node_addresses_never_generate_a_policy(self):
         for value in [{}, {'items': []}, {'items': [{'status': {'addresses': []}}]},

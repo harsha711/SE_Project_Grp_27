@@ -18,7 +18,11 @@ check, run and execution labels. Credentials and request bodies are excluded.
 
 The installer applies `prometheus-trusted-ingress` before enabling the internal
 remote-write receiver. It permits TCP 9090 from the monitoring namespace and
-exact cluster-node InternalIP addresses. Monitoring also retains port 8080 for
+exact cluster-node InternalIP addresses. On this K3s IPv4 VXLAN setup, it also
+allows each node's reserved Flannel subnet-base address as a single `/32`,
+because cross-node host traffic is masqueraded to that address. It validates
+the node's private `/24` pod subnet and never allows that whole pod range.
+Monitoring also retains port 8080 for
 the config reloader scrape. Application and preview pods are not
 allowed to read or write Prometheus. K3s network-policy enforcement must be
 active. The Ansible role reconciles the allowlist on every run; after a manual
