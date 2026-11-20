@@ -55,6 +55,9 @@ jobs:
               run: docker logout ghcr.io
 
     staging:
+        permissions:
+            contents: read
+            actions: read
         needs: build
         concurrency:
             group: staging-release
@@ -156,6 +159,22 @@ jobs:
               with:
                   name: staging-smoke-${{ github.run_id }}-${{ github.run_attempt }}
                   path: artifacts/k6/
+                  if-no-files-found: ignore
+            - name: Report staging performance observations
+              id: performance_report
+              if: always() && (steps.staging_sli.outcome == 'success' || steps.staging_sli.outcome == 'failure')
+              continue-on-error: true
+              timeout-minutes: 2
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+              run: python3 scripts/release/report_performance.py
+            - name: Keep the performance comparison
+              if: always()
+              continue-on-error: true
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: staging-comparison-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: artifacts/release-comparisons/${{ github.run_id }}.${{ github.run_attempt }}/
                   if-no-files-found: ignore
             - name: Remove this job's downloaded k6
               if: always()
