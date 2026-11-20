@@ -96,6 +96,8 @@ import json, os, sys
 from pathlib import Path
 if Path(os.environ["FAIL_SETUP"]).exists():
     sys.exit(1)
+# The run already holds the production lock, so the script must work under its name.
+assert os.environ["LOCK_HOLDER"] == "ansible-playbook test", os.environ.get("LOCK_HOLDER")
 state = Path(os.environ["STATE"])
 data = json.loads(state.read_text())
 for name in ("backend-blue", "backend-green", "frontend-blue", "frontend-green"):
@@ -132,14 +134,15 @@ class ProductionRerunTests(unittest.TestCase):
         shutil.copy(TASKS / "count.yml", root / "count.yml")
         (root / "play.yml").write_text(yaml.safe_dump([{
             "hosts": "localhost", "gather_facts": False,
-            "vars": {"db_host": "db1", "revision_dir": str(root), "source_revision": {"stdout": REVISION}},
+            "vars": {"db_host": "db1", "revision_dir": str(root), "source_revision": {"stdout": REVISION},
+                     "production_lock_holder": "ansible-playbook test"},
             "tasks": [{"ansible.builtin.include_tasks": str(root / "main.yml")}]}]))
         seed = root / "deploy/staging/seed/seed-job.yaml"
         seed.parent.mkdir(parents=True)
         shutil.copy(Path(__file__).resolve().parents[2] / "staging/seed/seed-job.yaml", seed)
         (root / "inventory").write_text(
             "localhost ansible_connection=local\n"
-            "db1 ansible_connection=local mongo_user=howl2go mongo_password=pw mongo_bind_ip=10.40.128.20\n")
+            "db1 ansible_connection=local mongo_app_user=howl2go mongo_app_password=pw mongo_bind_ip=10.40.128.20\n")
         self.cmd = ["ansible-playbook", "-i", str(root / "inventory"), str(root / "play.yml")]
         self.env = dict(os.environ, STATE=str(self.state), ANSIBLE_NOCOLOR="1", FAIL_SETUP=str(self.fail_setup),
                         PATH=f"{root}:{os.environ['PATH']}")

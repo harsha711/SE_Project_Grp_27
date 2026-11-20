@@ -1,0 +1,32 @@
+name: Server SLI evidence CI
+
+on:
+  push:
+    branches: [main, dev, 'release-*', 'release/*']
+    paths:
+      - 'scripts/resilience/server_sli.py'
+      - 'scripts/resilience/tests/test_server_sli.py'
+      - '.github/workflows/server-sli-ci.yml'
+  pull_request:
+    paths:
+      - 'scripts/resilience/server_sli.py'
+      - 'scripts/resilience/tests/test_server_sli.py'
+      - '.github/workflows/server-sli-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-sli-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  server-sli:
+    runs-on: self-hosted
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check syntax
+        run: python3 -m compileall -q scripts/resilience/server_sli.py
+      - name: Test policy and evidence without cluster access
+        run: python3 -m unittest discover -s scripts/resilience/tests -p test_server_sli.py -v

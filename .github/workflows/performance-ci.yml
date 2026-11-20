@@ -1,0 +1,45 @@
+name: Performance tooling CI
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - 'tests/k6/baselines/**'
+      - 'scripts/performance/**'
+      - '.github/workflows/performance-ci.yml'
+      - 'package.json'
+      - '.lintstagedrc.json'
+      - 'app/Howl2Go_backend/package*.json'
+  pull_request:
+    paths:
+      - 'tests/k6/baselines/**'
+      - 'scripts/performance/**'
+      - '.github/workflows/performance-ci.yml'
+      - 'package.json'
+      - '.lintstagedrc.json'
+      - 'app/Howl2Go_backend/package*.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref_name, github.sha) }}
+  cancel-in-progress: true
+
+jobs:
+  performance-tooling:
+    runs-on: self-hosted
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          # No npm cache: the self-hosted runner already keeps ~/.npm between jobs
+      - name: Install existing lint tooling
+        run: npm ci --ignore-scripts
+        working-directory: app/Howl2Go_backend
+      - name: Lint performance tooling
+        run: npm run lint:performance
+      - name: Test traffic profiles and measurement helpers
+        run: npm run test:performance

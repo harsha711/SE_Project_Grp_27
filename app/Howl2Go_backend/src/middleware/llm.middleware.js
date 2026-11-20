@@ -1,4 +1,4 @@
-import { llmService } from '../services/llm.service.js';
+import { llmService, ProviderUnavailableError } from '../services/llm.service.js';
 import { hasSearchCriteria } from '../utils/searchCriteria.js';
 
 /**
@@ -14,9 +14,9 @@ import { hasSearchCriteria } from '../utils/searchCriteria.js';
  */
 export const parseLLMQuery = async (req, res, next) => {
   try {
-    const { query } = req.body;
+    const { query } = req.body ?? {};
 
-    if (!query || typeof query !== 'string') {
+    if (typeof query !== 'string' || !query.trim()) {
       return res.status(400).json({
         success: false,
         error: 'Query parameter is required and must be a string',
@@ -39,11 +39,12 @@ export const parseLLMQuery = async (req, res, next) => {
 
     next();
   } catch (error) {
-    console.error('LLM Middleware Error:', error);
-    return res.status(500).json({
+    const unavailable = error instanceof ProviderUnavailableError;
+    console.error('LLM Middleware Error:', error.name);
+    return res.status(unavailable ? 503 : 500).json({
       success: false,
       error: 'Failed to parse query',
-      message: error.message
+      message: unavailable ? error.message : 'An internal error prevented processing the query'
     });
   }
 };
