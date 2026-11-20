@@ -239,6 +239,14 @@ class GithubTests(unittest.TestCase):
         )
         self.assertIsNone(calls[1].get_header("Authorization"))
 
+    def test_threshold_equality_is_not_a_regression(self):
+        before = report()
+        after = report()
+        for key in ["core_p95_seconds", "auth_p95_seconds"]:
+            after["client"][key] = before["client"][key] * 1.2
+        after["client"]["achieved_rps"] = before["client"]["achieved_rps"] * 0.95
+        self.assertEqual(module.compare(before, after, True)["flags"], [])
+
     def test_previous_run_selection_excludes_self_wrong_branch_and_expired_artifacts(
         self,
     ):

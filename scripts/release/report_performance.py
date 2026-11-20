@@ -362,6 +362,7 @@ class Github:
                     "run_id": f"{run['id']}.{attempt}",
                     "version": run["head_sha"],
                     "execution": "github-actions",
+                    "release": run["head_branch"],
                 },
                 {
                     "workflow_run": run["id"],
@@ -391,8 +392,14 @@ def compare(reference, candidate, same_context):
             "ratio": ratio,
             "change_percent": (ratio - 1) * 100,
         }
-        if (key == "achieved_rps" and ratio < 0.95) or (
-            key != "achieved_rps" and ratio > 1.2
+        if (
+            key == "achieved_rps"
+            and ratio < 0.95
+            and not math.isclose(ratio, 0.95, rel_tol=1e-12)
+        ) or (
+            key != "achieved_rps"
+            and ratio > 1.2
+            and not math.isclose(ratio, 1.2, rel_tol=1e-12)
         ):
             result["flags"].append(key + "_change")
     result["status"] = "observed_changes"
