@@ -73,11 +73,12 @@ metadata does not make it isolated. Do not change the database of an existing
 shared staging backend to run a baseline. Its live Service and frontend would
 then use a different set of accounts and carts.
 
-Supported dedicated deployment is tracked in [the deployment prerequisite](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/186)
-and its [focused deployment PR](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/190).
-This integration branch does not include that deployment implementation. Live
-reproduction requires a reviewed dedicated VM setup that the deployment owner
-has validated; the default shared-staging configuration fails the guard.
+The merged [dedicated experiment deployment](../../../deploy/ansible/README.md)
+uses `STAGING_DEPLOYMENT_MODE=experiment` with an explicit dedicated-VM
+acknowledgement and expected cluster UID. It renders `howl2go-staging` on that
+reservation and refuses a production workload. Follow that supported deployment
+path; the default shared-staging configuration intentionally fails this runner's
+database guard. Validate the reservation and monitoring before live reproduction.
 
 Before running load, confirm a dedicated VM with no production app workload,
 a permanently configured isolated database, active normal-user fixture accounts,
