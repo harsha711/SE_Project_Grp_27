@@ -1,9 +1,13 @@
 # Dedicated staging capacity and scaling study
 
-This operator-run study requires the merged baseline runner and measured gate
-controller (#152/#197) plus the dedicated experiment deployment (#190). Keep its
-PR draft until those prerequisites are integrated; it cannot run on ordinary
-shared staging or production. It is separate from the release workflow.
+This operator-run study requires the baseline runner (#152), the dedicated
+experiment deployment (#190), and the manual safety helpers shipped with this
+study. Keep its PR draft until those prerequisites and live acceptance are
+integrated. It cannot run on ordinary shared staging or production.
+
+It does not require the superseded controller/exporter/additional-runner stack
+(#195/#197/#201/#204/#205). Keep `manual_cluster.py` and `dataset-receipt.mjs` with
+the reviewed root-owned study installation. It is separate from release gates.
 
 The protocol is recorded before measurement: compare one and two backend replicas
 at 10, 20, 40, 80 and 160 offered requests/second. Each step has a 30-second warmup,
@@ -28,7 +32,7 @@ Static-baseline comparability can fail while replicas intentionally change; pres
 that raw result, use the separate HPA timeline, and never relabel it a qualified baseline.
 Missing metrics or absent scaling transitions remain explicit, not zero-delay success.
 
-From a reviewed root-owned complete controller installation, with a root-private
+From a reviewed root-owned manual-study installation, with a root-private
 JSON environment containing the validated dedicated URLs, dataset, candidate/reference
 pins and cluster UID:
 

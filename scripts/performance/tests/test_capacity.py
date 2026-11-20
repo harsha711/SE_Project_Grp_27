@@ -141,7 +141,7 @@ class CapacityContracts(unittest.TestCase):
 
         fake = SimpleNamespace(
             Cluster=Cluster,
-            Supervisor=SimpleNamespace(),
+            ProcessGroups=SimpleNamespace(),
             receipt=lambda *a: None,
             targets=lambda *a: None,
             validate=lambda *a: None,
@@ -159,7 +159,7 @@ class CapacityContracts(unittest.TestCase):
 
         clock = itertools.count(0, 100)
         with (
-            patch.dict(sys.modules, staging_gate=fake),
+            patch.dict(sys.modules, manual_cluster=fake),
             patch("capacity.time.monotonic", side_effect=lambda: next(clock)),
             patch("capacity.subprocess.Popen", side_effect=fail),
         ):

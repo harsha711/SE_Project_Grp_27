@@ -113,8 +113,8 @@ def execute(
     root, env, output, plan, lease_path=Path("/var/lib/howl2go-gate/jobs/lease")
 ):
     plan = protocol(plan["rates"], plan["seconds"], plan["replicas"])
-    # Import only after argument validation; this explicit runtime prerequisite is #197.
-    from staging_gate import Cluster, Supervisor, receipt, targets, validate
+    # Import only after argument validation; manual support does not activate a release runner.
+    from manual_cluster import Cluster, ProcessGroups, receipt, targets, validate
 
     validate({**env, "GATE_RUN_ID": "capacity-study"})
     metadata = json.loads(Path(env["PERF_METADATA_FILE"]).read_text())
@@ -316,8 +316,8 @@ def execute(
                         last = time.monotonic()
                     time.sleep(1)
             finally:
-                Supervisor.stop(child)
-            need(not Supervisor.exists(child.pid), "owned_load_process_still_running")
+                ProcessGroups.stop(child)
+            need(not ProcessGroups.exists(child.pid), "owned_load_process_still_running")
         path = output / "cases/vcl" / label / "report.json"
         need(path.is_file(), "missing_case_report")
         raw = path.read_bytes()
