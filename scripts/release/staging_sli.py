@@ -60,8 +60,13 @@ def client_measurement(data, limits):
               'core_p95_under_limit': core < limits['BACKEND_CORE_MAX_P95_SECONDS'],
               'auth_p95_under_limit': auth < limits['BACKEND_AUTH_MAX_P95_SECONDS'],
               'no_dropped_iterations': dropped == 0}
+    elapsed = metrics.get('release_elapsed_ms', {}).get('values', {}).get('max')
+    if elapsed is not None:
+        need(type(elapsed) in (int, float) and math.isfinite(elapsed) and elapsed >= 0, 'invalid_client_measurement')
+    seconds = max(limits['WINDOW_SECONDS'], elapsed / 1000) if elapsed is not None else None
     return dict(requests=requests, failures=failures, error_ratio=ratio, dropped_iterations=dropped,
-                core_p95_seconds=core, auth_p95_seconds=auth, checks=checks, passed=all(checks.values()))
+                core_p95_seconds=core, auth_p95_seconds=auth, checks=checks, passed=all(checks.values()),
+                measured_seconds=seconds, achieved_rps=requests / seconds if seconds else None)
 
 
 def run_load(config, env, directory):
