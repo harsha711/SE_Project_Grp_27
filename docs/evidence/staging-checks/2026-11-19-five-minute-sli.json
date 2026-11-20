@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "execution": "manual-job-step-validation",
+  "application_commit": "a4f143973f9ff2e9a52dc5a3e389bf3dce9aec4d",
+  "gate_source": "50d3a202b90d51a9b96d4683d26e8e09f7f82e26",
+  "metrics_source": "ee5748e0038a8734c7699a405745b609e1c795d2",
+  "base_commit": "77064681e730cffec282afed21b6e31ec7575be0",
+  "steps": [
+    "deploy/staging/deploy.sh with commit SHA as IMAGE_TAG",
+    "dedicated account provisioning through the API",
+    "smoke via scripts/performance/run-smoke.mjs",
+    "scripts/release/staging_sli.py with release branch/run/attempt metadata",
+    "scripts/release/publish_check.py with actual gate outcome"
+  ],
+  "workload": {
+    "seconds": 300,
+    "requests_per_second": 5,
+    "cart_login_profile_percent": [
+      80,
+      10,
+      10
+    ]
+  },
+  "fault": {
+    "error_rate": 0.25,
+    "delay_start_seconds": 180
+  },
+  "cases": [
+    {
+      "case": "healthy",
+      "run_id": "1795131429.1",
+      "smoke_exit": 0,
+      "gate_exit": 0,
+      "passed": true,
+      "publication_exit": 0,
+      "client": {
+        "requests": 1500,
+        "failures": 0,
+        "error_ratio": 0.0,
+        "dropped_iterations": 0,
+        "core_p95_seconds": 0.03189509025,
+        "auth_p95_seconds": 0.3689769649,
+        "checks": {
+          "enough_requests": true,
+          "all_operations_measured": true,
+          "error_ratio_within_budget": true,
+          "core_p95_under_limit": true,
+          "auth_p95_under_limit": true,
+          "no_dropped_iterations": true
+        },
+        "passed": true
+      },
+      "server_pass": true
+    },
+    {
+      "case": "error-rate",
+      "run_id": "1795131430.1",
+      "smoke_exit": 0,
+      "gate_exit": 1,
+      "passed": false,
+      "publication_exit": 0,
+      "client": {
+        "requests": 1500,
+        "failures": 236,
+        "error_ratio": 0.15733333333333333,
+        "dropped_iterations": 0,
+        "core_p95_seconds": 0.03188337935,
+        "auth_p95_seconds": 0.34818942365,
+        "checks": {
+          "enough_requests": true,
+          "all_operations_measured": true,
+          "error_ratio_within_budget": false,
+          "core_p95_under_limit": true,
+          "auth_p95_under_limit": true,
+          "no_dropped_iterations": true
+        },
+        "passed": false
+      },
+      "server_pass": false
+    }
+  ],
+  "report_sha256": {
+    "healthy": "a8c66f8c033abd7d874dee56a33e0c9fd58338c9372b06b95334cd767f754d7a",
+    "error-rate": "d361d193dd09aadd92db131843e18d963becdf2861d6711400a3b55d9463d6c7"
+  },
+  "console_sha256": "c1e9f055161f6949f473241d7b0b345a8abca4ddbfa1ad0536082660b3e24f66",
+  "cleanup": {
+    "restored": true,
+    "template_restored": true,
+    "ready_replicas": 2,
+    "fault_overrides_absent": true
+  },
+  "health": {
+    "live": 200,
+    "ready": 200
+  },
+  "production_app_pods": 0,
+  "scope_limits": [
+    "One dedicated K3s node with co-located applications and monitoring.",
+    "Manual job-step execution; not an actual release-branch Actions run.",
+    "Used locally built commit-tagged images; GHCR authentication/pull was not exercised.",
+    "No production deployment, pod deletion or database outage."
+  ]
+}

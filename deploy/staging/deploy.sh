@@ -24,6 +24,19 @@ if [[ ! "$tag" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$ ]]; then
   echo "IMAGE_TAG must be 1-63 letters, digits, '.', '_' or '-', starting and ending alphanumeric" >&2
   exit 2
 fi
+mode="${STAGING_DEPLOYMENT_MODE:-standard}"
+if [[ "$mode" != standard && "$mode" != experiment ]]; then
+  echo 'STAGING_DEPLOYMENT_MODE must be standard or experiment' >&2
+  exit 2
+fi
+if [[ "$mode" == experiment ]] && { [[ "${DEDICATED_EXPERIMENT_VM:-}" != true ]] ||
+   ! [[ "${EXPECTED_CLUSTER_UID:-}" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]; }; then
+  echo 'Experiment mode requires a dedicated VM acknowledgement and EXPECTED_CLUSTER_UID' >&2
+  exit 2
+fi
+database=howl2go
+[[ "$mode" != experiment ]] || database=howl2go-staging
+
 # The manifests carry a placeholder tag; rewriting it on every run keeps a re-run on the tag it was given.
 render() {
   local out
@@ -33,6 +46,17 @@ render() {
     echo "$1: an image line wasn't rewritten to :$tag" >&2
     return 1
   fi
+  if [[ "$mode" == experiment && "$1" == backend.yaml ]]; then
+    # The explicit value is also checked by the experiment runtime guards.
+    [[ "$out" == *$'\n          env:\n'* ]] || { echo 'backend env anchor missing' >&2; return 1; }
+    local env_block=$'          env:\n            - name: MONGODB_URI\n              value: mongodb://mongo:27017/howl2go-staging'
+    out="${out/          env:/$env_block}"
+  fi
+  if [[ "$mode" == experiment && "$1" == seed/seed-job.yaml ]]; then
+    [[ "$out" == *$'\n          envFrom:\n'* ]] || { echo 'seed env anchor missing' >&2; return 1; }
+    local seed_env=$'          env:\n            - name: MONGODB_URI\n              value: mongodb://mongo:27017/howl2go-staging\n          envFrom:'
+    out="${out/          envFrom:/$seed_env}"
+  fi
   printf '%s\n' "$out"
 }
 # Rendered before any kubectl call, so a manifest the pattern misses changes nothing.
@@ -40,10 +64,21 @@ app_manifests="$(for manifest in *.yaml; do render "$manifest" || exit 1; echo -
 seed_manifest="$(render seed/seed-job.yaml)"
 repo="$(git rev-parse --show-toplevel 2>/dev/null || (cd ../.. && pwd))"
 
+source ./experiment-preflight.sh
+validate_experiment_deployment
+
 kubectl apply -f ../namespaces.yaml
+if [[ "$mode" == experiment && -z "$owner" ]]; then
+  kubectl annotate namespace staging "howl2go.dev/experiment-cluster=$EXPECTED_CLUSTER_UID"
+fi
 
 # Generated once, then left alone so re-runs don't log everyone out
-existing_secret="$(kubectl get secret backend-secrets -n "$ns" --ignore-not-found -o name)"
+if [[ "$mode" == experiment ]]; then
+  # Keep the validated absence/existence; a concurrent create must fail, not be adopted.
+  existing_secret="$existing"
+else
+  existing_secret="$(kubectl get secret backend-secrets -n "$ns" --ignore-not-found -o name)"
+fi
 if [[ -z "$existing_secret" ]]; then
   jwt_secret="$(openssl rand -hex 32 | tr -d '\n' | openssl base64 -A)"
   refresh_secret="$(openssl rand -hex 32 | tr -d '\n' | openssl base64 -A)"
@@ -55,7 +90,7 @@ if [[ -z "$existing_secret" ]]; then
   "apiVersion": "v1", "kind": "Secret",
   "metadata": {"name": "backend-secrets"},
   "type": "Opaque",
-  "stringData": {"MONGODB_URI": "mongodb://mongo:27017/howl2go"},
+  "stringData": {"MONGODB_URI": "mongodb://mongo:27017/$database"},
   "data": {
     "JWT_SECRET": "$jwt_secret",
     "JWT_REFRESH_SECRET": "$refresh_secret",
