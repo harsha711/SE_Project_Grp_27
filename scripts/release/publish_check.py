@@ -23,7 +23,9 @@ def require(value):
 
 def labels(env):
     require(env.get('CHECK_OUTCOME') in ('success', 'failure'))
-    return check_identity(env)
+    name = env.get('CHECK_NAME', 'staging-sli')
+    require(name in ('staging-sli', 'backend-pod-recovery'))
+    return check_identity(env, name)
 
 
 def number(value, maximum=None):
@@ -37,6 +39,17 @@ def metrics(report, identity, outcome):
     require(not report['passed'] or outcome == 'success')
     client, server = report.get('client'), report.get('server')
     complete = isinstance(client, dict) and isinstance(server, dict) and server.get('evidence_complete') is True
+    if identity['check'] == 'backend-pod-recovery':
+        cleanup = report.get('cleanup')
+        complete = complete and all(report.get(key) is True for key in
+            ['delete_confirmed', 'load_stopped', 'lock_released']) and isinstance(cleanup, dict) and cleanup.get('verified') is True
+        complete = complete and all(key in report for key in ['recovery_seconds', 'readiness_seconds', 'stable_seconds'])
+        if complete:
+            bounds = report['limits']
+            complete = (0 < number(bounds['recovery_seconds']) and 0 < number(bounds['stable_seconds']) and
+                        number(report['recovery_seconds']) <= bounds['recovery_seconds'] and
+                        number(report['readiness_seconds']) <= bounds['recovery_seconds'] and
+                        number(report['stable_seconds']) >= bounds['stable_seconds'])
     require(not report['passed'] or (complete and client.get('passed') is True and server.get('server_slo_pass') is True))
     result = {'release_check_passed': int(report['passed']), 'release_check_complete': int(complete)}
     for key in ['started_at', 'ended_at']:
@@ -51,6 +64,18 @@ def metrics(report, identity, outcome):
         result['release_check_auth_p95_seconds'] = number(client['auth_p95_seconds'])
     if 'recovery_seconds' in report:
         result['release_check_recovery_seconds'] = number(report['recovery_seconds'])
+    if identity['check'] == 'backend-pod-recovery':
+        result['release_check_recovery_complete'] = int(complete)
+        if 'readiness_seconds' in report:
+            result['release_check_readiness_seconds'] = number(report['readiness_seconds'])
+        observed = report.get('traffic_observed', {})
+        if client is None and observed:
+            requests = number(observed['requests'])
+            failures = number(observed['failures'], requests)
+            result['release_check_requests'] = requests
+            if requests: result['release_check_error_ratio'] = failures / requests
+        if client is not None or observed:
+            result['release_check_dropped_iterations'] = number((client or observed)['dropped_iterations'])
     if 'fault_at' in report:
         result['release_check_fault_seconds'] = number(report['fault_at'])
     return result
@@ -99,6 +124,8 @@ def verify(url, identity, values, started):
 def main(env):
     identity = labels(env)
     directory = ROOT / 'artifacts/release-checks' / identity['run_id']
+    if identity['check'] != 'staging-sli':
+        directory /= identity['check']
     path = directory / 'report.json'
     if path.exists():
         require(path.stat().st_size <= 1048576)

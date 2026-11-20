@@ -61,6 +61,38 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(values['release_check_fault_seconds'], 1795046400)
         self.assertEqual(values['release_check_recovery_seconds'], 8)
 
+    def test_recovery_identity_is_separate_and_rejects_arbitrary_paths(self):
+        labels = publish.labels({**ENV, 'CHECK_NAME': 'backend-pod-recovery'})
+        self.assertEqual(labels['check'], 'backend-pod-recovery')
+        for name in ['../staging-sli', '', 'production', 'unknown']:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                publish.labels({**ENV, 'CHECK_NAME': name})
+
+    def test_recovery_pass_requires_complete_recovery_and_cleanup(self):
+        labels = publish.labels({**ENV, 'CHECK_NAME': 'backend-pod-recovery'})
+        value = report(); value.update(labels)
+        with self.assertRaises(ValueError): publish.metrics(value, labels, 'success')
+        value.update(delete_confirmed=True, load_stopped=True, lock_released=True,
+                     cleanup={'verified': True}, recovery_seconds=8, readiness_seconds=5, stable_seconds=30,
+                     limits={'recovery_seconds': 180, 'stable_seconds': 30})
+        value['client']['dropped_iterations'] = 0
+        metrics = publish.metrics(value, labels, 'success')
+        self.assertEqual(metrics['release_check_recovery_seconds'], 8)
+        self.assertEqual(metrics['release_check_readiness_seconds'], 5)
+        self.assertEqual(metrics['release_check_recovery_complete'], 1)
+        value['cleanup']['verified'] = False
+        with self.assertRaises(ValueError): publish.metrics(value, labels, 'success')
+
+    def test_failed_recovery_retains_observed_counts_without_fake_latency(self):
+        labels = publish.labels({**ENV, 'CHECK_NAME': 'backend-pod-recovery'})
+        value = {**report(False), **labels, 'client': None, 'server': None,
+                 'traffic_observed': {'requests': 400, 'failures': 4, 'dropped_iterations': 0}}
+        metrics = publish.metrics(value, labels, 'failure')
+        self.assertEqual(metrics['release_check_requests'], 400)
+        self.assertEqual(metrics['release_check_error_ratio'], 0.01)
+        self.assertEqual(metrics['release_check_complete'], 0)
+        self.assertNotIn('release_check_core_p95_seconds', metrics)
+
     def test_publication_failure_keeps_original_verdict_and_receipt(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(publish, 'ROOT', Path(directory)):
             path = Path(directory) / 'artifacts/release-checks/123.1'
