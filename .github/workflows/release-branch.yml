@@ -67,6 +67,8 @@ jobs:
         # The cluster's own runner, the only machine that reaches its Kubernetes API
         runs-on: deploy
         environment: staging
+        env:
+            RELEASE_CHECK_METRICS: 'true'
         # deploy.sh waits up to 180 s each for MongoDB, the seed Job, the backend and the frontend, then the
         # smoke check takes about a minute plus downloads; the SLI window adds five minutes
         timeout-minutes: 35
@@ -170,6 +172,22 @@ jobs:
               with:
                   name: staging-smoke-${{ github.run_id }}-${{ github.run_attempt }}
                   path: artifacts/k6/
+                  if-no-files-found: ignore
+            - name: Publish staging check result
+              if: always() && (steps.staging_sli.outcome == 'success' || steps.staging_sli.outcome == 'failure')
+              continue-on-error: true
+              env:
+                  CHECK_OUTCOME: ${{ steps.staging_sli.outcome }}
+              run: python3 scripts/release/publish_check.py
+            - name: Keep check publication receipt
+              if: always()
+              continue-on-error: true
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: staging-publication-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: |
+                      artifacts/release-checks/*/publication.json
+                      artifacts/release-checks/*/publication-metrics.json
                   if-no-files-found: ignore
             - name: Remove this job's downloaded k6
               if: always()

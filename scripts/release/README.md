@@ -269,3 +269,12 @@ recorded deletion timestamp as the event time, rather than the later publication
 time (`useValueForTime`, as defined by the
 [Grafana dashboard schema](https://grafana.github.io/grafana-foundation-sdk/java/Reference/dashboard/builder-AnnotationQueryBuilder/)).
 It is installed by the existing dashboard loader with the monitoring stack.
+
+### Publishing another bounded check
+
+`CHECK_NAME` is allowlisted to `staging-sli` (the default) or
+`backend-pod-recovery`. Recovery reports live in a separate check subdirectory,
+so publishing them cannot overwrite the SLI report. A recovery pass also requires
+confirmed deletion, bounded readiness/functional recovery, stable recovery,
+stopped load, verified restoration and release of the run's own lock. An early
+failure publishes only observed counts; missing latency remains missing.
