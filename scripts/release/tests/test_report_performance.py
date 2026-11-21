@@ -106,6 +106,8 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(value["status"], "observed_changes")
         self.assertNotIn("passed", value)
         self.assertEqual(value["flags"], [])
+        markdown = (self.root / "artifacts/release-comparisons/200.1/comparison.md").read_text()
+        self.assertIn("fixed-rate load generator, not system capacity", markdown)
 
     def test_latency_and_throughput_flags_do_not_fail_the_command(self):
         self.source.write_bytes(module.encode(report(core=0.07, auth=0.3, rps=4)))

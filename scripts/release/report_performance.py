@@ -525,6 +525,7 @@ def execute(
             "# Staging performance observations",
             "",
             "**Report only. This does not change either release gate.**",
+            "Delivered RPS measures the fixed-rate load generator, not system capacity.",
             "",
             "Status: " + result["status"],
             "Reason: " + result["reason"],

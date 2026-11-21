@@ -36,3 +36,17 @@ Repeated run identities are refused before overwriting their report.
 The previous unintegrated strict baseline comparator is removed: it depended on
 optional manual-experiment modules and had no release caller. Historical commits
 remain available, while the release now uses the existing SLI output directly.
+
+## Interpreting rate and reference availability
+
+`achieved_rps` measures the load generator's delivered request rate under the
+fixed five-requests/second arrival schedule. It does not measure system capacity
+or maximum sustainable throughput. A healthy run should stay near five; drops
+already fail the independent SLI gate, so this rate flag is supporting workload
+evidence rather than an additional capacity/regression signal. Use the separate
+manual capacity study for capacity conclusions.
+
+References expire after 24 hours to avoid comparing old staging conditions.
+Releases are often further apart, so `no_reference` is an expected result on
+many runs, not a broken check. The context check adds compatibility validation;
+it does not make shared staging a controlled benchmark.
