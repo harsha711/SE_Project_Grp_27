@@ -174,13 +174,13 @@ FAIL_GET_PW=1 GRAFANA_ADMIN_PASSWORD="$P1" run
 check "reading the stored password fails: stops, no replace, no restart" '[ "$(rc)" != 0 ] && [ "$(writes)" = 1 ] && [ "$(restarts)" = 0 ]'
 
 echo "receiver ingress is enforced before Helm"
-new_state; run
+new_state; GRAFANA_ADMIN_PASSWORD="$P1" run
 check "policy before Helm" 'awk "/policy-applied/{p=NR} /^helm upgrade/{h=NR} END{exit !(p>0 && p<h)}" "$STATE/args.log"'
-new_state; FAIL_POLICY=1 run
+new_state; FAIL_POLICY=1 GRAFANA_ADMIN_PASSWORD="$P1" run
 check "policy rejection stops before Helm or Secret writes" '[ "$(rc)" != 0 ] && [ "$(writes)" = 0 ] && ! grep -q "^helm" "$STATE/args.log"'
-new_state; FAIL_NODES=1 run
+new_state; FAIL_NODES=1 GRAFANA_ADMIN_PASSWORD="$P1" run
 check "node lookup failure causes no mutation" '[ "$(rc)" != 0 ] && ! grep -q "apply\|create\|^helm" "$STATE/args.log"'
-new_state; BAD_NODES=1 run
+new_state; BAD_NODES=1 GRAFANA_ADMIN_PASSWORD="$P1" run
 check "empty node allowlist causes no mutation" '[ "$(rc)" != 0 ] && ! grep -q "apply\|create\|^helm" "$STATE/args.log"'
 
 echo "install.test.sh: $passed passed, $failed failed"
