@@ -22,6 +22,67 @@ Small scripts for blue/green releases. They're meant to be called by the release
 
 `component` is `backend` or `frontend`.
 
+## Staging SLI check
+
+`release-branch.yml` runs `python3 scripts/release/staging_sli.py` after staging
+smoke, on the existing `deploy` runner. The staging job is serialized across
+release branches. The check sends five scheduled requests/second for five minutes
+with an 80/10/10 cart/login/profile mix, at most eight VUs, two-second request
+timeouts and a five-second graceful stop. It uses only the dedicated smoke
+account and reads its cart; it does not clear collections or change deployment
+configuration. Setup may create that account's cart through the normal API.
+
+The command requires the workflow's `GITHUB_SHA`, `GITHUB_REF_NAME`,
+`GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, `TEST_EMAIL` and `TEST_PASSWORD`.
+`K6_BIN` optionally selects the executable; otherwise `k6` is resolved on PATH.
+It discovers the internal staging backend and Prometheus Services through
+kubectl, checks every declared candidate replica is ready and the exact version, then checks
+that the deployment did not change during measurement. Production, external
+Services and arbitrary target overrides are unsupported.
+
+Client failures/drops and core/auth p95 are evaluated separately from the merged
+server recording-rule evaluator. Both reuse `monitoring/slo-thresholds.conf`.
+The traffic window is exactly the five-minute policy window; scrape/evaluation freshness is checked separately.
+Missing, stale or incomplete evidence fails. Zero dropped iterations is
+intentional: dropped arrivals mean the scheduled workload was not delivered, so
+the check cannot certify the candidate. Shared-host contention can cause this
+without an application regression; investigate and rerun instead of relaxing
+the check. Request/response bodies and account
+credentials are excluded from the retained JSON under
+`artifacts/release-checks/<run>.<attempt>/`; a preflight refusal produces no
+passing report. Repeating an existing run directory is refused.
+
+Signals/timeouts stop the owned k6 process group and leave an unsuccessful
+report. Uploads run even after failure and cannot turn that failure into success.
+This staging check does not change production release behavior or configure
+repository branch protection. Recovery experiments are separate.
+
+Run fixture checks with `python3 -m unittest discover -s scripts/release/tests
+-p 'test_*.py' -v` and real k6 contracts with
+`K6_BIN=/path/to/k6 node --test tests/k6/release-sli.integration.test.mjs`.
+
+[Measured staging acceptance](../../docs/evidence/staging-checks/2026-11-19-sli.json)
+records three five-minute manual runs: healthy (1,801 requests, zero failures or
+drops), 400 ms injected latency (1,799 requests, two drops, rejected by client
+and server core-p95 limits), and restored (1,800 requests, zero failures or
+drops). The original template, two replicas and health probes were restored;
+owned load and restore timers stopped. The source hashes and original failed
+report hash are retained. These dedicated single-node, direct-Service results
+are manual acceptance, not an actual release-branch Actions run or production
+certification. Merging and activating the deploy runner remain operational steps.
+
+[Five-minute job-step acceptance](../../docs/evidence/staging-checks/2026-11-19-five-minute-sli.json)
+records a fresh deploy/smoke/SLI sequence: 1,500 healthy requests passed, and
+1,500 requests with delayed error injection failed both client and server checks.
+The original template and two ready replicas were restored. This is manual
+validation on a dedicated VM, with local commit-tagged images, not an Actions run.
+
+The shared `staging-release` concurrency group has one running and one pending
+job. A third queued branch can replace the older pending job; that cancelled
+branch needs a rerun before its staging result can be accepted. Preflight
+failures print an allowlisted refusal code; raw runtime errors stay suppressed.
+The retained report includes k6 exit status and the failing collection stage.
+
 ## Example release
 
 Each release deploys images built for one commit and tagged with its full SHA, so the image always says exactly which code runs. `release.sh` runs every step for one component (see Full release below):
@@ -165,3 +226,12 @@ Each `*.test.sh` in `tests/` also runs on its own, and each exits 1 if any of it
 -   `slo-gate.test.sh` gives the gate Prometheus values, pod histories and traffic results, and checks the exit code and that the result file is valid JSON whose `passed` matches it
 -   `synthetic-traffic.test.sh` plays the k6 Job's outcomes and checks the exit codes: 0 for passing traffic, 1 for failing traffic or refused input, 2 when the traffic couldn't be run or read
 -   `release.test.sh` runs `release.sh` with stand-ins for the scripts it calls, a cluster kept in files and a throwaway git repository for the version order, and checks which slot users end on, which slot is scaled to 0, the result, and the production lock: one holder for the whole run, renewed before each check, released at the end unless a caller holds it, kept for a week when the slots can't be trusted, and a release refused while someone else holds it
+
+### Publishing another bounded check
+
+`CHECK_NAME` is allowlisted to `staging-sli` (the default) or
+`backend-pod-recovery`. Recovery reports live in a separate check subdirectory,
+so publishing them cannot overwrite the SLI report. A recovery pass also requires
+confirmed deletion, bounded readiness/functional recovery, stable recovery,
+stopped load, verified restoration and release of the run's own lock. An early
+failure publishes only observed counts; missing latency remains missing.

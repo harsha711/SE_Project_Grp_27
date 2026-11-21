@@ -72,6 +72,19 @@
   environment: "{{ monitoring_env }}"
   no_log: true
 
+# Node membership can change without a new monitoring tree or Helm revision.
+- name: Reconcile Prometheus ingress with current cluster nodes
+  ansible.builtin.command:
+    argv:
+      - bash
+      - -c
+      - 'set -euo pipefail; kubectl get nodes -o json | python3 "$1" | kubectl apply -f -'
+      - policy
+      - "{{ remote_root }}/{{ source_revision.stdout }}/monitoring/prometheus-policy.py"
+  environment: "{{ monitoring_env }}"
+  register: prometheus_policy
+  changed_when: "prometheus_policy.stdout is search(' (created|configured)$')"
+
 - name: Record the installed monitoring revision
   ansible.builtin.copy:
     content: "{{ monitoring_tree.stdout }} {{ helm_version }}"

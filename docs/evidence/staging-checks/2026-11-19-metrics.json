@@ -1,0 +1,175 @@
+{
+  "execution": "manual-validation",
+  "source": {
+    "gate": "61d86a7dd81a0ff085f0c18077697df8612e919c",
+    "publisher": "2e2edbcd8b992ce2a0087b39c983536e94b0157a",
+    "application": "69c934fb401736233822060746e042f71cb67631"
+  },
+  "publication_receipts": [
+    {
+      "case": "healthy-before",
+      "published": true,
+      "reason": "observed_in_prometheus"
+    },
+    {
+      "case": "degraded-latency",
+      "published": true,
+      "reason": "observed_in_prometheus"
+    },
+    {
+      "case": "healthy-restored",
+      "published": true,
+      "reason": "observed_in_prometheus"
+    }
+  ],
+  "dashboard": {
+    "dashboard_installed": true,
+    "panel_count": 8,
+    "panels": [
+      {
+        "title": "Check verdict: 1 pass, 0 fail",
+        "query_success": true,
+        "series_count": 1
+      },
+      {
+        "title": "Evidence complete: 1 complete, 0 incomplete",
+        "query_success": true,
+        "series_count": 1
+      },
+      {
+        "title": "Measured requests per run",
+        "query_success": true,
+        "series_count": 1
+      },
+      {
+        "title": "Client failure ratio",
+        "query_success": true,
+        "series_count": 1
+      },
+      {
+        "title": "Core and auth p95 per run",
+        "query_success": true,
+        "series_count": 2
+      },
+      {
+        "title": "Live request rate by operation",
+        "query_success": true,
+        "series_count": 0
+      },
+      {
+        "title": "Recovery time (only when measured)",
+        "query_success": true,
+        "series_count": 0
+      },
+      {
+        "title": "Live workload p95 by route class",
+        "query_success": true,
+        "series_count": 2
+      }
+    ],
+    "metric_names": [
+      "k6_release_failures_total",
+      "k6_release_requests_total",
+      "k6_release_error_ratio_rate",
+      "k6_release_latency_p95",
+      "k6_release_check_passed",
+      "k6_release_check_complete",
+      "k6_release_check_finished_seconds",
+      "k6_release_check_error_ratio",
+      "k6_release_check_core_p95_seconds",
+      "k6_release_check_auth_p95_seconds",
+      "k6_release_check_started_seconds",
+      "k6_release_check_requests"
+    ],
+    "verdicts": [
+      {
+        "release": "release/validation-1e3e10b9",
+        "run_id": "1795066828.1",
+        "execution": "manual-validation",
+        "passed": 1.0
+      }
+    ],
+    "verdict_history": [
+      {
+        "run_id": "1795066826.1",
+        "values": [
+          1.0
+        ]
+      },
+      {
+        "run_id": "1795066827.1",
+        "values": [
+          0.0
+        ]
+      },
+      {
+        "run_id": "1795066828.1",
+        "values": [
+          1.0
+        ]
+      }
+    ],
+    "fault_annotations": [
+      {
+        "run_id": "1795066827.1",
+        "fault_milliseconds": 1795067187353.5122
+      }
+    ],
+    "workload_history": [
+      {
+        "run_id": "1795066826.1",
+        "operation": "cart",
+        "sample_count": 28
+      },
+      {
+        "run_id": "1795066827.1",
+        "operation": "cart",
+        "sample_count": 27
+      },
+      {
+        "run_id": "1795066828.1",
+        "operation": "cart",
+        "sample_count": 27
+      },
+      {
+        "run_id": "1795066826.1",
+        "operation": "login",
+        "sample_count": 27
+      },
+      {
+        "run_id": "1795066827.1",
+        "operation": "login",
+        "sample_count": 28
+      },
+      {
+        "run_id": "1795066828.1",
+        "operation": "login",
+        "sample_count": 27
+      },
+      {
+        "run_id": "1795066826.1",
+        "operation": "profile",
+        "sample_count": 27
+      },
+      {
+        "run_id": "1795066827.1",
+        "operation": "profile",
+        "sample_count": 27
+      },
+      {
+        "run_id": "1795066828.1",
+        "operation": "profile",
+        "sample_count": 27
+      }
+    ]
+  },
+  "browser_render_checked": false,
+  "github_actions_execution": false,
+  "active_workload_snapshot": {
+    "operation_series": 3,
+    "latency_class_series": 2,
+    "verdict_series_before_completion": 0,
+    "all_queries_successful": true
+  },
+  "interpretation": "Live rate instant queries can be empty after load stops; historical dashboard queries retain all measured operations. Recovery is intentionally unmeasured by the SLI check."
+}

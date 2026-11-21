@@ -1,0 +1,207 @@
+{
+  "schema_version": 1,
+  "execution": "manual-validation",
+  "cross_node_verified": true,
+  "original_policy_cross_node_failure_preserved": true,
+  "policy_source": "ec3fdf9ccecc9f3d76d237b535cbb72cf0e3ae35",
+  "policy_sha256": "6329350d0753fc9a77b0d9d9c1db634a7871be1bc2cda81848761e7bc42ea227",
+  "healthy_fault_complete": true,
+  "placement_results": {
+    "worker": {
+      "placement": "worker",
+      "direct_and_proxy": {
+        "direct_query": true,
+        "api_proxy_query": true,
+        "targets_all_up": true,
+        "proxy_targets_all_up": true,
+        "active_targets": 21,
+        "prometheus_node_role": "worker",
+        "api_proxy_slo_series_observed": true
+      },
+      "untrusted_pod_checks": [
+        {
+          "source_node": "server",
+          "namespace": "monitoring",
+          "expected_access": true,
+          "query": 200,
+          "write": 400,
+          "backend": 200
+        },
+        {
+          "source_node": "server",
+          "namespace": "staging",
+          "expected_access": false,
+          "query": null,
+          "write": null,
+          "backend": 200
+        },
+        {
+          "source_node": "server",
+          "namespace": "preview",
+          "expected_access": false,
+          "query": null,
+          "write": null,
+          "backend": 200
+        },
+        {
+          "source_node": "worker",
+          "namespace": "monitoring",
+          "expected_access": true,
+          "query": 200,
+          "write": 400,
+          "backend": 200
+        },
+        {
+          "source_node": "worker",
+          "namespace": "staging",
+          "expected_access": false,
+          "query": null,
+          "write": null,
+          "backend": 200
+        },
+        {
+          "source_node": "worker",
+          "namespace": "preview",
+          "expected_access": false,
+          "query": null,
+          "write": null,
+          "backend": 200
+        }
+      ],
+      "gate_exit": 0,
+      "publication_exit": 0,
+      "grafana_verdict": 1.0,
+      "requests": 1501,
+      "failures": 0,
+      "drops": 0
+    },
+    "server": {
+      "placement": "server",
+      "direct_and_proxy": {
+        "direct_query": true,
+        "api_proxy_query": true,
+        "targets_all_up": true,
+        "proxy_targets_all_up": true,
+        "active_targets": 21,
+        "prometheus_node_role": "server",
+        "api_proxy_slo_series_observed": true
+      },
+      "untrusted_pod_checks": [
+        {
+          "source_node": "server",
+          "namespace": "monitoring",
+          "expected_access": true,
+          "query": 200,
+          "write": 400,
+          "backend": 200
+        },
+        {
+          "source_node": "server",
+          "namespace": "staging",
+          "expected_access": false,
+          "query": null,
+          "write": null,
+          "backend": 200
+        },
+        {
+          "source_node": "server",
+          "namespace": "preview",
+          "expected_access": false,
+          "query": null,
+          "write": null,
+          "backend": 200
+        },
+        {
+          "source_node": "worker",
+          "namespace": "monitoring",
+          "expected_access": true,
+          "query": 200,
+          "write": 400,
+          "backend": 200
+        },
+        {
+          "source_node": "worker",
+          "namespace": "staging",
+          "expected_access": false,
+          "query": null,
+          "write": null,
+          "backend": 200
+        },
+        {
+          "source_node": "worker",
+          "namespace": "preview",
+          "expected_access": false,
+          "query": null,
+          "write": null,
+          "backend": 200
+        }
+      ],
+      "gate_exit": 0,
+      "publication_exit": 0,
+      "grafana_verdict": 1.0,
+      "requests": 1501,
+      "failures": 0,
+      "drops": 0
+    }
+  },
+  "restoration": {
+    "passed": true,
+    "cluster_uid": "d8902a06-33cd-4f25-87ff-83a778c52c56",
+    "backend_template_restored": true,
+    "monitoring_service_restored": true,
+    "policy_matches_tested_generator": true,
+    "policy_source_sha256": "6329350d0753fc9a77b0d9d9c1db634a7871be1bc2cda81848761e7bc42ea227",
+    "deployments": {
+      "backend": {
+        "uid": "4d78628d-988e-4fc0-ab6b-98bcf5182a03",
+        "replicas": 2,
+        "ready_replicas": 2,
+        "image": "howl2go-backend:11177bd06d746d160d2d1c9c256a86d8c8605182"
+      },
+      "frontend": {
+        "uid": "de66f185-4432-4535-933a-61630e7a3f33",
+        "replicas": 2,
+        "ready_replicas": 2,
+        "image": "howl2go-frontend:11177bd06d746d160d2d1c9c256a86d8c8605182"
+      }
+    },
+    "image_ids": {
+      "backend": [
+        "sha256:408dfeefe7e0abb662188196eb7bd38878a3842259f4a03fbf214938e8bc3a04",
+        "sha256:8f0ac9857564e673e553cc474404970a38300a5133298e21f335e635eb48a61d"
+      ],
+      "frontend": [
+        "sha256:02a705c371bae296a2144b8a8160440bf2439298275623047f13fbe7dfef258e",
+        "sha256:9dc4e1a94315369d8cfae45ff0b134bef443d1f8dec18b15eeffeb4f31cd616d"
+      ]
+    },
+    "health": {
+      "live": 200,
+      "ready": 200
+    },
+    "residue": {
+      "probe_pods": 0,
+      "preview_namespaces": 0,
+      "temporary_prometheus_instances": 0,
+      "production_app_pods": 0
+    },
+    "active_targets": 21,
+    "all_targets_up": true,
+    "load_processes": 0,
+    "restoration_timers_active": false
+  },
+  "archive": {
+    "file": "2026-11-20-two-node-native.zip",
+    "sha256": "e42b32b5cfd1ec0b9287c9e964334650787238f3fb4485052b7e4a4ce70ff3c7",
+    "files": 31
+  },
+  "merge_prerequisites": [
+    "Merge the staging SLI PR first, then synchronize this branch.",
+    "Monitoring-owner acceptance of the receiver and narrowed policy."
+  ],
+  "limits": [
+    "Dedicated two-node K3s IPv4 VXLAN validation; no shared-cluster rollout.",
+    "Manual invocation, not a GitHub Actions release or production deployment.",
+    "App images were built independently on each node; observed image IDs are retained, without claiming reproducible image bytes."
+  ]
+}
