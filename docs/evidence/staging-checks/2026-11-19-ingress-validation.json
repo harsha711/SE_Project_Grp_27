@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "execution": "manual-validation",
+  "topology": "one dedicated K3s server node",
+  "policy_source": "ee5748e0038a8734c7699a405745b609e1c795d2",
+  "chart_version": "92.21.1",
+  "policy_clients": {
+    "enforcement_verified": true,
+    "clients": [
+      {
+        "scope": "monitoring",
+        "expected_access": true,
+        "query": 200,
+        "write": 400,
+        "backend": 200
+      },
+      {
+        "scope": "staging",
+        "expected_access": false,
+        "query": null,
+        "write": null,
+        "backend": 200
+      },
+      {
+        "scope": "preview",
+        "expected_access": false,
+        "query": null,
+        "write": null,
+        "backend": 200
+      }
+    ],
+    "cleanup_verified": true,
+    "node_access": {
+      "query": 200,
+      "write": 400
+    }
+  },
+  "monitoring": {
+    "dashboard_installed": true,
+    "panel_count": 7,
+    "unfed_recovery_panels_absent": true,
+    "unfed_fault_annotations_absent": true,
+    "verdict_history": [
+      {
+        "run_id": "1795131429.1",
+        "values": [
+          1.0
+        ]
+      },
+      {
+        "run_id": "1795131430.1",
+        "values": [
+          0.0
+        ]
+      }
+    ],
+    "operations": [
+      "cart",
+      "login",
+      "profile"
+    ],
+    "active_targets": 17,
+    "all_targets_up": true,
+    "api_server_proxy_query_ok": true,
+    "api_server_proxy_targets_all_up": true,
+    "fixture_pods_remaining": 0,
+    "preview_fixture_namespaces_remaining": 0
+  },
+  "cross_node_verified": false,
+  "merge_blockers": [
+    "Repeat direct access, service-proxy, target, Grafana and untrusted-pod checks with Prometheus on another K3s node.",
+    "Monitoring-owner acceptance of the receiving approach."
+  ],
+  "scope_limits": [
+    "Same-node enforcement is demonstrated; this does not establish cross-node Flannel/SNAT behavior.",
+    "No production deployment or shared-cluster rollout was performed.",
+    "No account files, credentials, node addresses or raw kubeconfigs are retained here."
+  ]
+}

@@ -21,7 +21,11 @@ if [ -n "${GRAFANA_ADMIN_PASSWORD+set}" ]; then
   fi
 fi
 
+# Validate the complete allowlist before writes; enforce it before Helm enables receiving.
+policy="$(kubectl get nodes -o json | python3 "$here/prometheus-policy.py")"
 kubectl create namespace "$namespace" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+printf '%s\n' "$policy" | kubectl apply -f - >/dev/null
+unset policy
 
 # The Grafana password is never written to a file or printed. It reaches base64 and kubectl only through
 # stdin, so it never appears in a process's arguments, and base64 makes any character safe in the YAML.
