@@ -9,6 +9,9 @@ on:
             - "tests/k6/release-sli*"
             - "scripts/release/**"
             - "monitoring/slo-thresholds.conf"
+            - "monitoring/dashboards/staging-release-checks.json"
+            - "monitoring/helm/values.yaml"
+            - "tests/k6/publish-check.js"
             - ".github/workflows/release-scripts.yml"
     pull_request:
         paths:
@@ -16,6 +19,9 @@ on:
             - "tests/k6/release-sli*"
             - "scripts/release/**"
             - "monitoring/slo-thresholds.conf"
+            - "monitoring/dashboards/staging-release-checks.json"
+            - "monitoring/helm/values.yaml"
+            - "tests/k6/publish-check.js"
             - ".github/workflows/release-scripts.yml"
 
 concurrency:

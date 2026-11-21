@@ -17,6 +17,18 @@ cat > "$tmp/bin/kubectl" <<'EOF'
 printf '%s\n' "kubectl $*" >> "$STATE/args.log"
 env | grep "^GRAFANA_ADMIN_PASSWORD=" >> "$STATE/childenv.log" || true
 case "$*" in
+  "get nodes -o json")
+    [ -z "${FAIL_NODES:-}" ] || { echo 'node lookup failed' >&2; exit 1; }
+    if [ -n "${BAD_NODES:-}" ]; then echo '{"items":[]}'; else
+      echo '{"items":[{"status":{"addresses":[{"type":"InternalIP","address":"10.40.0.10"}]}}]}'
+    fi ;;
+  "apply -f -")
+    input="$(cat)"
+    if [[ "$input" == *NetworkPolicy* ]]; then
+      [ -z "${FAIL_POLICY:-}" ] || { echo 'policy rejected' >&2; exit 1; }
+      printf '%s' "$input" > "$STATE/policy.json"
+      echo policy-applied >> "$STATE/args.log"
+    fi ;;
   *"get secret grafana-admin"*)
     [ -z "${FAIL_GET:-}" ] || { echo "Unable to connect to the server" >&2; exit 1; }
     [ -f "$STATE/secret.yaml" ] || exit 0
@@ -160,6 +172,16 @@ check "the Grafana lookup fails after a change: stops, helm not run again" '[ "$
 new_state; GRAFANA_ADMIN_PASSWORD="$P1" run
 FAIL_GET_PW=1 GRAFANA_ADMIN_PASSWORD="$P1" run
 check "reading the stored password fails: stops, no replace, no restart" '[ "$(rc)" != 0 ] && [ "$(writes)" = 1 ] && [ "$(restarts)" = 0 ]'
+
+echo "receiver ingress is enforced before Helm"
+new_state; run
+check "policy before Helm" 'awk "/policy-applied/{p=NR} /^helm upgrade/{h=NR} END{exit !(p>0 && p<h)}" "$STATE/args.log"'
+new_state; FAIL_POLICY=1 run
+check "policy rejection stops before Helm or Secret writes" '[ "$(rc)" != 0 ] && [ "$(writes)" = 0 ] && ! grep -q "^helm" "$STATE/args.log"'
+new_state; FAIL_NODES=1 run
+check "node lookup failure causes no mutation" '[ "$(rc)" != 0 ] && ! grep -q "apply\|create\|^helm" "$STATE/args.log"'
+new_state; BAD_NODES=1 run
+check "empty node allowlist causes no mutation" '[ "$(rc)" != 0 ] && ! grep -q "apply\|create\|^helm" "$STATE/args.log"'
 
 echo "install.test.sh: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
