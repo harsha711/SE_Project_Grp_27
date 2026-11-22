@@ -1,0 +1,35 @@
+name: Capacity study contracts
+on:
+  pull_request:
+    paths:
+      - scripts/performance/capacity.py
+      - scripts/performance/manual_cluster.py
+      - scripts/performance/dataset-receipt.mjs
+      - scripts/performance/tests/test_manual_cluster.py
+      - scripts/performance/tests/test_capacity.py
+      - .github/workflows/capacity-ci.yml
+  push:
+    branches: [dev, main]
+    paths:
+      - scripts/performance/capacity.py
+      - scripts/performance/manual_cluster.py
+      - scripts/performance/dataset-receipt.mjs
+      - scripts/performance/tests/test_manual_cluster.py
+      - scripts/performance/tests/test_capacity.py
+      - .github/workflows/capacity-ci.yml
+permissions:
+  contents: read
+concurrency:
+  group: capacity-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  capacity:
+    runs-on: self-hosted
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - run: python3 -m unittest discover -s scripts/performance/tests -p test_capacity.py -v
+      - run: python3 -m unittest discover -s scripts/performance/tests -p test_manual_cluster.py -v
