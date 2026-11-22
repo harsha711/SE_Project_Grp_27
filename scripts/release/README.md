@@ -278,3 +278,10 @@ so publishing them cannot overwrite the SLI report. A recovery pass also require
 confirmed deletion, bounded readiness/functional recovery, stable recovery,
 stopped load, verified restoration and release of the run's own lock. An early
 failure publishes only observed counts; missing latency remains missing.
+
+Recovery timing means authenticated traffic through the Service continued working
+after replacement readiness; the survivor can serve those requests. It does not
+prove a request reached the replacement itself. After the first 30-second stable
+window is accepted, subsequent request errors use the full-window SLO budget and
+do not retroactively reset the recovery deadline. An existing lock is reported as
+`lock_held`; never bypass another run's lock.

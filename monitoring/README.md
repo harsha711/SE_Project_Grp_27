@@ -164,3 +164,8 @@ Needs Docker. It checks every file in `rules/` with promtool and runs the unit t
 
     kubectl delete pvc -n monitoring -l app.kubernetes.io/name=prometheus
     kubectl delete secret grafana-admin -n monitoring
+
+The **HOWL2GO staging backend recovery** dashboard shows Service traffic recovery
+after replacement readiness, readiness duration, completeness and drops, with the
+recorded deletion time as an annotation. Service success does not identify which
+replica handled a request.

@@ -39,4 +39,4 @@ The [native output archive](2026-11-20-backend-recovery.zip) contains
 21 files. SHA-256: `723f23c5d95eab1f7dc42e2c6213dffac5bca86d55b994fa9143b2ce08b25079`. Identity fields are redacted from the
 published report copies; their original byte hashes are retained. Accounts,
 passwords, private configuration, kubeconfigs, logs and raw traffic are excluded.
-Historical manual experiments remain separate under `docs/evidence/manual/`.
+Historical manual experiments remain with the [manual study PR #232](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/232), outside this gate diff.

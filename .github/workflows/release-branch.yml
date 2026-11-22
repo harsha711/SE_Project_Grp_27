@@ -70,8 +70,9 @@ jobs:
         env:
             RELEASE_CHECK_METRICS: 'true'
         # deploy.sh waits up to 180 s each for MongoDB, the seed Job, the backend and the frontend, then the
-        # smoke check takes about a minute plus downloads; the SLI window adds five minutes
-        timeout-minutes: 35
+        # smoke/downloads add several minutes; SLI takes 5–6 min, recovery up to 9.5 min,
+        # publication/comparison up to 3 min. Leave margin for deployment waits and cleanup.
+        timeout-minutes: 45
         steps:
             - name: Check out code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -141,20 +142,6 @@ jobs:
                   TEST_EMAIL: ${{ secrets.SMOKE_TEST_EMAIL }}
                   TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
               run: python3 scripts/release/staging_sli.py
-            - name: Check staging backend pod recovery
-              id: backend_recovery
-              env:
-                  TARGET_ENV: staging
-                  TEST_EMAIL: ${{ secrets.SMOKE_TEST_EMAIL }}
-                  TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
-              run: KUBE_CONTEXT="$(kubectl config current-context)" python3 scripts/release/staging_pod_recovery.py
-            - name: Publish backend recovery result
-              if: always() && (steps.backend_recovery.outcome == 'success' || steps.backend_recovery.outcome == 'failure')
-              continue-on-error: true
-              env:
-                  CHECK_NAME: backend-pod-recovery
-                  CHECK_OUTCOME: ${{ steps.backend_recovery.outcome }}
-              run: python3 scripts/release/publish_check.py
             - name: Keep the staging check report
               if: always()
               continue-on-error: true
@@ -189,6 +176,20 @@ jobs:
                       artifacts/release-checks/*/publication.json
                       artifacts/release-checks/*/publication-metrics.json
                   if-no-files-found: ignore
+            - name: Check staging backend pod recovery
+              id: backend_recovery
+              env:
+                  TARGET_ENV: staging
+                  TEST_EMAIL: ${{ secrets.SMOKE_TEST_EMAIL }}
+                  TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
+              run: KUBE_CONTEXT="$(kubectl config current-context)" python3 scripts/release/staging_pod_recovery.py
+            - name: Publish backend recovery result
+              if: always() && (steps.backend_recovery.outcome == 'success' || steps.backend_recovery.outcome == 'failure')
+              continue-on-error: true
+              env:
+                  CHECK_NAME: backend-pod-recovery
+                  CHECK_OUTCOME: ${{ steps.backend_recovery.outcome }}
+              run: python3 scripts/release/publish_check.py
             - name: Remove this job's downloaded k6
               if: always()
               run: rm -rf -- "${RUNNER_TEMP:?}/howl2go-k6-${{ github.run_id }}-${{ github.run_attempt }}"

@@ -158,6 +158,13 @@ class Cluster:
             )
             return json.loads(result.stdout)
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
+            if (
+                isinstance(error, subprocess.CalledProcessError)
+                and verb == "create"
+                and path == "/api/v1/namespaces/staging/configmaps"
+                and "(AlreadyExists)" in (error.stderr or "")
+            ):
+                raise Refusal("lock_held") from error
             raise Refusal("kubernetes_request_failed") from error
 
     def check_cluster(self, deadline):
@@ -495,6 +502,7 @@ def execute(
     nonce, lock, child, before, plan = uuid.uuid4().hex, None, None, None, None
     ledger = None
     temporary = None
+    stable_accepted = False
     functional_before = None
     began, began_wall = clock(), now()
     fault = ready_at = functional_at = None
@@ -599,43 +607,46 @@ def execute(
                     if recovered is None
                     else sorted((p["uid"], p["restarts"]) for p in recovered["pods"])
                 )
-                if recovered is None or (
-                    stable_identity is not None and identity_now != stable_identity
-                ):
-                    ready_at = functional_at = ready_counts = None
-                elif ready_at is None:
-                    ready_at, ready_counts, stable_identity = (
-                        clock(),
-                        traffic,
-                        identity_now,
-                    )
-                if ready_at is not None:
-                    if (
-                        traffic["failures"] != ready_counts["failures"]
-                        or traffic["dropped"] != ready_counts["dropped"]
+                # Once the agreed stable window passes, later errors belong to the SLO budget.
+                if not stable_accepted:
+                    if recovered is None or (
+                        stable_identity is not None and identity_now != stable_identity
                     ):
                         ready_at = functional_at = ready_counts = None
-                    elif functional_at is None and all(
-                        traffic["operations"][k] > ready_counts["operations"][k]
-                        for k in traffic["operations"]
-                    ):
-                        functional_at = clock()
-                        need(
-                            functional_at - fault <= RECOVERY_SECONDS,
-                            "recovery_deadline",
+                    elif ready_at is None:
+                        ready_at, ready_counts, stable_identity = (
+                            clock(),
+                            traffic,
+                            identity_now,
                         )
-                if functional_at is None:
-                    need(clock() - fault <= RECOVERY_SECONDS, "recovery_deadline")
-                elif clock() - functional_at >= STABLE_SECONDS:
-                    report.update(
-                        recovery_seconds=functional_at - fault,
-                        readiness_seconds=ready_at - fault,
-                        stable_seconds=clock() - functional_at,
-                        post_fault_requests=traffic["requests"]
-                        - fault_counts["requests"],
-                        post_fault_failures=traffic["failures"]
-                        - fault_counts["failures"],
-                    )
+                    if ready_at is not None:
+                        if (
+                            traffic["failures"] != ready_counts["failures"]
+                            or traffic["dropped"] != ready_counts["dropped"]
+                        ):
+                            ready_at = functional_at = ready_counts = None
+                        elif functional_at is None and all(
+                            traffic["operations"][k] > ready_counts["operations"][k]
+                            for k in traffic["operations"]
+                        ):
+                            functional_at = clock()
+                            need(
+                                functional_at - fault <= RECOVERY_SECONDS,
+                                "recovery_deadline",
+                            )
+                    if functional_at is None:
+                        need(clock() - fault <= RECOVERY_SECONDS, "recovery_deadline")
+                    elif clock() - functional_at >= STABLE_SECONDS:
+                        stable_accepted = True
+                        report.update(
+                            recovery_seconds=functional_at - fault,
+                            readiness_seconds=ready_at - fault,
+                            stable_seconds=clock() - functional_at,
+                            recovery_window_requests=traffic["requests"]
+                            - fault_counts["requests"],
+                            recovery_window_failures=traffic["failures"]
+                            - fault_counts["failures"],
+                        )
                 report["observations"].append(
                     {
                         "elapsed_seconds": clock() - fault,
@@ -704,6 +715,7 @@ def execute(
             "survivor_endpoint_missing",
             "cluster_changed",
             "delete_unconfirmed",
+            "lock_held",
             "operation_deadline",
             "kubernetes_request_failed",
             "interrupted",

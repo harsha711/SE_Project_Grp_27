@@ -83,7 +83,7 @@
   "panels": [
     {
       "id": 1,
-      "title": "Functional recovery time",
+      "title": "Service traffic recovery after readiness",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",

@@ -105,7 +105,7 @@ class Client:
 
     def acquire(self, _nonce, _plan, _deadline):
         if self.held:
-            raise gate.Refusal("kubernetes_request_failed")
+            raise gate.Refusal("lock_held")
         self.held = True
         return "own-lock"
 
@@ -225,6 +225,39 @@ class RecoveryTests(unittest.TestCase):
                 / "artifacts/release-checks/900.1/backend-pod-recovery/report.json"
             ).read_text()
         )
+
+    def test_one_late_failure_preserves_accepted_recovery_and_uses_slo_budget(self):
+        original = self.ledger.drain
+
+        def late_failure():
+            original()
+            self.ledger.failures = int(self.clock.value >= 250)
+
+        self.ledger.drain = late_failure
+        original_measurement = gate.client_measurement
+
+        def summary(data, limits):
+            data["metrics"]["release_failures"]["values"]["count"] = 1
+            return original_measurement(data, limits)
+
+        with patch.object(gate, "client_measurement", side_effect=summary):
+            self.assertEqual(self.invoke(), 0)
+        report = self.report()
+        self.assertEqual(report["reason"], "passed")
+        self.assertEqual(report["client"]["failures"], 1)
+        self.assertLess(report["recovery_seconds"], 180)
+        self.assertGreaterEqual(report["stable_seconds"], 30)
+
+    def test_existing_lock_has_explicit_reason_without_deletion(self):
+        import subprocess
+
+        client = gate.Cluster("fixture-context", lambda: 0)
+        error = subprocess.CalledProcessError(
+            1, "kubectl", stderr="Error from server (AlreadyExists): lock exists"
+        )
+        with patch.object(gate.subprocess, "run", side_effect=error):
+            with self.assertRaisesRegex(gate.Refusal, "^lock_held$"):
+                client.raw("create", "/api/v1/namespaces/staging/configmaps", 10, {})
 
     def test_one_uid_deletion_functional_stability_and_cleanup_pass(self):
         self.assertEqual(self.invoke(), 0)
