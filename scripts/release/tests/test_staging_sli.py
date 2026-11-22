@@ -76,6 +76,20 @@ class GateTests(unittest.TestCase):
         self.assertNotIn(ENV['TEST_PASSWORD'], json.dumps(self.report()))
         self.assertTrue(self.report()['client']['checks']['no_dropped_iterations'])
 
+    def test_throughput_uses_finite_elapsed_time_and_missing_timing_is_unknown(self):
+        data = measurement()
+        value = gate.client_measurement(data, LIMITS)
+        self.assertIsNone(value['measured_seconds'])
+        self.assertIsNone(value['achieved_rps'])
+        data['metrics']['release_elapsed_ms'] = {'values': {'max': 360000}}
+        value = gate.client_measurement(data, LIMITS)
+        self.assertEqual(value['measured_seconds'], 360)
+        self.assertEqual(value['achieved_rps'], 5)
+        for bad in [True, -1, float('nan'), float('inf')]:
+            data['metrics']['release_elapsed_ms']['values']['max'] = bad
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                gate.client_measurement(data, LIMITS)
+
     def test_policy_window_is_exactly_five_minutes(self):
         seen = []
         def load(config, env, directory):
