@@ -8,6 +8,7 @@ const requests = new Counter('release_requests');
 const failures = new Counter('release_failures');
 const errorRatio = new Rate('release_error_ratio');
 const latency = new Trend('release_latency', true);
+const elapsed = new Trend('release_elapsed_ms', true);
 const limits = config.limits;
 export const options = {
   scenarios: { core: { executor: 'constant-arrival-rate', rate: 5, timeUnit: '1s',
@@ -15,7 +16,7 @@ export const options = {
   tags: { namespace: 'staging', check: config.check, version: config.version,
     release: config.release, run_id: config.run_id, execution: config.execution || 'manual-validation' },
   systemTags: ['method', 'name', 'status', 'scenario', 'expected_response'],
-  summaryTrendStats: ['p(95)'],
+  summaryTrendStats: ['p(95)', 'max'],
   thresholds: {
     release_error_ratio: [`rate<=${limits.MAX_ERROR_RATIO}`],
     'release_latency{route_class:core}': [`p(95)<${limits.BACKEND_CORE_MAX_P95_SECONDS * 1000}`],
@@ -77,9 +78,10 @@ export default function (session) {
   failures.add(valid ? 0 : 1);
   errorRatio.add(!valid);
   latency.add(response.timings.duration, { route_class: operation === 'login' ? 'auth' : 'core' });
+  elapsed.add(Date.now() - execution.scenario.startTime);
 }
 export function handleSummary(data) {
-  const names = ['release_requests', 'release_failures', 'dropped_iterations',
+  const names = ['release_requests', 'release_failures', 'dropped_iterations', 'release_elapsed_ms',
     'release_latency{route_class:core}', 'release_latency{route_class:auth}',
     ...['cart', 'login', 'profile'].map(name => `release_requests{operation:${name}}`)];
   return { [__ENV.RELEASE_SLI_SUMMARY]: JSON.stringify({ metrics:
