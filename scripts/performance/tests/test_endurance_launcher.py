@@ -1,0 +1,98 @@
+import hashlib
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+@unittest.skipUnless(sys.platform == "linux", "GNU timeout/stat fixture runs on Linux")
+class LauncherTests(unittest.TestCase):
+    def test_cancellation_waits_for_cleanup_before_export(self):
+        # Only this disposable copy remaps installation paths and the expected owner.
+        # The production launcher accepts no path/command overrides.
+        original = Path(__file__).resolve().parents[1] / "endurance-launcher.sh"
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            base = root / "state"
+            private = base / "private"
+            private.mkdir(parents=True, mode=0o700)
+            config = private / "environment.json"
+            config.write_text("{}")
+            config.chmod(0o600)
+            install = root / "install"
+            trusted = install / "trusted"
+            (trusted / ".git").mkdir(parents=True)
+            code = trusted / "scripts/performance"
+            code.mkdir(parents=True)
+            ready, restored = root / "ready", root / "restored"
+            (code / "endurance.py").write_text(
+                f"""import pathlib,signal,sys,time
+out=pathlib.Path(sys.argv[sys.argv.index('--output')+1]);out.mkdir()
+def cancel(*args):
+ time.sleep(1);pathlib.Path({str(restored)!r}).write_text('restored');sys.exit(0)
+signal.signal(signal.SIGTERM,cancel)
+pathlib.Path({str(ready)!r}).write_text('ready')
+while True:time.sleep(.1)
+"""
+            )
+            (code / "export_endurance.py").write_text(
+                f"""import pathlib,sys
+assert pathlib.Path({str(restored)!r}).exists(), 'export raced cleanup'
+out=pathlib.Path(sys.argv[2]);out.mkdir(parents=True);(out/'summary.json').write_text('{{"cleanup_verified":true}}')
+"""
+            )
+            hashes = []
+            for path in code.iterdir():
+                hashes.append(
+                    hashlib.sha256(path.read_bytes()).hexdigest()
+                    + "  "
+                    + str(path.relative_to(trusted))
+                )
+            (install / "trusted.sha256").write_text("\n".join(hashes) + "\n")
+            text = (
+                original.read_text()
+                .replace("/var/lib/howl2go-performance", str(base))
+                .replace("/opt/howl2go-performance", str(install))
+                .replace("! -user root", "! -user " + str(os.getuid()))
+                .replace(") == 0", ") == " + str(os.getuid()))
+            )
+            script = root / "launcher.sh"
+            script.write_text(text)
+            child = subprocess.Popen(
+                ["bash", str(script)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            try:
+                end = time.monotonic() + 10
+                while (
+                    not ready.exists()
+                    and child.poll() is None
+                    and time.monotonic() < end
+                ):
+                    time.sleep(0.02)
+                if not ready.exists():
+                    _, errors = child.communicate(timeout=5)
+                    self.fail("Launcher did not start: " + errors.decode())
+                child.send_signal(signal.SIGTERM)
+                time.sleep(0.2)
+                child.send_signal(signal.SIGINT)
+                stdout, stderr = child.communicate(timeout=10)
+                self.assertEqual(child.returncode, 130, stderr.decode())
+                self.assertTrue(restored.exists())
+                self.assertEqual(len(list((base / "public").glob("*/summary.json"))), 1)
+            finally:
+                if child.poll() is None:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait()
+                child.stdout.close()
+                child.stderr.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

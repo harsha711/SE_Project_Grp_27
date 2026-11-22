@@ -1,0 +1,38 @@
+# Manual capacity and endurance workflow
+
+Requires the reviewed [dedicated endurance controller](ENDURANCE.md).
+
+## Manual GitHub entry point
+
+`manual-endurance.yml` is exclusively `workflow_dispatch`; it is not a release
+gate. `plan-only` is the default. Execution additionally requires a `dev`/`main`
+ref, `PERFORMANCE_EXPERIMENTS=on`, a runner labelled `performance`, and the
+`staging-performance` environment. The owner must protect that environment with
+approval and ref restrictions before enabling execution.
+
+The job checks out no caller code. Its only privileged invocation is the fixed,
+argument-free `/usr/local/libexec/howl2go-endurance`, installed from the reviewed
+`scripts/performance/endurance-launcher.sh`. A dedicated unprivileged runner may
+receive only that exact empty-argument sudo permission; do not grant shell,
+Python, Docker or general kubectl sudo. Runner registration, environment settings
+and that permission are owner actions, not performed by the workflow.
+
+The operator installs a clean reviewed checkout, with a real `.git` directory,
+at `/opt/howl2go-performance/trusted`; no runner can write it or its Git metadata.
+Remove Git remotes/credentials and exclude private/local files. Install the
+private configuration/accounts/metadata/reference under
+`/var/lib/howl2go-performance/private` (directories 0700, files 0600, all root-owned).
+The configuration's PATH must select operator-installed verified Node/k6 tools.
+Create the reviewed code checksum list as root from that trusted checkout:
+
+```bash
+git ls-files -z scripts/performance tests/k6/baselines package.json .gitignore |
+  xargs -0 sha256sum > /opt/howl2go-performance/trusted.sha256
+```
+
+The launcher rejects non-root/writable/symlinked code/configuration, validates the
+checksums and uses fixed private paths. Only sanitized output is made readable
+under `/var/lib/howl2go-performance/public`; private jobs/config remain restricted.
+Workflow artifacts expire after two days. Enabling this entry point and claiming
+a real Actions run require owner activation and the workflow on the default branch;
+native command acceptance must be distinguished from Actions execution.

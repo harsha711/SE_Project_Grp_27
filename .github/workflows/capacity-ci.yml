@@ -5,6 +5,7 @@ on:
       - scripts/performance/endurance*
       - scripts/performance/export_endurance.py
       - scripts/performance/resource_sampler.py
+      - scripts/performance/tests/test_endurance_launcher.py
       - scripts/performance/tests/test_endurance.py
       - scripts/performance/tests/test_resource_sampler.py
       - scripts/performance/tests/test_export_endurance.py
@@ -13,6 +14,7 @@ on:
       - scripts/performance/dataset-receipt.mjs
       - scripts/performance/tests/test_manual_cluster.py
       - scripts/performance/tests/test_capacity.py
+      - .github/workflows/manual-endurance.yml
       - .github/workflows/capacity-ci.yml
   push:
     branches: [dev, main]
@@ -20,6 +22,7 @@ on:
       - scripts/performance/endurance*
       - scripts/performance/export_endurance.py
       - scripts/performance/resource_sampler.py
+      - scripts/performance/tests/test_endurance_launcher.py
       - scripts/performance/tests/test_endurance.py
       - scripts/performance/tests/test_resource_sampler.py
       - scripts/performance/tests/test_export_endurance.py
@@ -28,6 +31,7 @@ on:
       - scripts/performance/dataset-receipt.mjs
       - scripts/performance/tests/test_manual_cluster.py
       - scripts/performance/tests/test_capacity.py
+      - .github/workflows/manual-endurance.yml
       - .github/workflows/capacity-ci.yml
 permissions:
   contents: read
@@ -48,3 +52,4 @@ jobs:
       - run: python3 -m unittest discover -s scripts/performance/tests -p test_endurance.py -v
       - run: python3 -m unittest discover -s scripts/performance/tests -p test_resource_sampler.py -v
       - run: python3 -m unittest discover -s scripts/performance/tests -p test_export_endurance.py -v
+      - run: python3 -m unittest discover -s scripts/performance/tests -p test_endurance_launcher.py -v
