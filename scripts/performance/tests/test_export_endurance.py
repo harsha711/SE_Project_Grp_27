@@ -20,7 +20,10 @@ class ExportTests(unittest.TestCase):
                 json.dumps(
                     {
                         "completed": False,
-                        "workload": {"mix": {"cart": 0.8, "login": 0.1, "profile": 0.1}, "vus_per_operation": 20},
+                        "workload": {
+                            "mix": {"cart": 0.8, "login": 0.1, "profile": 0.1},
+                            "vus_per_operation": 20,
+                        },
                         "cleanup_verified": True,
                         "target": {"backend": "http://private:4000"},
                         "cluster_uid": "cluster-secret",
@@ -30,10 +33,13 @@ class ExportTests(unittest.TestCase):
                     }
                 )
             )
+            original = b'{ "schema_version": 1, "requests": 5, "failures": 0 }\n'
+            (source / "run-1.json").write_bytes(original)
             (source / "private.log").write_text("secret-password")
             (source / "accounts.json").write_text('["secret-password"]')
             export(source, root / "public")
             with zipfile.ZipFile(root / "public/measurements.zip") as archive:
+                self.assertEqual(archive.read("run-1.json"), original)
                 raw = archive.read("report.json")
                 text = raw.decode()
                 self.assertNotIn("secret-password", text)

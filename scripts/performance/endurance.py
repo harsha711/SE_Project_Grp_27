@@ -9,6 +9,7 @@ import os
 import re
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import threading
 import time
@@ -133,6 +134,10 @@ def execute(root, env, output):
     (output / "reference/report.json").write_bytes(
         Path(env["REFERENCE_BASELINE_FILE"]).read_bytes()
     )
+
+    for raw in Path(env["REFERENCE_BASELINE_FILE"]).parent.glob("run-*.json"):
+        need(not raw.is_symlink(), "unsafe_reference_measurement")
+        shutil.copyfile(raw, output / "reference" / raw.name)
 
     def prometheus_resources():
         queries = {
