@@ -173,6 +173,20 @@ class CapacityContracts(unittest.TestCase):
                 )
         return state, json.loads((root / "out/study.json").read_text())
 
+    def test_restoration_ignores_repeated_signals_and_restores_handlers(self):
+        import signal
+
+        original = signal.signal
+        with patch("capacity.signal.signal", wraps=original) as handlers:
+            state, result = self.execution_fixture()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.assertTrue(
+                any(c.args == (sig, signal.SIG_IGN) for c in handlers.call_args_list)
+            )
+            self.assertNotEqual(signal.getsignal(sig), signal.SIG_IGN)
+        self.assertTrue(result["cleanup_verified"])
+        self.assertEqual(state["spec"]["replicas"], 2)
+
     def test_failed_load_launcher_restores_replicas_and_releases_owned_annotation(self):
         state, result = self.execution_fixture()
         self.assertEqual(state["spec"]["replicas"], 2)

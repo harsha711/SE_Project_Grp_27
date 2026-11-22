@@ -448,6 +448,9 @@ def execute(
         )
         raise
     finally:
+        # Repeated cancellation must not interrupt restoration already in progress.
+        for sig in previous:
+            signal.signal(sig, signal.SIG_IGN)
         try:
             cancelled = False
             if hpa_attempted and not owned_hpa:

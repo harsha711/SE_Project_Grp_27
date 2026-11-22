@@ -2,8 +2,8 @@
 
 This operator-run study requires the baseline runner (#152), the dedicated
 experiment deployment (#190), and the manual safety helpers shipped with this
-study. Keep its PR draft until those prerequisites and live acceptance are
-integrated. It cannot run on ordinary shared staging or production.
+study. Both prerequisites are merged; keep the PR draft until a live run of
+the current controller verifies acceptance and restoration. It cannot run on ordinary shared staging or production.
 
 It does not require the superseded controller/exporter/additional-runner stack
 (#195/#197/#201/#204/#205). Keep `manual_cluster.py` and `dataset-receipt.mjs` with
@@ -94,3 +94,7 @@ measured capacity value is claimed until the complete study and cleanup are reco
 ```bash
 python3 -m unittest discover -s scripts/performance/tests -p test_capacity.py -v
 ```
+
+Repeated SIGINT/SIGTERM are ignored once restoration begins; original handlers
+are restored afterwards. Historical manual evidence is retained under
+`docs/evidence/manual/` with its unchanged checksums, separate from gate acceptance.
