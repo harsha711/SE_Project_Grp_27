@@ -46,9 +46,22 @@ jobs:
               with:
                   node-version-file: .nvmrc
 
+            - name: Install verified k6 for the local HTTP fixture
+              run: |
+                  directory="${RUNNER_TEMP:?}/howl2go-release-tools-${{ github.run_id }}-${{ github.run_attempt }}"
+                  mkdir -p "$directory"
+                  curl --retry 3 --retry-all-errors -fsSL https://github.com/grafana/k6/releases/download/v2.3.0/k6-v2.3.0-linux-amd64.tar.gz -o "$directory/k6.tar.gz"
+                  echo "39c3117b6af817592dcd0ce4242105c0a7af10948c2a425306f0be8f7a8a8ab1  $directory/k6.tar.gz" | sha256sum -c -
+                  tar -xzf "$directory/k6.tar.gz" -C "$directory"
+                  echo "K6_BIN=$directory/k6-v2.3.0-linux-amd64/k6" >> "$GITHUB_ENV"
+
             - name: Test staging check Python contracts
               run: python3 -m unittest discover -s scripts/release/tests -p 'test_*.py' -v
 
             # A fake kubectl stands in for the cluster, so nothing here reaches one
             - name: Test the release scripts
               run: bash scripts/release/tests/run.sh
+
+            - name: Remove this job's fixture tool
+              if: always()
+              run: rm -rf -- "${RUNNER_TEMP:?}/howl2go-release-tools-${{ github.run_id }}-${{ github.run_attempt }}"

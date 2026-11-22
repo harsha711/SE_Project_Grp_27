@@ -227,6 +227,49 @@ Each `*.test.sh` in `tests/` also runs on its own, and each exits 1 if any of it
 -   `synthetic-traffic.test.sh` plays the k6 Job's outcomes and checks the exit codes: 0 for passing traffic, 1 for failing traffic or refused input, 2 when the traffic couldn't be run or read
 -   `release.test.sh` runs `release.sh` with stand-ins for the scripts it calls, a cluster kept in files and a throwaway git repository for the version order, and checks which slot users end on, which slot is scaled to 0, the result, and the production lock: one holder for the whole run, renewed before each check, released at the end unless a caller holds it, kept for a week when the slots can't be trusted, and a release refused while someone else holds it
 
+## Bounded staging backend recovery
+
+`staging_pod_recovery.py` reuses the read-only pod planner, authenticated SLI workload
+and server SLO evaluator. It runs after staging smoke and the five-minute SLI check
+on a release-branch push. It requires exactly two healthy backend replicas with the
+same ReplicaSet, image ID and candidate version. It never runs in production.
+
+The fixed budget is five requests per second for five minutes, with 30 healthy
+seconds before one graceful, UID/resourceVersion-conditional pod deletion. Readiness
+and all three functional operations must recover within 180 seconds, then remain
+stable for 30 seconds. The complete client and server SLO checks must also pass.
+The controller never retries an ambiguous deletion, selects another target or scales
+the Deployment. A changed configuration or unaffected replica causes failure.
+
+For an operator-run check on the cluster server, provide `TARGET_ENV=staging`, an
+explicit `KUBE_CONTEXT`, the same release identity variables used by `staging_sli.py`,
+and `TEST_EMAIL`/`TEST_PASSWORD` through the environment. Do not put credentials in
+command arguments. The output is
+`artifacts/release-checks/<run>.<attempt>/backend-pod-recovery/report.json`.
+Each identity is single-use; a rerun needs a new attempt. Private k6 points are
+removed after the owned load process stops; reports retain aggregate observations.
+
+A staging ConfigMap, `backend-pod-recovery-lock`, prevents overlapping gate runs.
+On success or ordinary failure, cleanup stops load, checks two ready replicas,
+unchanged configuration and the original authenticated session before releasing
+its own lock. Catchable signals take the same cleanup path. A forced kill or lost
+cluster connection cannot guarantee cleanup; the bounded load expires on its own,
+and the retained lock must not be bypassed. An operator must verify the recorded
+cluster, Deployment and target UIDs, confirm no old load process remains, check two
+healthy replicas and functional state, and then remove only the matching lock UID.
+Do not delete a lock owned by an unknown run.
+
+Recovery metric publication uses the protected publisher supplied by the monitoring
+change. Publication is best effort and never converts a failed gate into a pass.
+A deployment uses this gate only after that prerequisite has merged.
+
+The **HOWL2GO staging backend recovery** dashboard shows readiness, functional
+recovery, completeness and dropped iterations. Its fault annotation uses the
+recorded deletion timestamp as the event time, rather than the later publication
+time (`useValueForTime`, as defined by the
+[Grafana dashboard schema](https://grafana.github.io/grafana-foundation-sdk/java/Reference/dashboard/builder-AnnotationQueryBuilder/)).
+It is installed by the existing dashboard loader with the monitoring stack.
+
 ### Publishing another bounded check
 
 `CHECK_NAME` is allowlisted to `staging-sli` (the default) or
@@ -235,3 +278,10 @@ so publishing them cannot overwrite the SLI report. A recovery pass also require
 confirmed deletion, bounded readiness/functional recovery, stable recovery,
 stopped load, verified restoration and release of the run's own lock. An early
 failure publishes only observed counts; missing latency remains missing.
+
+Recovery timing means authenticated traffic through the Service continued working
+after replacement readiness; the survivor can serve those requests. It does not
+prove a request reached the replacement itself. After the first 30-second stable
+window is accepted, subsequent request errors use the full-window SLO budget and
+do not retroactively reset the recovery deadline. An existing lock is reported as
+`lock_held`; never bypass another run's lock.
