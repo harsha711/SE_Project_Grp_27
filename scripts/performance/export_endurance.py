@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import zipfile
 
@@ -36,6 +37,56 @@ def scrub(value):
     ):
         return "redacted diagnostic; see private operator records"
     return value
+
+
+def safe_measurement(value):
+    keys = {
+        "schema_version",
+        "requests",
+        "failures",
+        "dropped_iterations",
+        "observed_seconds",
+        "scheduled_seconds",
+        "measured_seconds",
+        "achieved_rps",
+        "failure_rate",
+        "latency",
+        "operations",
+        "thresholds",
+        "p50_ms",
+        "p95_ms",
+        "p99_ms",
+        "cart",
+        "login",
+        "profile",
+        "metric",
+        "expression",
+        "passed",
+    }
+    symbols = {
+        "perf_failures",
+        "perf_requests",
+        "dropped_iterations",
+        "count==0",
+        "count>0",
+        "p(99)>=0",
+    }
+    symbols |= {
+        f"{metric}{{operation:{operation}}}"
+        for metric in ("perf_requests", "perf_latency")
+        for operation in ("cart", "login", "profile")
+    }
+    if isinstance(value, dict):
+        return set(value) <= keys and all(safe_measurement(v) for v in value.values())
+    if isinstance(value, list):
+        return all(safe_measurement(v) for v in value)
+    if isinstance(value, str):
+        return value in symbols
+    return (
+        value is None
+        or type(value) is bool
+        or (type(value) in (int, float) and math.isfinite(value))
+    )
 
 
 def export(source, destination):
@@ -91,6 +142,23 @@ def export(source, destination):
         files[str(path.relative_to(source))] = (
             json.dumps(record, indent=2, allow_nan=False) + "\n"
         ).encode()
+    # k6 measurement summaries contain only numeric metrics and fixed threshold labels.
+    # Preserve their exact bytes rather than treating redacted wrappers as raw reports.
+    for path in sorted(source.rglob("run-*.json")):
+        if path.is_symlink() or not path.resolve().is_relative_to(source):
+            raise ValueError("Unsafe measurement path")
+        raw = path.read_bytes()
+        if len(raw) > 16 * 1024 * 1024:
+            raise ValueError("Measurement too large")
+        value = json.loads(raw)
+        if (
+            not isinstance(value, dict)
+            or type(value.get("schema_version")) is not int
+            or value["schema_version"] != 1
+            or not safe_measurement(value)
+        ):
+            raise ValueError("Unsafe measurement schema")
+        files[str(path.relative_to(source))] = raw
     resources = source / "node-generator.jsonl"
     if resources.exists():
         if resources.is_symlink() or resources.stat().st_size > 16 * 1024 * 1024:
