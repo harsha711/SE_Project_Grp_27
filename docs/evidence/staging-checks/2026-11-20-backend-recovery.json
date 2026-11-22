@@ -1,0 +1,74 @@
+{
+  "archive_files": 21,
+  "archive_sha256": "723f23c5d95eab1f7dc42e2c6213dffac5bca86d55b994fa9143b2ce08b25079",
+  "cases": [
+    {
+      "case": "healthy",
+      "cleanup_verified": true,
+      "delete_confirmed": true,
+      "dropped_iterations": 0,
+      "failures": 0,
+      "load_stopped": true,
+      "lock_released": true,
+      "passed": true,
+      "readiness_seconds": 8.555729772997438,
+      "reason": "passed",
+      "recovery_seconds": 11.27144625299843,
+      "requests": 1500,
+      "run_id": "2026112002.1"
+    },
+    {
+      "case": "deadline-rejected",
+      "cleanup_verified": true,
+      "delete_confirmed": true,
+      "dropped_iterations": 0,
+      "failures": 0,
+      "load_stopped": true,
+      "lock_released": true,
+      "passed": false,
+      "readiness_seconds": null,
+      "reason": "recovery_deadline",
+      "recovery_seconds": null,
+      "requests": 1066,
+      "run_id": "2026112013.1"
+    },
+    {
+      "case": "interrupted",
+      "cleanup_verified": true,
+      "delete_confirmed": true,
+      "dropped_iterations": 0,
+      "failures": 0,
+      "load_stopped": true,
+      "lock_released": true,
+      "passed": false,
+      "readiness_seconds": null,
+      "reason": "interrupted",
+      "recovery_seconds": null,
+      "requests": 164,
+      "run_id": "2026112004.1"
+    },
+    {
+      "case": "terminating-rollout-refused",
+      "cleanup_verified": true,
+      "delete_confirmed": false,
+      "dropped_iterations": null,
+      "failures": null,
+      "load_stopped": true,
+      "lock_released": null,
+      "passed": false,
+      "readiness_seconds": null,
+      "reason": "preflight_or_collection_failed",
+      "recovery_seconds": null,
+      "requests": null,
+      "run_id": "2026112003.1"
+    }
+  ],
+  "execution": "manual-validation",
+  "limits": [
+    "Two dedicated K3s nodes; no production deployment or runner registration.",
+    "Source composition is recorded explicitly; this is not a GitHub Actions release run.",
+    "Published reports omit cluster/pod/lock identities and retain hashes of their private native originals.",
+    "Grafana provisioning and datasource readback checked; browser rendering not checked."
+  ],
+  "schema_version": 1
+}

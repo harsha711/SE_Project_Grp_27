@@ -69,7 +69,7 @@ def client_measurement(data, limits):
                 measured_seconds=seconds, achieved_rps=requests / seconds if seconds else None)
 
 
-def run_load(config, env, directory):
+def start_load(config, env, directory, *, points_path=None):
     child_env = {k: env[k] for k in ('PATH', 'HOME', 'TMPDIR') if k in env}
     child_env.update(TEST_EMAIL=env['TEST_EMAIL'], TEST_PASSWORD=env['TEST_PASSWORD'],
                      RELEASE_SLI_CONFIG=json.dumps(config), RELEASE_SLI_SUMMARY=str(directory / 'client.json'),
@@ -80,18 +80,35 @@ def run_load(config, env, directory):
                          K6_PROMETHEUS_RW_TREND_STATS='p(95)', K6_PROMETHEUS_RW_STALE_MARKERS='false')
         command += ['--out', 'experimental-prometheus-rw']
     command += [str(ROOT / 'tests/k6/release-sli.js')]
-    child = subprocess.Popen(command, env=child_env, cwd=ROOT, start_new_session=True,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if points_path is not None:
+        command[-1:-1] = ['--out', 'json=' + str(points_path)]
+    return subprocess.Popen(command, env=child_env, cwd=ROOT, start_new_session=True,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def stop_load(child):
+    if child.poll() is None:
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            child.wait(timeout=5)
+    return child.poll() is not None
+
+
+def run_load(config, env, directory):
+    child = start_load(config, env, directory)
     try:
         return child.wait(timeout=config['seconds'] + 60)
     finally:
-        if child.poll() is None:
-            os.killpg(child.pid, signal.SIGTERM)
-            try:
-                child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                os.killpg(child.pid, signal.SIGKILL)
-                child.wait()
+        stop_load(child)
 
 
 def iso(at):

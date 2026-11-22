@@ -179,6 +179,20 @@ jobs:
                       artifacts/release-checks/*/publication.json
                       artifacts/release-checks/*/publication-metrics.json
                   if-no-files-found: ignore
+            - name: Check staging backend pod recovery
+              id: backend_recovery
+              env:
+                  TARGET_ENV: staging
+                  TEST_EMAIL: ${{ secrets.SMOKE_TEST_EMAIL }}
+                  TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
+              run: KUBE_CONTEXT="$(kubectl config current-context)" python3 scripts/release/staging_pod_recovery.py
+            - name: Publish backend recovery result
+              if: always() && (steps.backend_recovery.outcome == 'success' || steps.backend_recovery.outcome == 'failure')
+              continue-on-error: true
+              env:
+                  CHECK_NAME: backend-pod-recovery
+                  CHECK_OUTCOME: ${{ steps.backend_recovery.outcome }}
+              run: python3 scripts/release/publish_check.py
             - name: Report staging performance observations
               id: performance_report
               if: always() && (steps.staging_sli.outcome == 'success' || steps.staging_sli.outcome == 'failure')
