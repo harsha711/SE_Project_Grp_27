@@ -43,6 +43,34 @@
       "sha256": "bc75f4c75f0828c6360cf30e74b8cbb63db72def949268064f3d5dac41d0abde",
       "source_commit": "b502b3fbc6eb0997ec993bb458232594bfed6005",
       "source_path": "app/docs/performance/staging-validation-2026-11-18.zip"
+    },
+    {
+      "file": "STAGING-LOCAL-VALIDATION-2026-11-18.md",
+      "bytes": 9445,
+      "sha256": "189f0a489c06588ae6b74e3a9c18fa0d8eb4c7f433d1e60afe204ebc6de7aa2f",
+      "source_commit": "3cf7b10d9d430fa3ae7cb499151f0de3b688688c",
+      "source_path": "app/docs/performance/STAGING-LOCAL-VALIDATION-2026-11-18.md"
+    },
+    {
+      "file": "STAGING-VALIDATION-2026-11-18.md",
+      "bytes": 3373,
+      "sha256": "2ed470a5407b58cf4fb623bed9396933ef276223acaf07c0f810dcf5aaac9d1d",
+      "source_commit": "3cf7b10d9d430fa3ae7cb499151f0de3b688688c",
+      "source_path": "app/docs/performance/STAGING-VALIDATION-2026-11-18.md"
+    },
+    {
+      "file": "evidence/staging-reference-2026-11-18.zip",
+      "bytes": 21783,
+      "sha256": "ad311f8a026a80451f3be7c6f9b734cfd77eabba4db9105009d3dcd919959720",
+      "source_commit": "3cf7b10d9d430fa3ae7cb499151f0de3b688688c",
+      "source_path": "app/docs/performance/evidence/staging-reference-2026-11-18.zip"
+    },
+    {
+      "file": "staging-local-validation-2026-11-18.zip",
+      "bytes": 107306,
+      "sha256": "0d702fcab5a9f8816ed5f8c4be648acc6a8c2dad3b8a50be48d7b678413b6d01",
+      "source_commit": "3cf7b10d9d430fa3ae7cb499151f0de3b688688c",
+      "source_path": "app/docs/performance/staging-local-validation-2026-11-18.zip"
     }
   ]
 }

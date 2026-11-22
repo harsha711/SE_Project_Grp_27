@@ -2,8 +2,8 @@
 
 This operator-run study requires the baseline runner (#152), the dedicated
 experiment deployment (#190), and the manual safety helpers shipped with this
-study. Both prerequisites are merged; keep the PR draft until a live run of
-the current controller verifies acceptance and restoration. It cannot run on ordinary shared staging or production.
+study. Both prerequisites are merged. Merge acceptance still requires a live run of
+the current controller covering healthy and failing cases and interrupted restoration. It cannot run on ordinary shared staging or production.
 
 It does not require the superseded controller/exporter/additional-runner stack
 (#195/#197/#201/#204/#205). Keep `manual_cluster.py` and `dataset-receipt.mjs` with

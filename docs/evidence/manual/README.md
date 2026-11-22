@@ -13,3 +13,16 @@ closing a draft does not mean its deferred runtime integration was completed.
 
 Current bounded-gate acceptance is recorded separately under
 `docs/evidence/staging-checks/`.
+
+All retained manual evidence is collected here. The operator guide is
+[`app/docs/CAPACITY.md`](../../../app/docs/CAPACITY.md). Historical reports
+remain byte-identical, including their original `app/docs/performance/` command
+paths; when inspecting an archive now, use its path under `docs/evidence/manual/`.
+Those old commands do not replace current installation or acceptance instructions.
+
+- [Local-controller capacity and HPA measurements](STAGING-LOCAL-VALIDATION-2026-11-18.md)
+- [Reference baseline measurements](STAGING-VALIDATION-2026-11-18.md)
+- [Earlier manual fault measurements](STAGING-MANUAL-VALIDATION-2026-11-18.md)
+
+The broader archives stay here to preserve published evidence without a separate
+documentation PR. They are historical provenance, not current capacity acceptance.
