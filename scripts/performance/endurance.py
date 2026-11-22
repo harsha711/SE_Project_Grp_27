@@ -11,12 +11,13 @@ from pathlib import Path
 import signal
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
 
-from capacity import execute as capacity, protocol, need, OWNER
+from capacity import protocol, need, OWNER
 from manual_cluster import Cluster, ProcessGroups, receipt, targets, validate
 from resource_sampler import Resources
 
@@ -25,6 +26,59 @@ def operating_rate(bounds):
     values = [bounds[str(n)]["sustainable_measured_rps"] for n in (1, 2, 3)]
     need(all(type(n) is int and n >= 10 for n in values), "no_healthy_operating_rate")
     return min(40, max(10, int(min(values) / 2 / 10) * 10))
+
+
+def capacity(root, env, output, plan, cancelled):
+    # Keep the outer cancellation handler active while the child restores replicas.
+    config = output.parent / "capacity-environment.json"
+    config.write_text(json.dumps(env))
+    child = None
+    try:
+        with (output.parent / "capacity-controller.log").open("x") as log:
+            child = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(root / "scripts/performance/capacity.py"),
+                    "--config",
+                    str(config),
+                    "--output",
+                    str(output),
+                    "--rates",
+                    ",".join(map(str, plan["rates"])),
+                    "--seconds",
+                    str(plan["seconds"]),
+                    "--replicas",
+                    "1,2,3",
+                    "--execute-staging",
+                ],
+                cwd=root,
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            deadline = time.monotonic() + 7500
+            while child.poll() is None:
+                need(not cancelled(), "interrupted")
+                need(time.monotonic() < deadline, "capacity_timeout")
+                time.sleep(1)
+    finally:
+        if child:
+            if child.poll() is None:
+                child.send_signal(signal.SIGTERM)
+                try:
+                    child.wait(timeout=300)
+                except subprocess.TimeoutExpired:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait(timeout=5)
+            need(
+                not ProcessGroups.exists(child.pid),
+                "capacity_process_group_still_running",
+            )
+    need(child.returncode == 0, "capacity_controller_failed")
+    result = json.loads((output / "study.json").read_text())
+    need(result.get("cleanup_verified") is True, "capacity_cleanup_unverified")
+    return result
 
 
 def execute(root, env, output):
@@ -89,10 +143,28 @@ def execute(root, env, output):
         and reference.get("metadata") == metadata,
         "reference_not_qualified_or_mismatched",
     )
+    current = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            "import {sourceMetadata} from './scripts/performance/run-baseline.mjs'; console.log(JSON.stringify(sourceMetadata(process.cwd())));",
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    need(current.returncode == 0, "cannot_identify_workload")
+    current = json.loads(current.stdout)
     need(
-        reference.get("source", {}).get("commit") == controller
-        and reference.get("source", {}).get("dirty") is False,
-        "reference_controller_mismatch",
+        current.get("dirty") is False
+        and reference.get("source", {}).get("dirty") is False
+        and re.fullmatch("[a-f0-9]{64}", current.get("workload_sha256", ""))
+        and reference.get("source", {}).get("workload_sha256")
+        == current["workload_sha256"],
+        "reference_workload_mismatch",
     )
     plan = protocol([10, 20, 40, 80, 160], 180, [1, 2, 3])
     # Parse every workload before the first scale or traffic operation.
@@ -198,7 +270,9 @@ def execute(root, env, output):
     }
     try:
         save()
-        result["capacity"] = capacity(root, env, output / "capacity", plan)
+        result["capacity"] = capacity(
+            root, env, output / "capacity", plan, cancelled=lambda: cancelled
+        )
         result["capacity_report"] = "capacity/study.json"
         result["capacity_report_sha256"] = hashlib.sha256(
             (output / "capacity/study.json").read_bytes()
@@ -208,6 +282,10 @@ def execute(root, env, output):
         lock = Path("/var/lib/howl2go-gate/jobs/lease").open("a")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         healthy()
+        # New pods need two scrapes before rate-based CPU telemetry is available.
+        for _ in range(90):
+            need(not cancelled, "interrupted")
+            time.sleep(1)
         rate = operating_rate(result["capacity"]["capacity_bounds"])
         result["operating_rps"] = rate
         save()
@@ -298,6 +376,13 @@ def execute(root, env, output):
                 == 0,
                 "generator_still_running",
             )
+            capacity_report = output / "capacity/study.json"
+            if capacity_report.exists():
+                need(
+                    json.loads(capacity_report.read_text()).get("cleanup_verified")
+                    is True,
+                    "capacity_cleanup_unverified",
+                )
             result["final_receipt"] = healthy()
             result["cleanup_verified"] = True
         finally:

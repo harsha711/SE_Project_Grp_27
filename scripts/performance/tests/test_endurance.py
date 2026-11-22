@@ -11,6 +11,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import endurance
 
+launch_capacity = endurance.capacity
+
 
 class EnduranceTests(unittest.TestCase):
     def test_operating_rate_requires_all_three_healthy_bounds_and_keeps_headroom(self):
@@ -23,9 +25,9 @@ class EnduranceTests(unittest.TestCase):
             endurance.operating_rate(bounds)
 
     @staticmethod
-    def fake_capacity(root, env, output, plan):
+    def fake_capacity(root, env, output, plan, cancelled=None):
         output.mkdir()
-        (output / "study.json").write_text("{}")
+        (output / "study.json").write_text(json.dumps({"cleanup_verified": True}))
         return {
             "capacity_bounds": {
                 str(n): {"sustainable_measured_rps": 40} for n in (1, 2, 3)
@@ -44,7 +46,11 @@ class EnduranceTests(unittest.TestCase):
                 {
                     "metadata": {},
                     "staging_baseline_qualified": True,
-                    "source": {"commit": "b" * 40, "dirty": False},
+                    "source": {
+                        "commit": "b" * 40,
+                        "dirty": False,
+                        "workload_sha256": "c" * 64,
+                    },
                 }
             )
         )
@@ -90,14 +96,66 @@ class EnduranceTests(unittest.TestCase):
         p = patch.object(Path, "open", open_path)
         p.start()
         self.addCleanup(p.stop)
-        p = patch.object(
-            endurance.subprocess,
-            "run",
-            return_value=SimpleNamespace(returncode=0, stdout="b" * 40),
-        )
+
+        def command(args, **kwargs):
+            if "--input-type=module" in args:
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=json.dumps(
+                        {
+                            "commit": "b" * 40,
+                            "dirty": False,
+                            "workload_sha256": "c" * 64,
+                        }
+                    ),
+                )
+            return SimpleNamespace(returncode=0, stdout="b" * 40)
+
+        p = patch.object(endurance.subprocess, "run", side_effect=command)
+        p.start()
+        self.addCleanup(p.stop)
+        p = patch.object(endurance.time, "sleep")
         p.start()
         self.addCleanup(p.stop)
         return root, env
+
+    def test_capacity_cancellation_allows_full_replica_cleanup_grace(self):
+        from unittest.mock import Mock
+
+        root, env = self.fixture()
+        child = Mock(pid=123, returncode=1)
+        child.poll.return_value = None
+
+        def finish(**kwargs):
+            child.poll.return_value = 1
+            return 1
+
+        child.wait.side_effect = finish
+        with patch.object(
+            endurance.subprocess, "Popen", return_value=child
+        ), patch.object(endurance.ProcessGroups, "exists", return_value=False):
+            with self.assertRaisesRegex(ValueError, "interrupted"):
+                launch_capacity(
+                    root,
+                    env,
+                    root / "capacity",
+                    {"rates": [10, 20], "seconds": 180},
+                    cancelled=lambda: True,
+                )
+        child.send_signal.assert_called_once_with(signal.SIGTERM)
+        child.wait.assert_called_once_with(timeout=300)
+
+    def test_changed_workload_refuses_before_capacity_or_output(self):
+        root, env = self.fixture()
+        path = Path(env["REFERENCE_BASELINE_FILE"])
+        ref = json.loads(path.read_text())
+        ref["source"]["workload_sha256"] = "d" * 64
+        path.write_text(json.dumps(ref))
+        with patch.object(endurance, "capacity") as start:
+            with self.assertRaisesRegex(ValueError, "reference_workload_mismatch"):
+                endurance.execute(root, env, root / "results")
+        start.assert_not_called()
+        self.assertFalse((root / "results").exists())
 
     def test_short_soak_is_rejected_and_cleanup_is_still_verified(self):
         root, env = self.fixture()

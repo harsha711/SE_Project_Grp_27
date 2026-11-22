@@ -9,7 +9,9 @@ shared staging. Coordinate an exclusive window even when infrastructure is share
 The operator provides a private configuration using the existing capacity keys,
 including explicit Service URLs, cluster UID, application/image pin, accounts,
 dataset/resource metadata and a freshly qualified three-repeat reference. The
-reference must match the application, metadata and clean controller source.
+reference must match the application, metadata and benchmark workload digest,
+and both source snapshots must be clean. Controller-only changes may reuse a
+qualified reference when the benchmark code is byte-identical.
 Controller and application commits are recorded separately. Credentials belong
 in root-private files, never command arguments, workflow inputs or reports.
 
@@ -20,6 +22,7 @@ in root-private files, never command arguments, workflow inputs or reports.
    replica series at its first unhealthy result. Preserve the existing 80/10/10
    cart/login/profile mix, fixed per-pod resources and 20 VUs per operation.
 2. Evaluate the existing min1/max2 CPU HPA separately, then restore two replicas.
+   Wait 90 seconds for newly restored pods to accumulate rate-based CPU telemetry.
 3. Use half the lowest healthy tested rate across all three replica counts,
    rounded down to a multiple of 10, with a minimum of 10 and maximum of 40 RPS.
    Abort if any replica series has no healthy tested rate.
