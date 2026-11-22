@@ -1,0 +1,257 @@
+{
+  "schema_version": 1,
+  "source": "571c824db8eebd42988ebaa8a4cf9fe3f5457ae4",
+  "archive_sha256": "6abba79e1e9a8012b5b45b6f51ed4672884d801d01a9b7cd737153a9751f4fd7",
+  "archive_files": 15,
+  "completed_at": "2026-11-22T17:23:58.180814+00:00",
+  "reference": {
+    "repeats": 3,
+    "measured_requests": 9005,
+    "failures": 0,
+    "dropped_iterations": 0,
+    "qualified": true
+  },
+  "protocol": {
+    "criterion": {
+      "client_p95_ms_max": 500,
+      "dropped_iterations_max": 0,
+      "failure_rate_max": 0.01,
+      "restart_delta_max": 0,
+      "throughput_fraction_min": 0.95
+    },
+    "note": "Exploratory client capacity criterion, not a replacement for server SLO policy.",
+    "rates": [
+      10,
+      20,
+      40,
+      80,
+      160
+    ],
+    "replicas": [
+      1,
+      2
+    ],
+    "seconds": 180
+  },
+  "cases": [
+    {
+      "replicas": 1,
+      "offered_rps": 10,
+      "delivered_rps": 9.991572036905607,
+      "latency_ms": {
+        "p50_ms": 20.239736999999998,
+        "p95_ms": 340.54160889999997,
+        "p99_ms": 365.71116409
+      },
+      "failures": 0,
+      "dropped_iterations": 0,
+      "healthy": true,
+      "reasons": []
+    },
+    {
+      "replicas": 1,
+      "offered_rps": 20,
+      "delivered_rps": 19.97438044484864,
+      "latency_ms": {
+        "p50_ms": 19.63644,
+        "p95_ms": 334.2189989,
+        "p99_ms": 359.9897605199997
+      },
+      "failures": 0,
+      "dropped_iterations": 0,
+      "healthy": true,
+      "reasons": []
+    },
+    {
+      "replicas": 1,
+      "offered_rps": 40,
+      "delivered_rps": 39.98045671328555,
+      "latency_ms": {
+        "p50_ms": 19.769105,
+        "p95_ms": 360.178931,
+        "p99_ms": 439.481529
+      },
+      "failures": 0,
+      "dropped_iterations": 0,
+      "healthy": true,
+      "reasons": []
+    },
+    {
+      "replicas": 1,
+      "offered_rps": 80,
+      "delivered_rps": 46.98252606775966,
+      "latency_ms": {
+        "p50_ms": 612.6225830000001,
+        "p95_ms": 2192.2030197999993,
+        "p99_ms": 2894.1761750400005
+      },
+      "failures": 0,
+      "dropped_iterations": 5868,
+      "healthy": false,
+      "reasons": [
+        "unhealthy_or_incomplete_telemetry",
+        "client_latency",
+        "dropped_iterations",
+        "throughput"
+      ]
+    },
+    {
+      "replicas": 2,
+      "offered_rps": 10,
+      "delivered_rps": 10.010054494247829,
+      "latency_ms": {
+        "p50_ms": 20.4424835,
+        "p95_ms": 333.95873439999997,
+        "p99_ms": 359.68872173
+      },
+      "failures": 0,
+      "dropped_iterations": 0,
+      "healthy": true,
+      "reasons": []
+    },
+    {
+      "replicas": 2,
+      "offered_rps": 20,
+      "delivered_rps": 19.976380965053806,
+      "latency_ms": {
+        "p50_ms": 19.949252,
+        "p95_ms": 336.56214659999995,
+        "p99_ms": 360.28339512
+      },
+      "failures": 0,
+      "dropped_iterations": 0,
+      "healthy": true,
+      "reasons": []
+    },
+    {
+      "replicas": 2,
+      "offered_rps": 40,
+      "delivered_rps": 39.94365853523282,
+      "latency_ms": {
+        "p50_ms": 20.230441,
+        "p95_ms": 347.7894080999997,
+        "p99_ms": 467.42803519999836
+      },
+      "failures": 0,
+      "dropped_iterations": 0,
+      "healthy": true,
+      "reasons": []
+    },
+    {
+      "replicas": 2,
+      "offered_rps": 80,
+      "delivered_rps": 48.3210076711392,
+      "latency_ms": {
+        "p50_ms": 578.2371559999999,
+        "p95_ms": 2499.4578045499998,
+        "p99_ms": 3344.792912109999
+      },
+      "failures": 1,
+      "dropped_iterations": 5641,
+      "healthy": false,
+      "reasons": [
+        "unhealthy_or_incomplete_telemetry",
+        "client_latency",
+        "dropped_iterations",
+        "throughput"
+      ]
+    }
+  ],
+  "capacity_bounds": {
+    "1": {
+      "exact_maximum_claimed": false,
+      "first_unhealthy_offered_rps": 80,
+      "saturation_observed": true,
+      "sustainable_measured_rps": 40
+    },
+    "2": {
+      "exact_maximum_claimed": false,
+      "first_unhealthy_offered_rps": 80,
+      "saturation_observed": true,
+      "sustainable_measured_rps": 40
+    }
+  },
+  "hpa": {
+    "status": "observed",
+    "scale_up_ready_seconds": 25.148,
+    "scale_down_ready_seconds": 394.562,
+    "metrics_complete": true,
+    "timing_basis": "Seconds elapsed from HPA creation, not delay since load removal."
+  },
+  "negative_cases": [
+    {
+      "case": "failed-generator",
+      "expected_error": "missing_case_report",
+      "observed_error": "missing_case_report",
+      "exit_code": 1,
+      "cleanup_verified": true,
+      "backend_replicas": 2,
+      "owned_hpa_absent": true,
+      "owner_annotation_absent": true,
+      "owned_process_group_absent": true,
+      "observations": {
+        "controller_protocol": {
+          "rates": [
+            10,
+            20
+          ],
+          "replicas": [
+            1,
+            2
+          ],
+          "seconds": 60
+        },
+        "injection": "Generator tool deliberately exits 42; no application/database fault or measured load"
+      }
+    },
+    {
+      "case": "interrupted-restoration",
+      "expected_error": "interrupted",
+      "observed_error": "interrupted",
+      "exit_code": 1,
+      "cleanup_verified": true,
+      "backend_replicas": 2,
+      "owned_hpa_absent": true,
+      "owner_annotation_absent": true,
+      "owned_process_group_absent": true,
+      "observations": {
+        "additional_signals_during_restoration": [
+          "SIGINT",
+          "SIGTERM",
+          "SIGINT"
+        ],
+        "initial_signal": "SIGTERM after owned scale to one ready replica",
+        "observed_SIGINT_and_SIGTERM_ignored": true,
+        "ready_replicas_before_interruption": 1
+      }
+    }
+  ],
+  "independent_final_check": {
+    "schema_version": 1,
+    "namespace": "staging",
+    "candidate_commit": "571c824db8eebd42988ebaa8a4cf9fe3f5457ae4",
+    "dataset_revision": "sha256:551378d1f597af18f3f9b7740f4a92a7468199aa511623f5707fff05202f3464",
+    "database": "howl2go-staging",
+    "backend_image": "howl2go-backend:571c824db8eebd42988ebaa8a4cf9fe3f5457ae4",
+    "backend_ready": 2,
+    "frontend_ready": 2,
+    "production_app_pods": 0,
+    "provider_overrides_absent": true,
+    "provider_fixtures": 0,
+    "owned_load_processes": 0,
+    "observed_at": "2026-11-22T17:26:38.358529+00:00",
+    "backend_http_status": 200,
+    "frontend_http_status": 200,
+    "cleanup_verified": true,
+    "owned_hpa_absent": true,
+    "owner_annotation_absent": true,
+    "targets_total": 17,
+    "targets_up": 17
+  },
+  "limitations": [
+    "One dedicated VM; generator, monitoring, database and app share its CPUs.",
+    "Exploratory one/two-replica cohort, not production capacity or a soak.",
+    "Raw reports are identity-redacted copies; their original byte hashes are retained.",
+    "No GitHub Actions execution or production deployment is claimed."
+  ]
+}

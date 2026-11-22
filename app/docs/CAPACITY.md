@@ -98,3 +98,8 @@ python3 -m unittest discover -s scripts/performance/tests -p test_capacity.py -v
 Repeated SIGINT/SIGTERM are ignored once restoration begins; original handlers
 are restored afterwards. Historical manual evidence is retained under
 `docs/evidence/manual/` with its unchanged checksums, separate from gate acceptance.
+
+[Current controller acceptance](../../docs/evidence/capacity/2026-11-22-capacity.md)
+records fresh reference runs, one/two-replica capacity bounds, separate HPA
+observations, generator failure and repeated interruption during restoration,
+with an independent final readiness/monitoring check and a checksummed archive.
