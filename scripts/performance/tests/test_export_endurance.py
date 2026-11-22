@@ -20,6 +20,7 @@ class ExportTests(unittest.TestCase):
                 json.dumps(
                     {
                         "completed": False,
+                        "workload": {"mix": {"cart": 0.8, "login": 0.1, "profile": 0.1}, "vus_per_operation": 20},
                         "cleanup_verified": True,
                         "target": {"backend": "http://private:4000"},
                         "cluster_uid": "cluster-secret",
@@ -42,6 +43,7 @@ class ExportTests(unittest.TestCase):
                 record = json.loads(raw)
                 self.assertEqual(record["metadata"]["dataset"]["users"], 10)
                 self.assertFalse(record["completed"])
+                self.assertEqual(record["workload"]["vus_per_operation"], 20)
                 manifest = json.loads(archive.read("manifest.json"))
                 self.assertEqual(
                     manifest["files"]["report.json"], hashlib.sha256(raw).hexdigest()
