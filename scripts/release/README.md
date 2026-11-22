@@ -226,3 +226,12 @@ Each `*.test.sh` in `tests/` also runs on its own, and each exits 1 if any of it
 -   `slo-gate.test.sh` gives the gate Prometheus values, pod histories and traffic results, and checks the exit code and that the result file is valid JSON whose `passed` matches it
 -   `synthetic-traffic.test.sh` plays the k6 Job's outcomes and checks the exit codes: 0 for passing traffic, 1 for failing traffic or refused input, 2 when the traffic couldn't be run or read
 -   `release.test.sh` runs `release.sh` with stand-ins for the scripts it calls, a cluster kept in files and a throwaway git repository for the version order, and checks which slot users end on, which slot is scaled to 0, the result, and the production lock: one holder for the whole run, renewed before each check, released at the end unless a caller holds it, kept for a week when the slots can't be trusted, and a release refused while someone else holds it
+
+### Publishing another bounded check
+
+`CHECK_NAME` is allowlisted to `staging-sli` (the default) or
+`backend-pod-recovery`. Recovery reports live in a separate check subdirectory,
+so publishing them cannot overwrite the SLI report. A recovery pass also requires
+confirmed deletion, bounded readiness/functional recovery, stable recovery,
+stopped load, verified restoration and release of the run's own lock. An early
+failure publishes only observed counts; missing latency remains missing.
