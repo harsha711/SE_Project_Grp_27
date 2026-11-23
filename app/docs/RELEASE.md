@@ -36,12 +36,13 @@ The deploy jobs need a self-hosted runner on the machine that runs K3s: the CI r
     scripts/release/changed-components.sh production
     FOOD_ITEM_ID=<id> scripts/release/release.sh backend ghcr.io/<owner>/howl2go-backend:<full sha> "$version" production
 
+The backend's test traffic needs a menu item to put in its cart. The workflow asks the live backend for one at the start of each release, since item ids change whenever production's database is loaded again. By hand, use the id of any item in production's database.
+
 The workflow also needs:
 
 | Setting | Kind | Used for |
 | --- | --- | --- |
 | `PRODUCTION_RELEASES` | repository variable | `on` lets a push to `main` release (see below). Anything else, or not set, skips the run |
-| `FOOD_ITEM_ID` | repository variable | The menu item the backend's test traffic puts in its cart. Any item in production's database |
 | `production` | environment | The `release` job runs in it, so each release shows under the repository's Deployments. Allows only `main`, with no reviewers |
 | `GHCR_PULL_USER`, `GHCR_PULL_TOKEN` | repository secrets | A login with `read:packages`, stored in the `ghcr-pull` Secret so the slots can pull the private images. Without them the workflow warns, and only images already on the node can run |
 
@@ -51,7 +52,7 @@ The gate reads Prometheus, so the monitoring stack (`monitoring/install.sh`) has
 
 `PRODUCTION_RELEASES` is a switch for the whole workflow. While it isn't `on`, a push to `main` shows the release run as skipped, and nothing is built or deployed.
 
--   Turn it on (Settings, Secrets and variables, Actions, Variables) once the cluster has a runner labelled `deploy`, `FOOD_ITEM_ID` is set and the monitoring stack is installed. From then on every merge into `main` is released.
+-   Turn it on (Settings, Secrets and variables, Actions, Variables) once the cluster has a runner labelled `deploy` and the monitoring stack is installed. From then on every merge into `main` is released.
 -   Turn it off when the cluster is gone, for example when the VCL reservation has expired and the runner with it. Otherwise a merge into `main` waits for a runner that no longer exists, holds the release queue, and fails after a day.
 -   Releases by hand with the scripts work either way.
 

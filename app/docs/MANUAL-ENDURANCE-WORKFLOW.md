@@ -36,3 +36,14 @@ under `/var/lib/howl2go-performance/public`; private jobs/config remain restrict
 Workflow artifacts expire after two days. Enabling this entry point and claiming
 a real Actions run require owner activation and the workflow on the default branch;
 native command acceptance must be distinguished from Actions execution.
+
+## Native acceptance
+
+The [dedicated endurance evidence](../../docs/evidence/endurance/2026-11-22-endurance.md)
+records execution through the installed fixed launcher: matched replica comparisons,
+HPA, spike, post-spike control and a healthy full two-hour soak. It also retains
+unqualified-reference refusal, interrupted-controller restoration and independent
+verification that an unexpected launcher argument exits before creating a job.
+Linux contracts verify launcher cancellation waits for cleanup before export.
+This validates the native entry point; repository-owner activation and an actual
+Actions dispatch remain tracked separately in #61.
