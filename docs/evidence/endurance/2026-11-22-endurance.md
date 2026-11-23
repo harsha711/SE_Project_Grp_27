@@ -47,7 +47,8 @@ The subsequent five-minute control at 20 RPS was healthy:
 The full soak scheduled **7200 seconds** and observed
 **7200.318 seconds**, at 20 offered RPS:
 144,002 measured requests, 0 failures and
-0 dropped iterations. Healthy assessment:
+0 dropped iterations. The overall p95 (333 ms) is driven by login (p50
+333 ms); cart p95 was 27 ms and profile p95 was 22 ms. Healthy assessment:
 **True**. A failed full-duration hypothesis remains failed;
 completion is not permission to relabel it healthy.
 
