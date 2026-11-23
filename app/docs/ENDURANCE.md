@@ -84,3 +84,12 @@ The archive contains identity-redacted JSON copies and their original hashes,
 plus resource samples and a checksum manifest. Logs, accounts, private settings
 and connection targets are excluded. Inspect exports before publishing them.
 
+## Measured acceptance
+
+The [dedicated capacity and endurance report](../../docs/evidence/endurance/2026-11-22-endurance.md)
+retains the matched one/two/three-replica comparison, separate HPA observation,
+failed spike, healthy post-spike control and full two-hour soak. It includes
+unchanged raw k6 summaries, resource observations, cancellation evidence and an
+independent restoration receipt. Its application/controller pins describe the
+versions actually measured; later branch synchronization is not a new deployment
+acceptance run.
