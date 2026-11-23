@@ -1,4 +1,5 @@
 import json
+import http.client
 import os
 from pathlib import Path
 import signal
@@ -15,6 +16,26 @@ launch_capacity = endurance.capacity
 
 
 class EnduranceTests(unittest.TestCase):
+    def test_sampler_records_truncated_http_and_continues(self):
+        from unittest.mock import Mock
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "samples.jsonl"
+            stop = Mock()
+            stop.is_set.side_effect = [False, False, True]
+            query = Mock(
+                side_effect=[
+                    http.client.IncompleteRead(b"partial"),
+                    {"mongodb_cpu_cores": 0.1},
+                ]
+            )
+            sampler = SimpleNamespace(sample=lambda: {"generator_processes": 1})
+            endurance.sample_resources(stop, path, sampler, query)
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual(rows[0]["error"], "IncompleteRead")
+            self.assertEqual(rows[1]["mongodb_cpu_cores"], 0.1)
+            self.assertEqual(query.call_count, 2)
+
     def test_operating_rate_requires_all_three_healthy_bounds_and_keeps_headroom(self):
         bounds = {str(n): {"sustainable_measured_rps": 40} for n in (1, 2, 3)}
         self.assertEqual(endurance.operating_rate(bounds), 20)
@@ -142,6 +163,7 @@ class EnduranceTests(unittest.TestCase):
                     {"rates": [10, 20], "seconds": 180},
                     cancelled=lambda: True,
                 )
+        self.assertFalse((root / "capacity-environment.json").exists())
         child.send_signal.assert_called_once_with(signal.SIGTERM)
         child.wait.assert_called_once_with(timeout=300)
 

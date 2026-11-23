@@ -3,6 +3,7 @@
 import argparse
 import fcntl
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -20,6 +21,18 @@ import urllib.request
 from capacity import protocol, need, OWNER
 from manual_cluster import Cluster, ProcessGroups, receipt, targets, validate
 from resource_sampler import Resources
+
+
+def sample_resources(stop, path, sampler, prometheus_resources):
+    with path.open("x") as stream:
+        while not stop.is_set():
+            try:
+                value = {**sampler.sample(), **prometheus_resources()}
+            except (OSError, ValueError, http.client.HTTPException) as error:
+                value = {"unix_seconds": time.time(), "error": type(error).__name__}
+            stream.write(json.dumps(value, allow_nan=False) + "\n")
+            stream.flush()
+            stop.wait(15)
 
 
 def operating_rate(bounds):
@@ -63,18 +76,21 @@ def capacity(root, env, output, plan, cancelled):
                 need(time.monotonic() < deadline, "capacity_timeout")
                 time.sleep(1)
     finally:
-        if child:
-            if child.poll() is None:
-                child.send_signal(signal.SIGTERM)
-                try:
-                    child.wait(timeout=300)
-                except subprocess.TimeoutExpired:
-                    os.killpg(child.pid, signal.SIGKILL)
-                    child.wait(timeout=5)
-            need(
-                not ProcessGroups.exists(child.pid),
-                "capacity_process_group_still_running",
-            )
+        try:
+            if child:
+                if child.poll() is None:
+                    child.send_signal(signal.SIGTERM)
+                    try:
+                        child.wait(timeout=300)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(child.pid, signal.SIGKILL)
+                        child.wait(timeout=5)
+                need(
+                    not ProcessGroups.exists(child.pid),
+                    "capacity_process_group_still_running",
+                )
+        finally:
+            config.unlink(missing_ok=True)
     need(child.returncode == 0, "capacity_controller_failed")
     result = json.loads((output / "study.json").read_text())
     need(result.get("cleanup_verified") is True, "capacity_cleanup_unverified")
@@ -238,23 +254,25 @@ def execute(root, env, output):
                 values[name] = (
                     value if value is not None and math.isfinite(value) else None
                 )
-            except (OSError, ValueError, KeyError, IndexError):
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                IndexError,
+                http.client.HTTPException,
+            ):
                 values[name] = None
         return values
 
     stop = threading.Event()
 
     def sample():
-        sampler = Resources(executable=env["K6_BIN"])
-        with (output / "node-generator.jsonl").open("x") as stream:
-            while not stop.is_set():
-                try:
-                    value = {**sampler.sample(), **prometheus_resources()}
-                except (OSError, ValueError) as error:
-                    value = {"unix_seconds": time.time(), "error": type(error).__name__}
-                stream.write(json.dumps(value, allow_nan=False) + "\n")
-                stream.flush()
-                stop.wait(15)
+        sample_resources(
+            stop,
+            output / "node-generator.jsonl",
+            Resources(executable=env["K6_BIN"]),
+            prometheus_resources,
+        )
 
     thread = threading.Thread(target=sample)
     thread.start()
