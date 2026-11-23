@@ -26,6 +26,9 @@ finish() {
   if [[ -d "$output" ]]; then
     /usr/bin/python3 "$trusted/scripts/performance/export_endurance.py" "$output" "$base/public/$job" || status=1
     chmod -R a+rX "$base/public/$job" || status=1
+    if [[ -f "$base/public/$job/summary.json" ]]; then
+      printf '%s\n' "$base/public/$job"
+    fi
   fi
   exit "$status"
 }
@@ -41,7 +44,7 @@ trap finish EXIT
 trap cancel INT TERM HUP
 setsid timeout --signal=TERM --kill-after=300 19800 \
   /usr/bin/python3 "$trusted/scripts/performance/endurance.py" \
-  --config "$base/private/environment.json" --output "$output" --execute-staging &
+  --config "$base/private/environment.json" --output "$output" --execute-staging >"$base/jobs/$job.log" 2>&1 &
 child=$!
 status=0
 wait "$child" || status=$?

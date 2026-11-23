@@ -53,6 +53,13 @@ out=pathlib.Path(sys.argv[2]);out.mkdir(parents=True);(out/'summary.json').write
                     + str(path.relative_to(trusted))
                 )
             (install / "trusted.sha256").write_text("\n".join(hashes) + "\n")
+            # The production permission checks must not depend on the caller's umask.
+            install.chmod(0o755)
+            for path in install.rglob("*"):
+                path.chmod(0o755 if path.is_dir() else 0o644)
+            old = base / "public/earlier-run"
+            old.mkdir(parents=True)
+            (old / "summary.json").write_text('{"old":true}')
             text = (
                 original.read_text()
                 .replace("/var/lib/howl2go-performance", str(base))
@@ -85,7 +92,10 @@ out=pathlib.Path(sys.argv[2]);out.mkdir(parents=True);(out/'summary.json').write
                 stdout, stderr = child.communicate(timeout=10)
                 self.assertEqual(child.returncode, 130, stderr.decode())
                 self.assertTrue(restored.exists())
-                self.assertEqual(len(list((base / "public").glob("*/summary.json"))), 1)
+                published = Path(stdout.decode().strip())
+                self.assertEqual(published.parent, base / "public")
+                self.assertNotEqual(published, old)
+                self.assertTrue((published / "summary.json").exists())
             finally:
                 if child.poll() is None:
                     os.killpg(child.pid, signal.SIGKILL)

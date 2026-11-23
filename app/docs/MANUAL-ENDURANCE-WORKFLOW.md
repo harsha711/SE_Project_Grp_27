@@ -33,7 +33,10 @@ git ls-files -z scripts/performance tests/k6/baselines package.json .gitignore |
 The launcher rejects non-root/writable/symlinked code/configuration, validates the
 checksums and uses fixed private paths. Only sanitized output is made readable
 under `/var/lib/howl2go-performance/public`; private jobs/config remain restricted.
-Workflow artifacts expire after two days. Enabling this entry point and claiming
+The launcher returns only its completed sanitized export directory on stdout;
+controller diagnostics stay in the private jobs directory. The workflow uploads
+only that receipt path and skips upload when a refusal produced no receipt.
+It never falls back to earlier exports. Workflow artifacts expire after two days. Enabling this entry point and claiming
 a real Actions run require owner activation and the workflow on the default branch;
 native command acceptance must be distinguished from Actions execution.
 

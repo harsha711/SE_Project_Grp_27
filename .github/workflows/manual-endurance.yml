@@ -30,13 +30,26 @@ jobs:
     steps:
       # No repository checkout or caller-selected command runs with privilege.
       - name: Execute the operator-installed fixed controller
-        run: sudo -n /usr/local/libexec/howl2go-endurance
+        id: execute
+        shell: bash
+        run: |
+          set +e
+          artifact_path=$(sudo -n /usr/local/libexec/howl2go-endurance)
+          status=$?
+          set -e
+          if [[ "$artifact_path" =~ ^/var/lib/howl2go-performance/public/[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]]; then
+            echo "artifact_path=$artifact_path" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$artifact_path" ]]; then
+            echo 'Unexpected launcher receipt' >&2
+            exit 1
+          fi
+          exit "$status"
       - name: Retain sanitized measurements
-        if: always()
+        if: always() && steps.execute.outputs.artifact_path != ''
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: manual-endurance-${{ github.run_id }}-${{ github.run_attempt }}
-          path: /var/lib/howl2go-performance/public/
+          path: ${{ steps.execute.outputs.artifact_path }}/
           retention-days: 2
           if-no-files-found: warn
