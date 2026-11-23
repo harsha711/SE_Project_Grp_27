@@ -17,6 +17,9 @@ class LauncherTests(unittest.TestCase):
     def test_lost_client_pipe_restores_and_excludes_second_invocation(self):
         self.exercise("eof")
 
+    def test_healthy_child_finishes_without_cancellation(self):
+        self.exercise("healthy")
+
     def exercise(self, mode):
         # Only this disposable copy remaps installation paths and the expected owner.
         # The production launcher accepts no path/command overrides.
@@ -51,6 +54,13 @@ assert pathlib.Path({str(restored)!r}).exists(), 'export raced cleanup'
 out=pathlib.Path(sys.argv[2]);out.mkdir(parents=True);(out/'summary.json').write_text('{{"cleanup_verified":true}}')
 """
             )
+            if mode == "healthy":
+                controller = code / "endurance.py"
+                controller.write_text(
+                    controller.read_text().replace(
+                        "while True:time.sleep(.1)", "time.sleep(.3);cancel()"
+                    )
+                )
             hashes = []
             for path in code.iterdir():
                 hashes.append(
@@ -103,7 +113,17 @@ out=pathlib.Path(sys.argv[2]);out.mkdir(parents=True);(out/'summary.json').write
                 )
                 self.assertEqual(blocked.returncode, 1)
                 self.assertIn(b"still owns the host", blocked.stderr)
-                if mode == "signals":
+                if mode == "healthy":
+                    end = time.monotonic() + 5
+                    while child.poll() is None and time.monotonic() < end:
+                        try:
+                            child.stdin.write(b"PING\n")
+                            child.stdin.flush()
+                        except BrokenPipeError:
+                            break
+                        time.sleep(0.05)
+                    self.assertIsNotNone(child.poll())
+                elif mode == "signals":
                     child.send_signal(signal.SIGTERM)
                     time.sleep(0.2)
                     child.send_signal(signal.SIGINT)
@@ -111,7 +131,9 @@ out=pathlib.Path(sys.argv[2]);out.mkdir(parents=True);(out/'summary.json').write
                     child.stdin.close()
                     child.stdin = None
                 stdout, stderr = child.communicate(timeout=10)
-                self.assertEqual(child.returncode, 130, stderr.decode())
+                self.assertEqual(
+                    child.returncode, 0 if mode == "healthy" else 130, stderr.decode()
+                )
                 self.assertTrue(restored.exists())
                 published = Path(stdout.decode().strip())
                 self.assertEqual(published.parent, base / "public")
