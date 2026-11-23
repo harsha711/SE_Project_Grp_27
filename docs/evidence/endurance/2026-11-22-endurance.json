@@ -1,0 +1,236 @@
+{
+  "source": "b3bbf84e77f816b5df06424a7f4a72b5f6b7f503",
+  "reference_source": "cd30e8c26ad750359673543e2e54f252633753b9",
+  "application_source": "69af81ea1acad9967c8e0c24a2367ab2ebc94102",
+  "workload_sha256": "6dde13bcba4b9469145bb4215d4e0101495830e0e7445831ac0e9ea254d900b2",
+  "archive_sha256": "7c364c8feb02be978fe1116e9d852e1240f57bb4822c64b35996e1d25c63ec9c",
+  "reference_requests": 9006,
+  "capacity_bounds": {
+    "1": {
+      "sustainable_measured_rps": 40,
+      "first_unhealthy_offered_rps": 80,
+      "saturation_observed": true,
+      "exact_maximum_claimed": false
+    },
+    "2": {
+      "sustainable_measured_rps": 40,
+      "first_unhealthy_offered_rps": 80,
+      "saturation_observed": true,
+      "exact_maximum_claimed": false
+    },
+    "3": {
+      "sustainable_measured_rps": 40,
+      "first_unhealthy_offered_rps": 80,
+      "saturation_observed": true,
+      "exact_maximum_claimed": false
+    }
+  },
+  "hpa": {
+    "status": "observed",
+    "scale_up_ready_seconds": 36.04,
+    "scale_down_ready_seconds": 393.828,
+    "metrics_complete": true
+  },
+  "operating_rps": 20,
+  "soak_healthy": true,
+  "spike_healthy": false,
+  "post_control_healthy": true,
+  "cleanup_verified": true,
+  "resource_samples": 776,
+  "soak": {
+    "requests": 144002,
+    "failures": 0,
+    "dropped_iterations": 0,
+    "scheduled_seconds": 7200,
+    "observed_seconds": 7200.318,
+    "measured_seconds": 7200.318,
+    "achieved_rps": 19.999394471188634,
+    "failure_rate": 0,
+    "latency": {
+      "p50_ms": 18.240796,
+      "p95_ms": 332.597103,
+      "p99_ms": 347.284354
+    }
+  },
+  "independent_final_check": {
+    "schema_version": 1,
+    "namespace": "staging",
+    "candidate_commit": "69af81ea1acad9967c8e0c24a2367ab2ebc94102",
+    "dataset_revision": "sha256:a62ce5b1433fa1f678d2bb9829f703343eb0e3f17033693da7d9a33c57ce7d67",
+    "database": "howl2go-staging",
+    "backend_image": "howl2go-backend:69af81ea1acad9967c8e0c24a2367ab2ebc94102",
+    "backend_ready": 2,
+    "frontend_ready": 2,
+    "production_app_pods": 0,
+    "provider_overrides_absent": true,
+    "provider_fixtures": 0,
+    "owned_load_processes": 0,
+    "observed_at": "2026-11-23T02:25:57.860755+00:00",
+    "backend_http_status": 200,
+    "frontend_http_status": 200,
+    "fixed_launcher_arguments_rejected": true,
+    "controller_integrity_verified": true,
+    "cleanup_verified": true,
+    "owned_hpa_absent": true,
+    "owner_annotation_absent": true,
+    "targets_total": 17,
+    "targets_up": 17,
+    "deployment_resources": {
+      "backend": {
+        "backend": {
+          "limits": {
+            "memory": "256Mi"
+          },
+          "requests": {
+            "cpu": "100m",
+            "memory": "128Mi"
+          }
+        }
+      },
+      "frontend": {
+        "frontend": {
+          "limits": {
+            "memory": "256Mi"
+          },
+          "requests": {
+            "cpu": "100m",
+            "memory": "128Mi"
+          }
+        }
+      },
+      "mongo": {
+        "mongo": {
+          "limits": {
+            "memory": "512Mi"
+          },
+          "requests": {
+            "cpu": "100m",
+            "memory": "256Mi"
+          }
+        }
+      }
+    }
+  },
+  "resource_pressure_by_step": [
+    {
+      "backend_cpu_cores_sum_of_pod_means": 0.47602850429394894,
+      "replicas": 1,
+      "offered_rps": 10,
+      "samples": 12,
+      "node_busy_cores_mean": 1.4334664401380621,
+      "generator_cpu_cores_mean": 0.019524083271443816,
+      "mongodb_cpu_cores_mean": 0.013980897758357574,
+      "backend_throttled_seconds_per_second_mean": null
+    },
+    {
+      "backend_cpu_cores_sum_of_pod_means": 0.8621667255676068,
+      "replicas": 1,
+      "offered_rps": 20,
+      "samples": 12,
+      "node_busy_cores_mean": 1.9402963761946506,
+      "generator_cpu_cores_mean": 0.02878633349608814,
+      "mongodb_cpu_cores_mean": 0.02082381812011978,
+      "backend_throttled_seconds_per_second_mean": null
+    },
+    {
+      "backend_cpu_cores_sum_of_pod_means": 1.635703467823184,
+      "replicas": 1,
+      "offered_rps": 40,
+      "samples": 13,
+      "node_busy_cores_mean": 2.703185614487971,
+      "generator_cpu_cores_mean": 0.0408708289477289,
+      "mongodb_cpu_cores_mean": 0.032423071191598554,
+      "backend_throttled_seconds_per_second_mean": null
+    },
+    {
+      "backend_cpu_cores_sum_of_pod_means": 2.5228458999520558,
+      "replicas": 1,
+      "offered_rps": 80,
+      "samples": 12,
+      "node_busy_cores_mean": 3.8231028200730948,
+      "generator_cpu_cores_mean": 0.048340649222622434,
+      "mongodb_cpu_cores_mean": 0.03596998844663024,
+      "backend_throttled_seconds_per_second_mean": null
+    },
+    {
+      "backend_cpu_cores_sum_of_pod_means": 0.5185162343252379,
+      "replicas": 2,
+      "offered_rps": 10,
+      "samples": 13,
+      "node_busy_cores_mean": 1.431531412925133,
+      "generator_cpu_cores_mean": 0.0192004698425083,
+      "mongodb_cpu_cores_mean": 0.015819244253201636,
+      "backend_throttled_seconds_per_second_mean": null
+    },
+    {
+      "backend_cpu_cores_sum_of_pod_means": 0.8435690207358847,
+      "replicas": 2,
+      "offered_rps": 20,
+      "samples": 12,
+      "node_busy_cores_mean": 1.9013390283806044,
+      "generator_cpu_cores_mean": 0.02877862904376068,
+      "mongodb_cpu_cores_mean": 0.021740394310790015,
+      "backend_throttled_seconds_per_second_mean": null
+    },
+    {
+      "backend_cpu_cores_sum_of_pod_means": 1.6400151909581777,
+      "replicas": 2,
+      "offered_rps": 40,
+      "samples": 12,
+      "node_busy_cores_mean": 2.730881391742054,
+      "generator_cpu_cores_mean": 0.04342848936165514,
+      "mongodb_cpu_cores_mean": 0.03508219432790682,
+      "backend_throttled_seconds_per_second_mean": null
+    },
+    {
+      "backend_cpu_cores_sum_of_pod_means": 2.6682747772592674,
+      "replicas": 2,
+      "offered_rps": 80,
+      "samples": 13,
+      "node_busy_cores_mean": 3.790051287903048,
+      "generator_cpu_cores_mean": 0.04687391362028562,
+      "mongodb_cpu_cores_mean": 0.038820726868188486,
+      "backend_throttled_seconds_per_second_mean": null
+    },
+    {
+      "backend_cpu_cores_sum_of_pod_means": 0.5082460684369778,
+      "replicas": 3,
+      "offered_rps": 10,
+      "samples": 12,
+      "node_busy_cores_mean": 1.3454604004717667,
+      "generator_cpu_cores_mean": 0.018135466328046832,
+      "mongodb_cpu_cores_mean": 0.01341069898317679,
+      "backend_throttled_seconds_per_second_mean": null
+    },
+    {
+      "backend_cpu_cores_sum_of_pod_means": 0.8809302865455165,
+      "replicas": 3,
+      "offered_rps": 20,
+      "samples": 13,
+      "node_busy_cores_mean": 1.893833360109698,
+      "generator_cpu_cores_mean": 0.027645209040005725,
+      "mongodb_cpu_cores_mean": 0.022020980885757015,
+      "backend_throttled_seconds_per_second_mean": null
+    },
+    {
+      "backend_cpu_cores_sum_of_pod_means": 1.617102922884759,
+      "replicas": 3,
+      "offered_rps": 40,
+      "samples": 12,
+      "node_busy_cores_mean": 2.8426310502190346,
+      "generator_cpu_cores_mean": 0.042797773568155076,
+      "mongodb_cpu_cores_mean": 0.03233781662326182,
+      "backend_throttled_seconds_per_second_mean": null
+    },
+    {
+      "backend_cpu_cores_sum_of_pod_means": 2.6017927151780764,
+      "replicas": 3,
+      "offered_rps": 80,
+      "samples": 12,
+      "node_busy_cores_mean": 3.9254541657378796,
+      "generator_cpu_cores_mean": 0.05150859639851881,
+      "mongodb_cpu_cores_mean": 0.038852341347799475,
+      "backend_throttled_seconds_per_second_mean": null
+    }
+  ]
+}

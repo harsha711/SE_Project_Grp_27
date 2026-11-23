@@ -51,6 +51,25 @@ class CapacityContracts(unittest.TestCase):
             protocol([10, 20], 180, [1, 2])["criterion"]["client_p95_ms_max"], 500
         )
 
+    def test_three_replica_protocol_is_bounded_and_legacy_default_remains_valid(self):
+        self.assertEqual(
+            protocol([10, 20, 40, 80, 160], 180, [1, 2, 3])["replicas"], [1, 2, 3]
+        )
+        self.assertEqual(protocol([10, 20], 180, [1, 2])["replicas"], [1, 2])
+        for replicas in ([3], [1, 3], [1, 2, 4], [1, 2, True]):
+            with self.assertRaises(ValueError):
+                protocol([10, 20], 180, replicas)
+        with self.assertRaisesRegex(ValueError, "study_too_long"):
+            protocol([10, 20, 40, 80, 160], 300, [1, 2, 3])
+        result = bounds(
+            [
+                {"replicas": 3, "rate": 40, "assessment": {"healthy": True}},
+                {"replicas": 3, "rate": 80, "assessment": {"healthy": False}},
+            ]
+        )
+        self.assertEqual(result["3"]["sustainable_measured_rps"], 40)
+        self.assertEqual(result["3"]["first_unhealthy_offered_rps"], 80)
+
     def test_capacity_limits_and_missing_or_nonfinite_evidence_fail_closed(self):
         self.assertTrue(assess(self.report, 10, 180)["healthy"])
         for key, value in [

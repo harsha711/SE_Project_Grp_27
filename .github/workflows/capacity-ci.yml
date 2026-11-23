@@ -2,6 +2,12 @@ name: Capacity study contracts
 on:
   pull_request:
     paths:
+      - scripts/performance/endurance*
+      - scripts/performance/export_endurance.py
+      - scripts/performance/resource_sampler.py
+      - scripts/performance/tests/test_endurance.py
+      - scripts/performance/tests/test_resource_sampler.py
+      - scripts/performance/tests/test_export_endurance.py
       - scripts/performance/capacity.py
       - scripts/performance/manual_cluster.py
       - scripts/performance/dataset-receipt.mjs
@@ -11,6 +17,12 @@ on:
   push:
     branches: [dev, main]
     paths:
+      - scripts/performance/endurance*
+      - scripts/performance/export_endurance.py
+      - scripts/performance/resource_sampler.py
+      - scripts/performance/tests/test_endurance.py
+      - scripts/performance/tests/test_resource_sampler.py
+      - scripts/performance/tests/test_export_endurance.py
       - scripts/performance/capacity.py
       - scripts/performance/manual_cluster.py
       - scripts/performance/dataset-receipt.mjs
@@ -33,3 +45,6 @@ jobs:
           node-version-file: .nvmrc
       - run: python3 -m unittest discover -s scripts/performance/tests -p test_capacity.py -v
       - run: python3 -m unittest discover -s scripts/performance/tests -p test_manual_cluster.py -v
+      - run: python3 -m unittest discover -s scripts/performance/tests -p test_endurance.py -v
+      - run: python3 -m unittest discover -s scripts/performance/tests -p test_resource_sampler.py -v
+      - run: python3 -m unittest discover -s scripts/performance/tests -p test_export_endurance.py -v

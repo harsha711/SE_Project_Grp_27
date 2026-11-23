@@ -103,3 +103,9 @@ are restored afterwards. Historical manual evidence is retained under
 records fresh reference runs, one/two-replica capacity bounds, separate HPA
 observations, generator failure and repeated interruption during restoration,
 with an independent final readiness/monitoring check and a checksummed archive.
+
+The original CLI still defaults to one/two replicas. Explicit
+`--replicas 1,2,3` enables the bounded three-replica comparison; rerun every
+replica count in the same cohort. The [manual endurance study](ENDURANCE.md)
+combines this comparison with separate HPA, spike, recovery control and a full
+two-hour soak, retaining node/generator resource evidence.

@@ -35,10 +35,10 @@ def protocol(rates, seconds, replicas):
     need(
         isinstance(replicas, list)
         and all(type(n) is int for n in replicas)
-        and replicas == [1, 2],
-        "replicas_must_be_one_and_two",
+        and replicas in ([1, 2], [1, 2, 3]),
+        "replicas_must_be_one_two_or_one_two_three",
     )
-    need(len(rates) * 2 * (seconds + 180) + 1320 <= 6300, "study_too_long")
+    need(len(rates) * len(replicas) * (seconds + 180) + 1320 <= 7200, "study_too_long")
     return {
         "rates": rates,
         "seconds": seconds,
@@ -96,7 +96,7 @@ def assess(report, rate, seconds):
 
 def bounds(cases):
     result = {}
-    for replicas in (1, 2):
+    for replicas in sorted({1, 2} | {case["replicas"] for case in cases}):
         selected = [c for c in cases if c["replicas"] == replicas]
         good = [c["rate"] for c in selected if c["assessment"]["healthy"]]
         failed = [c["rate"] for c in selected if not c["assessment"]["healthy"]]
@@ -317,7 +317,9 @@ def execute(
                     time.sleep(1)
             finally:
                 ProcessGroups.stop(child)
-            need(not ProcessGroups.exists(child.pid), "owned_load_process_still_running")
+            need(
+                not ProcessGroups.exists(child.pid), "owned_load_process_still_running"
+            )
         path = output / "cases/vcl" / label / "report.json"
         need(path.is_file(), "missing_case_report")
         raw = path.read_bytes()
@@ -530,9 +532,14 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--rates", default="10,20,40,80,160")
     parser.add_argument("--seconds", type=int, default=180)
+    parser.add_argument("--replicas", choices=["1,2", "1,2,3"], default="1,2")
     parser.add_argument("--execute-staging", action="store_true")
     args = parser.parse_args()
-    plan = protocol([int(r) for r in args.rates.split(",")], args.seconds, [1, 2])
+    plan = protocol(
+        [int(r) for r in args.rates.split(",")],
+        args.seconds,
+        [int(n) for n in args.replicas.split(",")],
+    )
     need(args.execute_staging, "explicit_execution_required")
     env = json.loads(args.config.read_text())
     root = Path(__file__).resolve().parents[2]
