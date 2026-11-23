@@ -97,7 +97,6 @@ jobs:
         timeout-minutes: 120
         env:
             OUT_DIR: out
-            FOOD_ITEM_ID: ${{ vars.FOOD_ITEM_ID }}
         steps:
             - name: Check out code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,6 +114,20 @@ jobs:
                   else
                     scripts/release/pull-secret.sh production
                   fi
+            # The backend's test traffic puts a menu item in its cart. Item ids change whenever production's database
+            # is loaded again, so the release asks the live backend for one instead of keeping one in a setting.
+            - name: Pick a menu item for the test traffic
+              if: contains(needs.plan.outputs.components, 'backend')
+              run: |
+                  id="$(kubectl -n production exec svc/backend -- node --input-type=module -e '
+                    import mongoose from "mongoose";
+                    await mongoose.connect(process.env.MONGODB_URI);
+                    const item = await mongoose.connection.db.collection("fastfooditems").findOne({}, { projection: { _id: 1 } });
+                    console.log(item ? String(item._id) : "");
+                    await mongoose.disconnect();
+                  ')"
+                  [[ "$id" =~ ^[0-9a-f]{24}$ ]] || { echo "::error::found no menu item in production's database, got '$id'"; exit 1; }
+                  echo "FOOD_ITEM_ID=$id" >> "$GITHUB_ENV"
             # Backend first: the frontend calls it. A component that isn't released stops the job.
             - name: Release
               env:

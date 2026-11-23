@@ -46,7 +46,6 @@
 
 # Compared base64 to base64 like install.sh does, so a changed GRAFANA_ADMIN_PASSWORD reruns it.
 - name: Read Grafana's current password
-  when: grafana_admin_password != ''
   ansible.builtin.command:
     argv: [/usr/local/bin/k3s, kubectl, get, secret, grafana-admin, '-n', monitoring, '-o', 'jsonpath={.data.admin-password}', '--ignore-not-found']
   register: grafana_password
@@ -58,15 +57,15 @@
     monitoring_installed.stdout != monitoring_tree.stdout ~ ' ' ~ helm_version
     or monitoring_release.rc != 0
     or (monitoring_release.stdout | from_json).info.status != 'deployed'
-    or (grafana_admin_password != '' and grafana_password.stdout != grafana_admin_password | b64encode)
+    or grafana_password.stdout != grafana_admin_password | b64encode
   # The password goes in on stdin: Ansible puts `environment` values in the command line it runs over SSH, where ps
-  # and -vvv show them. install.sh refuses an empty GRAFANA_ADMIN_PASSWORD, so it's only exported when one was given.
+  # and -vvv show them. site.yml has already checked it, and install.sh checks it again.
   # The prefix keeps stdin non-empty: Ansible opens no pipe for empty stdin, and read would wait on the SSH session's.
   ansible.builtin.command:
     argv:
       - bash
       - -c
-      - 'IFS= read -r line || true; password=${line#password=}; unset line; if [ -n "$password" ]; then export GRAFANA_ADMIN_PASSWORD="$password"; fi; unset password; exec bash "$1"'
+      - 'IFS= read -r line || true; export GRAFANA_ADMIN_PASSWORD="${line#password=}"; unset line; exec bash "$1"'
       - install
       - "{{ remote_root }}/{{ source_revision.stdout }}/monitoring/install.sh"
     stdin: "password={{ grafana_admin_password }}"
