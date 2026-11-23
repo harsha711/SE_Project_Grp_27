@@ -12,6 +12,12 @@ import unittest
 @unittest.skipUnless(sys.platform == "linux", "GNU timeout/stat fixture runs on Linux")
 class LauncherTests(unittest.TestCase):
     def test_cancellation_waits_for_cleanup_before_export(self):
+        self.exercise("signals")
+
+    def test_lost_client_pipe_restores_and_excludes_second_invocation(self):
+        self.exercise("eof")
+
+    def exercise(self, mode):
         # Only this disposable copy remaps installation paths and the expected owner.
         # The production launcher accepts no path/command overrides.
         original = Path(__file__).resolve().parents[1] / "endurance-launcher.sh"
@@ -71,11 +77,14 @@ out=pathlib.Path(sys.argv[2]);out.mkdir(parents=True);(out/'summary.json').write
             script.write_text(text)
             child = subprocess.Popen(
                 ["bash", str(script)],
+                stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 start_new_session=True,
             )
             try:
+                child.stdin.write(b"PING\n")
+                child.stdin.flush()
                 end = time.monotonic() + 10
                 while (
                     not ready.exists()
@@ -86,9 +95,21 @@ out=pathlib.Path(sys.argv[2]);out.mkdir(parents=True);(out/'summary.json').write
                 if not ready.exists():
                     _, errors = child.communicate(timeout=5)
                     self.fail("Launcher did not start: " + errors.decode())
-                child.send_signal(signal.SIGTERM)
-                time.sleep(0.2)
-                child.send_signal(signal.SIGINT)
+                blocked = subprocess.run(
+                    ["bash", str(script)],
+                    input=b"PING\n",
+                    capture_output=True,
+                    timeout=5,
+                )
+                self.assertEqual(blocked.returncode, 1)
+                self.assertIn(b"still owns the host", blocked.stderr)
+                if mode == "signals":
+                    child.send_signal(signal.SIGTERM)
+                    time.sleep(0.2)
+                    child.send_signal(signal.SIGINT)
+                else:
+                    child.stdin.close()
+                    child.stdin = None
                 stdout, stderr = child.communicate(timeout=10)
                 self.assertEqual(child.returncode, 130, stderr.decode())
                 self.assertTrue(restored.exists())
@@ -100,6 +121,8 @@ out=pathlib.Path(sys.argv[2]);out.mkdir(parents=True);(out/'summary.json').write
                 if child.poll() is None:
                     os.killpg(child.pid, signal.SIGKILL)
                     child.wait()
+                if child.stdin is not None:
+                    child.stdin.close()
                 child.stdout.close()
                 child.stderr.close()
 

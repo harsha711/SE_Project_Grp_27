@@ -1,0 +1,21 @@
+{
+  "test": "sudo-boundary-surrogate",
+  "client_sigkill": true,
+  "root_cleanup_after_client_death": true,
+  "one_export": true,
+  "real_cluster_used": false,
+  "unprivileged_client": true,
+  "linux_umasks": [
+    "002",
+    "022"
+  ],
+  "linux_lifecycle_tests_per_umask": 2,
+  "lifecycle_tests_passed": true,
+  "overlap_refused": true,
+  "real_actions_dispatch": false,
+  "source_sha256": {
+    "prove-sudo-cancellation.py": "0a5e5117263e8a9a9e74f9ba576c3f0976d910f5c885a84ad805eaf624f3ead3",
+    "endurance-launcher.sh": "695921970a889f680e10e11b651c8f6bd6f973914725ad6ab0d1715f29b39498",
+    "endurance-client.py": "beacbcc3d6c06e46545c8cc8271e34096ea27ce61c8607f9fc1b96cf3f9235a7"
+  }
+}

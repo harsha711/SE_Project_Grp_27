@@ -31,19 +31,7 @@ jobs:
       # No repository checkout or caller-selected command runs with privilege.
       - name: Execute the operator-installed fixed controller
         id: execute
-        shell: bash
-        run: |
-          set +e
-          artifact_path=$(sudo -n /usr/local/libexec/howl2go-endurance)
-          status=$?
-          set -e
-          if [[ "$artifact_path" =~ ^/var/lib/howl2go-performance/public/[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]]; then
-            echo "artifact_path=$artifact_path" >> "$GITHUB_OUTPUT"
-          elif [[ -n "$artifact_path" ]]; then
-            echo 'Unexpected launcher receipt' >&2
-            exit 1
-          fi
-          exit "$status"
+        run: python3 /usr/local/libexec/howl2go-endurance-client
       - name: Retain sanitized measurements
         if: always() && steps.execute.outputs.artifact_path != ''
         continue-on-error: true

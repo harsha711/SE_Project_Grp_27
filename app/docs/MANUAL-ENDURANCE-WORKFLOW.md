@@ -10,6 +10,16 @@ ref, `PERFORMANCE_EXPERIMENTS=on`, a runner labelled `performance`, and the
 `staging-performance` environment. The owner must protect that environment with
 approval and ref restrictions before enabling execution.
 
+The job runs the operator-installed unprivileged `endurance-client.py` at
+`/usr/local/libexec/howl2go-endurance-client` and checks out no caller code.
+The client writes one heartbeat per second through stdin to the sudo launcher.
+Lost input or 20 seconds without a heartbeat triggers root-owned restoration,
+independent of runner signal permissions and its force-kill timeout. A host flock
+stays held through cleanup and export, preventing a later job from overlapping.
+A cancelled Actions job may end before restoration finishes; its upload may be
+skipped, but root cleanup continues and its unique export remains on the host.
+Never interpret a cancelled job or a missing artifact as successful cleanup.
+
 The job checks out no caller code. Its only privileged invocation is the fixed,
 argument-free `/usr/local/libexec/howl2go-endurance`, installed from the reviewed
 `scripts/performance/endurance-launcher.sh`. A dedicated unprivileged runner may
@@ -50,3 +60,28 @@ verification that an unexpected launcher argument exits before creating a job.
 Linux contracts verify launcher cancellation waits for cleanup before export.
 This validates the native entry point; repository-owner activation and an actual
 Actions dispatch remain tracked separately in #61.
+
+## Cancellation proof and remaining activation
+
+Run `python3 scripts/performance/prove-sudo-cancellation.py` as an unprivileged
+operator with existing sudo on a disposable Linux VM. It creates only temporary
+root-owned sleeping controller/exporter surrogates, kills the unprivileged client
+with SIGKILL, verifies root restoration and a single export, and removes fixtures.
+It creates no users, sudoers entries, services or Kubernetes resources. The
+surrogate is bounded to 35 seconds even if the test fails. Never run it on a
+production host.
+
+The [native lifecycle receipt](../../docs/evidence/endurance/2026-11-23-launcher-lifecycle.json)
+records sudo-boundary cancellation and Linux permission/overlap regressions.
+This does not claim another full endurance run or an Actions dispatch.
+Only this workflow PR remains open; historical capacity, failed-spike and recovery
+evidence stays with its implementation. The rollback-copy regression in #238
+now passes against current dev (163 Linux release assertions).
+
+Before activation, the owner must register the dedicated runner, protect
+`staging-performance`, and enable the repository variable only after review.
+Keep the performance execution identity separate from any general Docker-enabled
+CI account: Docker group access is root-equivalent and defeats the restricted
+sudo boundary. Demonstrate healthy, refused and cancelled Actions executions,
+then verify restoration and artifact provenance. Until those runs or an explicit
+team-approved deferral to #61, this PR must remain draft.

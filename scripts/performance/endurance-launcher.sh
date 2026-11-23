@@ -15,6 +15,9 @@ trusted=/opt/howl2go-performance/trusted
 cd "$trusted"
 sha256sum --status -c /opt/howl2go-performance/trusted.sha256
 umask 077
+# Keep ownership beyond the runner job until restoration and export have finished.
+exec 9>"$base/launch.lock"
+flock -n 9 || { echo 'An endurance invocation still owns the host' >&2; exit 1; }
 job="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$base/jobs" "$base/public"
 chmod 755 "$base" "$base/public"
@@ -46,6 +49,14 @@ setsid timeout --signal=TERM --kill-after=300 19800 \
   /usr/bin/python3 "$trusted/scripts/performance/endurance.py" \
   --config "$base/private/environment.json" --output "$output" --execute-staging >"$base/jobs/$job.log" 2>&1 &
 child=$!
+# stdin is a pipe held only by the unprivileged client. SIGKILL closes it even
+# when the runner cannot signal root processes. No heartbeat means restore now.
+while kill -0 "$child" 2>/dev/null; do
+  heartbeat=''
+  if ! IFS= read -r -t 20 heartbeat || [[ "$heartbeat" != PING ]]; then
+    cancel
+  fi
+done
 status=0
 wait "$child" || status=$?
 exit "$status"
