@@ -1,5 +1,7 @@
 name: Manual staging capacity and endurance
 on:
+  pull_request:
+    types: [labeled]
   workflow_dispatch:
     inputs:
       execution:
@@ -14,6 +16,15 @@ concurrency:
   cancel-in-progress: false
 jobs:
   plan:
+    # Pre-merge acceptance is opt-in for this PR and an owner-pinned head only.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       github.event.label.name == 'endurance-acceptance' &&
+       github.event.pull_request.number == 273 &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.head.sha == vars.PERFORMANCE_ACCEPTANCE_SHA &&
+       vars.PERFORMANCE_EXPERIMENTS == 'on')
     runs-on: self-hosted
     timeout-minutes: 5
     steps:
@@ -23,7 +34,16 @@ jobs:
           echo 'The operator must install the reviewed fixed controller, private configuration and qualified reference before enabling execution.' >> "$GITHUB_STEP_SUMMARY"
   measure:
     needs: plan
-    if: inputs.execution == 'run-dedicated-staging' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && vars.PERFORMANCE_EXPERIMENTS == 'on'
+    if: >-
+      vars.PERFORMANCE_EXPERIMENTS == 'on' &&
+      ((github.event_name == 'workflow_dispatch' &&
+        inputs.execution == 'run-dedicated-staging' &&
+        (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) ||
+       (github.event_name == 'pull_request' &&
+        github.event.label.name == 'endurance-acceptance' &&
+        github.event.pull_request.number == 273 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.head.sha == vars.PERFORMANCE_ACCEPTANCE_SHA))
     runs-on: performance
     environment: staging-performance
     timeout-minutes: 360

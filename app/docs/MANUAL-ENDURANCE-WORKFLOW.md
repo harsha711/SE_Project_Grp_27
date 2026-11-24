@@ -4,8 +4,8 @@ Requires the reviewed [dedicated endurance controller](ENDURANCE.md).
 
 ## Manual GitHub entry point
 
-`manual-endurance.yml` is exclusively `workflow_dispatch`; it is not a release
-gate. `plan-only` is the default. Execution additionally requires a `dev`/`main`
+`manual-endurance.yml` provides `workflow_dispatch` and a restricted pre-merge
+acceptance trigger; it is not a release gate. `plan-only` is the default. Execution additionally requires a `dev`/`main`
 ref, `PERFORMANCE_EXPERIMENTS=on`, a runner labelled `performance`, and the
 `staging-performance` environment. Its deployment policies permit only branches
 `dev` and `main`. The current repository plan does not provide required-reviewer
@@ -100,3 +100,24 @@ CI account: Docker group access is root-equivalent and defeats the restricted
 sudo boundary. Demonstrate healthy, refused and cancelled Actions executions,
 then verify restoration and artifact provenance. Until those runs or an explicit
 team-approved deferral to #61, this PR must remain draft.
+
+## Pre-merge Actions acceptance
+
+The new manual workflow cannot receive workflow_dispatch before it exists on the
+default branch. For acceptance before merge, its `pull_request: labeled` trigger
+requires all of: PR #273 in this repository (never a fork), the label
+`endurance-acceptance`, the exact head commit in the owner-controlled variable
+`PERFORMANCE_ACCEPTANCE_SHA`, and `PERFORMANCE_EXPERIMENTS=on`. It runs the same
+measurement job and installed controller, with no repository checkout. Merely
+pushing commits or applying a label with the switch off does not start a study.
+Any new head requires the owner to review and update the pin.
+
+The owner must temporarily add the exact branch policy `refs/pull/273/merge` to
+`staging-performance`; do not allow all PR refs. Configure the pin and switch only
+when the reviewed controller, runner, qualified baseline and staging are ready.
+The operator removes/reapplies the label for healthy, refused and cancelled cases,
+without changing the reviewed head or allowing overlapping experiments. After
+evidence collection, disable the switch, remove the acceptance SHA and label, and
+have the owner remove the temporary PR deployment policy. Normal dev/main dispatch
+remains available after the workflow reaches the default branch. This trigger
+provides actual pre-merge Actions evidence; it does not waive the real-run rule.
