@@ -7,8 +7,19 @@ Requires the reviewed [dedicated endurance controller](ENDURANCE.md).
 `manual-endurance.yml` is exclusively `workflow_dispatch`; it is not a release
 gate. `plan-only` is the default. Execution additionally requires a `dev`/`main`
 ref, `PERFORMANCE_EXPERIMENTS=on`, a runner labelled `performance`, and the
-`staging-performance` environment. The owner must protect that environment with
-approval and ref restrictions before enabling execution.
+`staging-performance` environment. Its deployment policies permit only branches
+`dev` and `main`. The current repository plan does not provide required-reviewer
+approval for this environment, and administrator bypass is enabled. These branch
+restrictions do not provide per-run approval.
+
+`PERFORMANCE_EXPERIMENTS` must remain unset/off outside an explicitly agreed
+execution window. While it is on, repository writers can dispatch execution
+without an environment approval prompt. The owner coordinates that window,
+enables the switch only after setup verification, and disables it afterwards,
+including after failure or cancellation. Disabling the switch prevents future
+executions; it does not stop an already running study. Use the cancellation path
+and verify restoration for an active run. This manual agreement is an operating
+control, not enforced GitHub reviewer approval.
 
 The job runs the operator-installed unprivileged `endurance-client.py` at
 `/usr/local/libexec/howl2go-endurance-client` and checks out no caller code.
@@ -78,8 +89,12 @@ Only this workflow PR remains open; historical capacity, failed-spike and recove
 evidence stays with its implementation. The rollback-copy regression in #238
 now passes against current dev (163 Linux release assertions).
 
-Before activation, the owner must register the dedicated runner, protect
-`staging-performance`, and enable the repository variable only after review.
+Before activation, register the dedicated restricted runner identity using
+`--no-default-labels --labels performance`. The measurement job selects only
+`performance`, so removing default labels must not prevent it from matching.
+This keeps ordinary jobs targeting `self-hosted` away from that runner. The plan
+job can continue using a normal CI runner. Keep the environment's `dev`/`main`
+branch restrictions and enable the repository variable only for the agreed window.
 Keep the performance execution identity separate from any general Docker-enabled
 CI account: Docker group access is root-equivalent and defeats the restricted
 sudo boundary. Demonstrate healthy, refused and cancelled Actions executions,

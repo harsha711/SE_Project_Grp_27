@@ -24,7 +24,7 @@ jobs:
   measure:
     needs: plan
     if: inputs.execution == 'run-dedicated-staging' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && vars.PERFORMANCE_EXPERIMENTS == 'on'
-    runs-on: [self-hosted, performance]
+    runs-on: performance
     environment: staging-performance
     timeout-minutes: 360
     steps:
