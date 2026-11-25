@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Deploys staging to the cluster kubectl points at. Safe to re-run.
-# Optional: GROQ_API_KEY in the environment is stored in backend-secrets on the first run.
+# Optional: GROQ_API_KEY in the environment is stored in backend-secrets, replacing a different stored key.
+# Without it the stored key stays. Experiment mode stores it only when it creates the Secret.
 # Required: IMAGE_TAG, the image tag and version label for the app and seed, such as the commit SHA.
 # Optional: IMAGE_REGISTRY, such as ghcr.io/<owner>, to run the images build-images.sh pushed there
 # instead of images already on the nodes.
@@ -72,18 +73,18 @@ if [[ "$mode" == experiment && -z "$owner" ]]; then
   kubectl annotate namespace staging "howl2go.dev/experiment-cluster=$EXPECTED_CLUSTER_UID"
 fi
 
-# Generated once, then left alone so re-runs don't log everyone out
+# Generated once, then left alone, except for the Groq key, so re-runs don't log everyone out
 if [[ "$mode" == experiment ]]; then
   # Keep the validated absence/existence; a concurrent create must fail, not be adopted.
   existing_secret="$existing"
 else
   existing_secret="$(kubectl get secret backend-secrets -n "$ns" --ignore-not-found -o name)"
 fi
+groq_key="$(printf '%s' "${GROQ_API_KEY:-}" | openssl base64 -A)"
 if [[ -z "$existing_secret" ]]; then
   jwt_secret="$(openssl rand -hex 32 | tr -d '\n' | openssl base64 -A)"
   refresh_secret="$(openssl rand -hex 32 | tr -d '\n' | openssl base64 -A)"
   session_secret="$(openssl rand -hex 32 | tr -d '\n' | openssl base64 -A)"
-  groq_key="$(printf '%s' "${GROQ_API_KEY:-}" | openssl base64 -A)"
   # Base64 keeps arbitrary key contents out of JSON syntax and process arguments.
   kubectl create -n "$ns" -f - <<EOF
 {
@@ -99,10 +100,21 @@ if [[ -z "$existing_secret" ]]; then
   }
 }
 EOF
+elif [[ "$mode" == standard && -n "$groq_key" ]]; then
+  stored_key="$(kubectl get secret backend-secrets -n "$ns" -o 'jsonpath={.data.GROQ_API_KEY}')"
+  if [[ "$stored_key" != "$groq_key" ]]; then
+    printf '{"data":{"GROQ_API_KEY":"%s"}}' "$groq_key" |
+      kubectl patch secret backend-secrets -n "$ns" --type merge --patch-file /dev/stdin
+  fi
 fi
 # Outside the create branch so Secrets made by older runs get the labels too; a repeat is a no-op.
 kubectl label secret backend-secrets -n "$ns" --overwrite \
   app.kubernetes.io/name=howl2go app.kubernetes.io/component=backend
+
+# Pods read the Secret only at start. Its version on the pod template restarts the backend whenever the running pods
+# predate the Secret, also when an earlier run patched it and then failed. Read after the last change to the Secret.
+secret_version="$(kubectl get secret backend-secrets -n "$ns" -o 'jsonpath={.metadata.resourceVersion}')"
+app_manifests="${app_manifests//BACKEND-SECRETS-VERSION/$secret_version}"
 
 kubectl create configmap fastfood-data -n "$ns" \
   --from-file="$repo/app/data/fast-food/FastFoodNutritionMenuV3.csv" \
