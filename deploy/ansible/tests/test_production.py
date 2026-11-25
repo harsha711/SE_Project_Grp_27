@@ -11,6 +11,7 @@ import yaml
 
 
 TASKS = Path(__file__).resolve().parents[1] / "roles/production/tasks"
+KEY = "new-dummy-key"
 OLD_URI = "mongodb://howl2go:pw@10.40.128.10:27017/howl2go?authSource=admin"
 NEW_URI = "mongodb://howl2go:pw@10.40.128.20:27017/howl2go?authSource=admin"
 MENU = 1146
@@ -26,16 +27,18 @@ from pathlib import Path
 state = Path(os.environ["STATE"])
 data = json.loads(state.read_text())
 args = sys.argv[2:]
+data["argv"] += args
 out, rc = "", 0
 if args[:3] == ["get", "secret", "backend-secrets"]:
     if "{.metadata.resourceVersion}" in args[-1]:
         out = str(data["version"])
     elif data["uri"] is not None:
-        out = "backend-secrets " + base64.b64encode(data["uri"].encode()).decode()
+        out = " ".join(["backend-secrets"] + [base64.b64encode(data[k].encode()).decode() for k in ("uri", "key")])
 elif args[:2] == ["create", "-n"] and args[-1] == "-":
     body = sys.stdin.read()
     if body.startswith("{"):
         data["uri"] = json.loads(body)["stringData"]["MONGODB_URI"]
+        data["key"] = json.loads(body)["stringData"]["GROQ_API_KEY"]
         data["version"] += 1
     else:
         data["seeds"] += 1
@@ -49,7 +52,9 @@ elif args[:2] == ["get", "deployments"]:
 elif args[0] == "get" and args[1].startswith("deployment/"):
     out = data["slots"][args[1].split("/")[1]]
 elif args[:2] == ["patch", "secret"]:
-    data["uri"] = json.load(sys.stdin)["stringData"]["MONGODB_URI"]
+    patch = json.load(sys.stdin)["stringData"]
+    data["patches"].append(patch)
+    data["uri"], data["key"] = patch.get("MONGODB_URI", data["uri"]), patch.get("GROQ_API_KEY", data["key"])
     data["version"] += 1
 elif args[0] == "patch" and args[1].startswith("deployment/"):
     name = args[1].split("/")[1]
@@ -118,7 +123,7 @@ class ProductionRerunTests(unittest.TestCase):
         root = Path(self.temp.name)
         self.state = root / "state.json"
         self.set_state(uri=OLD_URI, version=7, annotations={}, restarts=[], job="succeeded", menu=MENU,
-                       full_menu=MENU, seeds=0, seed_fails=False, pending=False, seed_images=[], slots=dict(RELEASED))
+                       full_menu=MENU, seeds=0, seed_fails=False, pending=False, seed_images=[], slots=dict(RELEASED), key="", patches=[], argv=[])
         for name, body in (("k3s", FAKE_K3S), ("docker", FAKE_DOCKER)):
             (root / name).write_text(body)
             (root / name).chmod(0o700)
@@ -181,6 +186,59 @@ class ProductionRerunTests(unittest.TestCase):
         self.run_play()
         self.assertEqual(self.data()["uri"], NEW_URI)
         self.assertEqual(self.data()["restarts"], ["backend-blue", "backend-green"] * 2)
+
+    def test_a_key_onto_an_empty_or_different_one_is_set_once_and_restarts_the_backend(self):
+        for old in ("", "old-dummy-key"):
+            for key in (KEY, 'dummy-"quoted"\\back $HOME `id` %s & {{ x }} \'end'):
+                with self.subTest(old=old, key=key):
+                    self.set_state(uri=NEW_URI, key=old, patches=[], restarts=[], argv=[])
+                    self.env["GROQ_API_KEY"] = key
+                    self.cmd.append("-vvv")
+                    output = self.run_play().stdout
+                    self.cmd.pop()
+                    # Nothing but the key is in the patch, so the URI, JWT and session secrets keep their values
+                    self.assertEqual(self.data()["patches"], [{"GROQ_API_KEY": key}])
+                    self.assertEqual(self.data()["restarts"], ["backend-blue", "backend-green"])
+                    for value in (key, json.dumps(key)[1:-1]):
+                        self.assertNotIn(value, output)
+                        self.assertFalse(any(value in arg for arg in self.data()["argv"]))
+
+                    self.assertIn("changed=0", self.run_play().stdout)
+                    self.assertEqual(len(self.data()["patches"]), 1)
+                    self.assertEqual(self.data()["restarts"], ["backend-blue", "backend-green"])
+
+    def test_without_a_key_the_stored_one_stays(self):
+        self.set_state(uri=NEW_URI, key=KEY)
+        self.run_play()
+        self.assertEqual((self.data()["key"], self.data()["patches"]), (KEY, []))
+
+    def test_rerun_restarts_the_backend_after_a_failed_run_set_the_key(self):
+        self.set_state(uri=NEW_URI)
+        self.run_play()
+        self.set_state(restarts=[])
+        self.env["GROQ_API_KEY"] = KEY
+        self.fail_setup.touch()
+        self.run_play(ok=False)
+        self.assertEqual((self.data()["key"], self.data()["restarts"]), (KEY, []))
+
+        self.fail_setup.unlink()
+        self.run_play()
+        self.assertEqual((len(self.data()["patches"]), self.data()["restarts"]), (1, ["backend-blue", "backend-green"]))
+        self.assertIn("changed=0", self.run_play().stdout)
+
+    def test_a_secret_without_a_uri_gets_both_values(self):
+        self.set_state(uri="")
+        self.env["GROQ_API_KEY"] = KEY
+        self.run_play()
+        self.assertEqual((self.data()["uri"], self.data()["key"]), (NEW_URI, KEY))
+        self.assertEqual(self.data()["restarts"], ["backend-blue", "backend-green"])
+
+    def test_a_new_secret_gets_the_key(self):
+        self.set_state(uri=None, job=None, menu=0, slots={})
+        self.env["GROQ_API_KEY"] = KEY
+        self.run_play()
+        self.assertEqual((self.data()["key"], self.data()["patches"]), (KEY, []))
+        self.assertIn("changed=0", self.run_play().stdout)
 
     def test_a_blank_production_namespace_starts_on_this_revision_and_seeds_once(self):
         self.set_state(uri=None, job=None, menu=0, slots={})

@@ -25,14 +25,14 @@
     moving: "{{ production_images.stdout_lines | select('search', '=([^/]*/)*[^/:]*(:(dev|latest))?$') | list }}"
 
 # The name tells an existing Secret apart from one without MONGODB_URI, which must be patched, not created.
-- name: Read the database URI in the production Secret
+- name: Read the database URI and Groq key in the production Secret
   ansible.builtin.command:
-    argv: [/usr/local/bin/k3s, kubectl, get, secret, backend-secrets, '-n', production, '--ignore-not-found', '-o', 'jsonpath={.metadata.name} {.data.MONGODB_URI}']
+    argv: [/usr/local/bin/k3s, kubectl, get, secret, backend-secrets, '-n', production, '--ignore-not-found', '-o', 'jsonpath={.metadata.name} {.data.MONGODB_URI} {.data.GROQ_API_KEY}']
   register: production_secret
   changed_when: false
   no_log: true
 
-# Generated once, then left alone so re-runs don't log everyone out. stdin keeps every value out of process arguments.
+# The generated values are then left alone so re-runs don't log everyone out. stdin keeps every value out of process arguments.
 - name: Create the production Secret
   ansible.builtin.command:
     argv: [/usr/local/bin/k3s, kubectl, create, '-n', production, '-f', '-']
@@ -60,6 +60,14 @@
     argv: [/usr/local/bin/k3s, kubectl, patch, secret, backend-secrets, '-n', production, '--type', merge, '--patch-file', /dev/stdin]
     stdin: "{{ {'stringData': {'MONGODB_URI': production_mongo_uri}} | to_json }}"
   when: production_secret.stdout != '' and (production_secret.stdout.split(' ') + [''])[1] | b64decode != production_mongo_uri
+  no_log: true
+
+# Without a key the stored one stays. The restart below follows the Secret's version, so it also runs after this patch.
+- name: Set a new Groq key in an existing Secret
+  ansible.builtin.command:
+    argv: [/usr/local/bin/k3s, kubectl, patch, secret, backend-secrets, '-n', production, '--type', merge, '--patch-file', /dev/stdin]
+    stdin: "{{ {'stringData': {'GROQ_API_KEY': groq_api_key}} | to_json }}"
+  when: production_secret.stdout != '' and groq_api_key != '' and (production_secret.stdout.split(' ') + ['', ''])[2] != groq_api_key | b64encode
   no_log: true
 
 - name: Create any missing production slots, Services and ingress, and update the settings of existing slots
