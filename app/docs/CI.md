@@ -91,7 +91,7 @@ The `staging` job needs:
 | `STAGING_RELEASES` | repository variable | `on` lets the job run. Anything else, or not set, skips it, so a release branch is still checked and built while the cluster or its runner is down |
 | `staging` | environment | The job's environment. Limit its deployment branches to `release/*` |
 | `GHCR_PULL_USER`, `GHCR_PULL_TOKEN` | secrets | A login with `read:packages`. The job fails without them, since staging can't pull the private images |
-| `GROQ_API_KEY` | secret, optional | Stored in staging's `backend-secrets` when `deploy.sh` first creates it, to enable search |
+| `GROQ_API_KEY` | secret, optional | Stored in staging's `backend-secrets` by every deploy, to enable search. A different key replaces the stored one and restarts the backend; unset, the stored one stays. Keep it the same as the playbook's (`deploy/ansible/README.md`), or each puts its own back. Production's key comes only from the playbook |
 | `SMOKE_TEST_EMAIL`, `SMOKE_TEST_PASSWORD` | secrets | The dedicated account the smoke check logs in with. The job registers it on a new staging database and only checks the login after that (`tests/k6/README.md`) |
 
 Staging check reporting uses `RELEASE_CHECK_METRICS=true` and a publication
