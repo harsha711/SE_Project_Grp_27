@@ -132,6 +132,7 @@ class ProductionRerunTests(unittest.TestCase):
         end = next(i for i, t in enumerate(tasks) if t["name"] == "Find the live backend Service address")
         (root / "main.yml").write_text(yaml.safe_dump(tasks[:end]).replace("/usr/local/bin/k3s", str(root / "k3s")))
         shutil.copy(TASKS / "count.yml", root / "count.yml")
+        shutil.copytree(TASKS.parents[2] / "group_vars", root / "group_vars")
         (root / "play.yml").write_text(yaml.safe_dump([{
             "hosts": "localhost", "gather_facts": False,
             "vars": {"db_host": "db1", "revision_dir": str(root), "source_revision": {"stdout": REVISION},
@@ -145,7 +146,7 @@ class ProductionRerunTests(unittest.TestCase):
             "db1 ansible_connection=local mongo_app_user=howl2go mongo_app_password=pw mongo_bind_ip=10.40.128.20\n")
         self.cmd = ["ansible-playbook", "-i", str(root / "inventory"), str(root / "play.yml")]
         self.env = dict(os.environ, STATE=str(self.state), ANSIBLE_NOCOLOR="1", FAIL_SETUP=str(self.fail_setup),
-                        PATH=f"{root}:{os.environ['PATH']}")
+                        PATH=f"{root}:{os.environ['PATH']}", GROQ_API_KEY="")
 
     def set_state(self, **changes):
         data = json.loads(self.state.read_text()) if self.state.exists() else {}

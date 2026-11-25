@@ -34,6 +34,10 @@ node_modules/
 
 .secrets
 
+# Ansible Vault password files; they belong outside the repo
+*vault-pass*
+*vault_pass*
+
 # Generated k6 smoke reports (upload as CI artifacts instead of committing).
 artifacts/k6/
 smoke-summary.json
