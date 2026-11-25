@@ -133,16 +133,15 @@ In the runs rejected before the switch, users stayed on the working version.
 
 | Person | Commit | What it did and how it relates to the area of depth |
 |:----------|:----------|:--------------------------------------------------|
-| Harsha | [201a25a](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/201a25a9cb18a1d7dbc9414f3782a55e99f580ad) | Provisions K3s and deploys staging on VCL with Ansible. [Describe your effort] |
-| Harsha | [12ca122](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/12ca1225b8eea4742ac2d2ea7ecf2cce800212d1) | Deploys production against a separate database host. [Describe your effort] |
-| Sailesh | [bb5a0ce](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/bb5a0cef2178a4c39a97ce6005b9ab9883147a20) | Deploys Prometheus, Grafana and Alertmanager from versioned Helm values |
+| Harsha | [201a25a](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/201a25a9cb18a1d7dbc9414f3782a55e99f580ad) | Provisions K3s on blank VCL machines with Ansible and deploys staging, the base of the platform |
+| Harsha | [12ca122](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/12ca1225b8eea4742ac2d2ea7ecf2cce800212d1) | Deploys production against a database on its own host |
+| Harsha | [58e2f6f](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/58e2f6f710e66db283bedff5c6c87476c35e2231) | Spreads the app copies across machines and moves them off a lost one sooner |
+| Harsha | [ba08c8f](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/ba08c8f7f3407a2de9b0b7034613a2a1bf258855) | Registers the deploy runner on the cluster, which lets releases deploy from GitHub Actions |
 | Sailesh | [e930f52](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/e930f52fe02d6331998120210f364f17bf3bcf5f) | Records the availability and latency SLIs the gate reads |
-| Sailesh | [cc9fed8](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/cc9fed82afe1a7e4554a99c116e553db71de3b84) | Alert rules for the SLOs, the backend and MongoDB |
-| Sailesh | [50c230e](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/50c230e1f054c6df2ddf173f1f5a7e8b9c1d3f27) | The backend's blue and green slots, the base of the deployment strategy |
 | Sailesh | [6753e9e](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/6753e9ecb795a04e889f0edfd4659921efd66fff) | The SLO gate, the centre of this area: checks a candidate's SLIs, test traffic and pods |
 | Sailesh | [2882fec](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/2882fecde675a0b910234d08a47d445fd7b8e27d) | Runs a whole blue/green release: candidate, traffic, gate, switch, second check and rollback |
 | Sailesh | [6ea15c3](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/6ea15c3a02261aae2c68ca4175d3e929f833f507) | Starts that release when a release branch is merged into `main` |
-| Sailesh | [91819b0](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/91819b0e98acd6058279b7a719bff92e9ca4d151) | Release-branch workflow: lint and tests, image build and scan, staging deploy |
-| Sailesh | [d19bdcf](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/d19bdcfe362e3e29e78e5c0fa909c2d42a517ef6) | Test-only fault injection, used to show that bad releases are stopped |
-| Adit | [b5f5d0a](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/b5f5d0ad0c403873c52d43b1b9bbafe247322874) | Server-side SLI check. [Describe your effort] |
-| Adit | [29e25da](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/29e25da55f7df7e2baf2d082fce8c4c1c3ff32ab) | Pod recovery check that gates staging. [Describe your effort] |
+| Adit | [169c31b](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/169c31b281e3fc116782d588357734bedd592b1d) | The k6 smoke checks that run on staging before a release |
+| Adit | [7f879f6](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/7f879f69c607f6d44da01dec06514bc44524fcf4) | Adds the five-minute SLO check under load to the staging job |
+| Adit | [29e25da](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/29e25da55f7df7e2baf2d082fce8c4c1c3ff32ab) | Deletes a backend pod in staging and stops the release if it does not recover in time |
+| Adit | [0e976b5](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/0e976b59076681b5116a55a91599b03497823905) | Runs and supervises the sudden-spike and two-hour endurance tests |
