@@ -22,7 +22,7 @@ The ingress has no route to the backend. The frontend's API routes each call one
 These aren't in this folder:
 
 - A `production` namespace
-- A `backend-secrets` Secret with `MONGODB_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET` and `SESSION_SECRET`
+- A `backend-secrets` Secret with `MONGODB_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET` and `SESSION_SECRET`, and optionally `GROQ_API_KEY` for search (the Ansible playbook keeps it up to date; releases don't change it)
 - The images `howl2go-backend:<tag>` and `howl2go-frontend:<tag>` for the first setup, built for one commit. Releases use a new tag each time (see Versions)
 
 ## Deploy
