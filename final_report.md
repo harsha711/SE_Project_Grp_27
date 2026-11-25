@@ -34,21 +34,52 @@ One Ansible command provisions the platform, and measured repeat runs reported n
 
 **Owner:** Harsha Vardhan Puvvadi (hpuvvad)
 
-**Goal.** [One or two sentences: what you set out to do.]
+**Goal.** Build the whole HOWL2GO platform from blank VCL machines with one command, and make it safe to run that command again at any time.
 
-**What I accomplished.** [Two or three short paragraphs: what you built, how it works in the pipeline, and why you made the main choices. For example: provisioning, staging and production, the deploy runner, database safety, idempotency.]
+**What I accomplished.**
 
-**Results.** [The numbers that show it works. Keep the strongest three to six rows.]
+*Provisioning.* VCL reservations expire, so the platform has to be rebuilt often. One Ansible playbook turns blank Ubuntu machines into a K3s cluster (a server and any number of agents) and a separate database machine, then deploys staging and production and installs the monitoring stack. It checks its inputs before changing a host, sets the firewall from the inventory, and pins the K3s, Helm and runner versions. A local k3d cluster uses the same staging manifests for development.
+
+*Staging and production.* Each has its own namespace, configuration, Secrets and database. Every application Deployment has startup, readiness and liveness probes, resource limits and two replicas. When I first stopped an agent, production was down for almost six minutes, so I spread the replicas and Traefik across machines and cut the wait before pods on a lost machine are replaced from 300 s to 30 s. Production's MongoDB runs outside the cluster, so losing a cluster machine does not lose the data.
+
+*Keeping production safe.* The application's database user can only read and write its own database. MongoDB is backed up every night to two machines, and a restore checks the dump before it replaces anything. A production lock makes releases and playbook runs take turns. Rerunning the playbook puts replicas, pod spread, Traefik and firewall rules back to the repository's settings, but never changes the released version of an existing copy.
+
+*Deploying from GitHub Actions.* Our CI runner cannot reach VCL's cluster API, so the playbook registers a second runner on the K3s server. A check before each job accepts only the release-branch workflow from a `release/` branch and the production workflow from `main`. I also wrote the CI workflows for tests, lint and Semgrep, and the workflow that cuts a release.
+
+**Proposed and delivered.**
+
+| Proposed | Status | Where |
+|:----------------------------|:------------------------------------|:-------------------|
+| Ansible roles and one-command K3s provisioning on VCL | Done, extended to several nodes and a database host | [deploy/ansible](deploy/ansible) |
+| Local k3d cluster | Done | [k3d-up.sh](deploy/local/k3d-up.sh) |
+| Staging and production namespaces | Done | [namespaces.yaml](deploy/namespaces.yaml) |
+| Deployments, Services, ingress and service discovery | Done | [staging](deploy/staging), [production](deploy/production) |
+| ConfigMaps, Secrets, probes, resource limits and labels | Done. Production secrets are generated on the machines instead of copied from GitHub | [staging](deploy/staging), [production](deploy/production) |
+| Replicas and automatic pod recovery | Done, also across machines | [staging checks](deploy/staging/README.md) |
+| Reproducibility and idempotency checks | Done | [VCL results](deploy/ansible/README.md) |
+| Added: backups, limited database user, production lock, deploy runner | Done | [VCL results](deploy/ansible/README.md) |
+
+**Results.** All of these ran on VCL:
 
 | What was tested | Result | Evidence |
-|:-------------------------|:-----------------------------------|:---------------|
-| [test] | [result] | [link] |
-| [test] | [result] | [link] |
-| [test] | [result] | [link] |
+|:----------------------------|:------------------------------------|:-------------------|
+| Four blank machines (server, two agents, database) to a running platform with monitoring | One run, 20 min 20 s | [Nov 18](deploy/ansible/README.md#vcl-results-2026-11-18-a-blank-cluster-the-password-hand-off-and-runs-without-a-db-host) |
+| Same command repeated | `changed=0` on all four machines, 6 min 33 s | [Nov 18](deploy/ansible/README.md#vcl-results-2026-11-18-a-blank-cluster-the-password-hand-off-and-runs-without-a-db-host) |
+| Pod deletion in staging | Back to 2/2 in 6 s; 0 failed in 249 test rounds | [Nov 12](deploy/staging/README.md#vcl-results-2026-11-12) |
+| Failed readiness probe | New pod never became ready and the old pods kept serving; 0 failed in 506 test rounds | [Nov 12](deploy/staging/README.md#vcl-results-2026-11-12) |
+| Agent machine stopped | Production frontend's last failure came 50 s after the stop, with 6 of 410 requests failed; before the fix it was down for 353 s | [Nov 12](deploy/ansible/README.md#vcl-results-2026-11-12-replicas-spread-across-nodes) |
+| Database dropped, then restored from the copy on the server | Menu (1,146 items), user and cart all back | [Nov 15](deploy/ansible/README.md#vcl-results-2026-11-15-backups-and-a-restore) |
 
-**What changed or was not done.** [Anything that differs from the proposal, was only done by hand, or does not work yet.]
+**What changed or was not done.**
 
-[Optional: one screenshot, with a caption]
+- Losing the K3s server, the only control-plane machine, was not tested, and the cluster is not designed to survive it.
+- Staging's database volume is tied to one machine, so the staging backend stays down while that machine is. Pods that moved off a lost machine do not move back by themselves.
+- A backend pod that starts while MongoDB is down crash-loops instead of waiting ([#208](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/208)).
+- Preview and staging can be reached from outside the cluster ([#135](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/135)).
+- Staging can be deployed by a release or by the playbook, and whichever ran last decides what it runs.
+- The backup schedules were tested at moved times, not at their real 03:00 and 03:30 UTC.
+
+[Update after the final release: the rebuild on new VCL machines on November 25, and the final release through the new deploy runner.]
 
 ### Depth 2: Observability and SLO-Gated Releases
 
