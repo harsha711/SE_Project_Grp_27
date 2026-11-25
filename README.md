@@ -51,6 +51,76 @@ Howl2Go revolutionizes food ordering by **eliminating traditional menus**. Inste
 
 Our AI instantly understands your requirements and shows you exactly what you're looking for.
 
+## ⚙️ DevOps Pipeline
+
+The application above is the workload. The CSC 519 project is the pipeline that tests, releases, measures and stress-tests it.
+
+- **Report:** [final_report.md](final_report.md), with the earlier [status_report.md](status_report.md)
+- **From a feature to production:** [RELEASE.md](app/docs/RELEASE.md)
+
+In short: a feature branch goes into `dev` through a reviewed pull request that must pass lint, tests and static analysis. Pushing a release branch runs those checks again, builds and scans the images, deploys staging and tests it there. Merging the release branch into `main` deploys each changed component to the idle blue/green slot, checks it against the SLOs before and after users are moved to it, and moves them back if it fails.
+
+### Required elements
+
+| Element | Where |
+|---------|-------|
+| GitHub Actions | [.github/workflows/](.github/workflows) |
+| Linting and testing | [backend-ci.yml](.github/workflows/backend-ci.yml), [frontend-ci.yml](.github/workflows/frontend-ci.yml) and [static-analysis.yml](.github/workflows/static-analysis.yml), which [release-branch.yml](.github/workflows/release-branch.yml) also runs before it builds anything |
+| Secret management | GitHub Secrets hold what the workflows need, listed in [CI.md](app/docs/CI.md). The playbook creates the application's own keys on the cluster |
+| Ansible | [deploy/ansible/](deploy/ansible/README.md) |
+| Branch protection | `dev` , `release` and `main` need a review and passing `backend-test`, `frontend-test` and `semgrep` |
+| Release branch trigger | [release-branch.yml](.github/workflows/release-branch.yml) on a push to `release/**`, [production.yml](.github/workflows/production.yml) on a merge into `main` |
+| Deployment strategy | Blue/green with automatic rollback: [deploy/production/](deploy/production/README.md), [release.sh](scripts/release/release.sh) |
+| Containerized deployment | [backend](app/Howl2Go_backend/Dockerfile) and [frontend](app/Howl2Go_frontend/Dockerfile) images, one per commit, built and scanned by [build-images.sh](scripts/release/build-images.sh) |
+
+### Area of Depth 1: Reproducible Kubernetes Platform and Container Orchestration
+
+One Ansible command turns blank VCL machines into a K3s cluster with staging, production, monitoring and the runner that deploys releases.
+
+| What | Where | How to run or see it |
+|------|-------|----------------------|
+| Provisioning, repeat runs and measured results | [deploy/ansible/](deploy/ansible/README.md) | [Provision a new reservation](deploy/ansible/README.md#provision-a-new-reservation) |
+| Roles: K3s, database, production, monitoring, deploy runner | [deploy/ansible/roles/](deploy/ansible/roles) | Run by `deploy/ansible/site.yml` |
+| Staging | [deploy/staging/](deploy/staging/README.md) | `deploy/staging/deploy.sh` |
+| Production slots, Services and ingress | [deploy/production/](deploy/production/README.md) | `scripts/release/setup-production.sh` |
+| Database on its own host, with nightly backups | [deploy/ansible/roles/mongo/](deploy/ansible/roles/mongo) | Set up by the playbook when the inventory has a `db` host |
+| Production lock: one change at a time | [lock.sh](scripts/release/lock.sh) | Taken by the playbook and by every release |
+| Local cluster | [deploy/local/k3d-up.sh](deploy/local/k3d-up.sh) | `deploy/local/k3d-up.sh` |
+
+### Area of Depth 2: Observability and SLO-Gated Releases
+
+Service level objectives (SLOs, our targets for errors and speed) decide whether a release is promoted, rejected or rolled back. In ten evaluation runs on VCL, all 4 healthy versions were released and all 6 faulty ones were rejected or rolled back.
+
+| What | Where | How to run or see it |
+|------|-------|----------------------|
+| Backend metrics and health | [metrics.js](app/Howl2Go_backend/src/config/metrics.js), [health routes](app/Howl2Go_backend/src/routes/health.routes.js) | With the backend running: `/metrics`, `/api/health/live`, `/api/health/ready` |
+| Prometheus, Grafana and Alertmanager | [monitoring/](monitoring/README.md) | `monitoring/install.sh` on the cluster; the playbook runs it too |
+| SLIs and SLOs | [SLO.md](monitoring/SLO.md), [sli.rules.yaml](monitoring/rules/sli.rules.yaml), [slo-thresholds.conf](monitoring/slo-thresholds.conf) | The release gate reads its limits from `slo-thresholds.conf` |
+| Alert rules and their tests | [alerts.rules.yaml](monitoring/rules/alerts.rules.yaml), [rules.test.yaml](monitoring/tests/rules.test.yaml) | `monitoring/test-rules.sh`, which CI runs in [monitoring-rules.yml](.github/workflows/monitoring-rules.yml) |
+| Dashboards as code | [service overview](monitoring/dashboards/service-overview.json), [blue/green release](monitoring/dashboards/release-bluegreen.json) | Grafana: [Open the UIs](monitoring/README.md#open-the-uis) |
+| SLO gate | [slo-gate.sh](scripts/release/slo-gate.sh) | [Release gate](scripts/release/README.md#release-gate) |
+| A whole blue/green release: candidate, test traffic, gate, switch, second check, rollback | [release.sh](scripts/release/release.sh) | [Full release](scripts/release/README.md#full-release); tests with `bash scripts/release/tests/run.sh` |
+| Release-branch workflow: checks, image build and scan, staging deploy | [release-branch.yml](.github/workflows/release-branch.yml) | Push a `release/vX.Y.Z` branch, or run **Cut release** in Actions |
+| Production workflow | [production.yml](.github/workflows/production.yml), [RELEASE.md](app/docs/RELEASE.md) | Merge the release pull request; see Actions (Production release) and Deployments (production) |
+| Test-only fault injection | [fault.middleware.js](app/Howl2Go_backend/src/middleware/fault.middleware.js) | Off unless `FAULT_ERROR_RATE` or `FAULT_LATENCY_MS` is set on a candidate |
+| Evaluation results | [docs/evidence/depth2/](docs/evidence/depth2/README.md) | Each run's result files are in `runs/` |
+
+### Area of Depth 3: Resilience and Performance Validation
+
+k6 traffic and controlled failures test each release on staging, and larger studies measure capacity and endurance by hand.
+
+| What | Where | How to run or see it |
+|------|-------|----------------------|
+| Smoke check on staging | [tests/k6/](tests/k6/README.md) | Runs in [release-branch.yml](.github/workflows/release-branch.yml); a failure stops the release |
+| Staging SLO check under load | [staging_sli.py](scripts/release/staging_sli.py) | Runs in the same workflow; a failure stops the release |
+| Backend pod recovery check | [staging_pod_recovery.py](scripts/release/staging_pod_recovery.py) | Runs in the same workflow; a failure stops the release |
+| Performance comparison with the previous release | [RELEASE-REGRESSION.md](scripts/performance/RELEASE-REGRESSION.md) | Runs in the same workflow; reports only |
+| Staging dashboards | [release checks](monitoring/dashboards/staging-release-checks.json), [pod recovery](monitoring/dashboards/staging-pod-recovery.json) | Grafana: [Open the UIs](monitoring/README.md#open-the-uis) |
+| Repeatable baselines | [RUNBOOK.md](tests/k6/baselines/RUNBOOK.md) | `npm run perf:baseline` |
+| Capacity and replica scaling | [CAPACITY.md](app/docs/CAPACITY.md) | By hand; [results](docs/evidence/capacity/2026-11-22-capacity.md) |
+| Spike and two-hour endurance | [ENDURANCE.md](app/docs/ENDURANCE.md) | By hand; [results](docs/evidence/endurance/2026-11-22-endurance.md) |
+| Failure and recovery evidence | [docs/evidence/](docs/evidence) | [Pod recovery](docs/evidence/staging-checks/2026-11-20-backend-recovery.md), [manual experiments](docs/evidence/manual/README.md) |
+
 ## ✨ Key Features
 
 <table>
@@ -184,11 +254,11 @@ graph LR
 
 ```bash
 # Backend tests
-cd Howl2Go_backend
+cd app/Howl2Go_backend
 npm test
 
-# Frontend tests
-cd Howl2Go_frontend
+# Frontend tests, from the repository root
+cd app/Howl2Go_frontend
 npm test
 ```
 
@@ -202,12 +272,18 @@ npm test
 
 ```
 CSC-519-Project-HOWL2GO/
-├── .github/workflows/        # Backend and frontend CI
+├── .github/workflows/        # CI, release-branch and production workflows
 ├── app/
 │   ├── Howl2Go_backend/      # Express.js API server
 │   ├── Howl2Go_frontend/     # Next.js React app
 │   ├── data/fast-food/       # Nutrition CSV for npm run import:fastfood
 │   └── docs/                 # Project documentation
+├── deploy/                   # Ansible, staging, production and local k3d
+├── docs/evidence/            # Measured results
+├── monitoring/               # Prometheus, Grafana, alerts and SLOs
+├── scripts/                  # Release, performance and resilience scripts
+├── tests/k6/                 # Smoke, staging and baseline tests
+├── final_report.md           # Final report
 └── README.md                 # This file
 ```
 
@@ -250,22 +326,6 @@ We welcome contributions! Please see our [Contributing Guide](CONTRIBUTING.md) f
 ## 🙏 Acknowledgments
 
 - **Groq** for LLM API access
-- **MongoDB Atlas** for database hosting
+- **MongoDB** for database hosting
 - **Next.js Team** for the amazing framework
 - **Open Source Community** for inspiration and tools
-
-## 📞 Support
-
-- 📧 Email: supp0rt.howl2go@gmail.com
-- 🐛 Issues: [GitHub Issues](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues)
-- 💬 Discussions: [GitHub Discussions](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/discussions)
-
----
-
-<div align="center">
-
-**Made with ❤️ by the Howl2Go team**
-
-*Crave it. Find it. Instantly.*
-
-</div>
