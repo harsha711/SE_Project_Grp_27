@@ -49,7 +49,7 @@
         JWT_SECRET: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['hexdigits'], length=64) }}"
         JWT_REFRESH_SECRET: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['hexdigits'], length=64) }}"
         SESSION_SECRET: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['hexdigits'], length=64) }}"
-        GROQ_API_KEY: "{{ lookup('ansible.builtin.env', 'GROQ_API_KEY') }}"
+        GROQ_API_KEY: "{{ groq_api_key }}"
   when: production_secret.stdout == ''
   no_log: true
 

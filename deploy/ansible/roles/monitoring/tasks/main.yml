@@ -20,7 +20,7 @@
     creates: "{{ remote_root }}/helm-{{ helm_version }}/linux-amd64/helm"
 
 # install.sh makes a new Helm revision on every run, so it runs only when the monitoring files, Helm or
-# GRAFANA_ADMIN_PASSWORD changed, or the release isn't deployed. A rerun of the same commit then changes nothing.
+# the Grafana password changed, or the release isn't deployed. A rerun of the same commit then changes nothing.
 - name: Read the monitoring files' revision on the controller
   ansible.builtin.command:
     argv: [git, -C, "{{ source_root }}", rev-parse, 'HEAD:monitoring']
@@ -44,7 +44,7 @@
   changed_when: false
   failed_when: false
 
-# Compared base64 to base64 like install.sh does, so a changed GRAFANA_ADMIN_PASSWORD reruns it.
+# Compared base64 to base64 like install.sh does, so a changed password reruns it.
 - name: Read Grafana's current password
   ansible.builtin.command:
     argv: [/usr/local/bin/k3s, kubectl, get, secret, grafana-admin, '-n', monitoring, '-o', 'jsonpath={.data.admin-password}', '--ignore-not-found']
