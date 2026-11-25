@@ -121,3 +121,22 @@ evidence collection, disable the switch, remove the acceptance SHA and label, an
 have the owner remove the temporary PR deployment policy. Normal dev/main dispatch
 remains available after the workflow reaches the default branch. This trigger
 provides actual pre-merge Actions evidence; it does not waive the real-run rule.
+
+The concurrency group belongs only to the `measure` job. Label events that fail
+the acceptance guards must not enter the experiment queue. The root-owned host
+lock separately protects restoration even after a cancelled Actions job ends.
+
+The SHA pin prevents accidental execution of an unreviewed head; it does not
+constrain a malicious writer who can change PR workflow code. Likewise, a runner
+label is scheduling metadata, not an access boundary. The actual boundary is the
+restricted execution account, immutable operator-installed controller, fixed sudo
+command and staging-only connectivity. Results must include the installed
+controller commit/checksums, not just the workflow head.
+
+Keep the accepted head unchanged while collecting evidence and merging this PR.
+Remove the temporary PR-only trigger and its conditions in a small subsequent
+implementation PR, with its own issue and checks. This preserves the link between
+the tested workflow head and the evidence instead of deleting the trigger before
+merge and presenting an untested head as identical. Disable the switch and remove
+the temporary policy/pin/label immediately after the acceptance window; do not
+wait for that follow-up. Deregister the temporary runner after cleanup.

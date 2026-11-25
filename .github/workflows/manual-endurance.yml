@@ -11,9 +11,6 @@ on:
         default: plan-only
 permissions:
   contents: read
-concurrency:
-  group: dedicated-staging-endurance
-  cancel-in-progress: false
 jobs:
   plan:
     # Pre-merge acceptance is opt-in for this PR and an owner-pinned head only.
@@ -33,6 +30,9 @@ jobs:
           echo 'Dedicated staging only: matched 1/2/3 replicas; separate HPA; spike; post-spike control; full two-hour soak; restore two replicas.' >> "$GITHUB_STEP_SUMMARY"
           echo 'The operator must install the reviewed fixed controller, private configuration and qualified reference before enabling execution.' >> "$GITHUB_STEP_SUMMARY"
   measure:
+    concurrency:
+      group: dedicated-staging-endurance
+      cancel-in-progress: false
     needs: plan
     if: >-
       vars.PERFORMANCE_EXPERIMENTS == 'on' &&
