@@ -128,7 +128,7 @@ What the Dockerfile does:
 2. Sets `NODE_ENV=production` so dependencies install in production mode.
 3. Installs only runtime dependencies with `npm ci --omit=dev --ignore-scripts`.
 4. Copies the source code.
-5. Adds a health check hitting `/api/health`.
+5. Adds a health check hitting `/api/health/live`, the liveness endpoint.
 6. Drops privileges to the bundled `node` user.
 
 ---

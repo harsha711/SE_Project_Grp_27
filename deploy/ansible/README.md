@@ -46,6 +46,13 @@ export GROQ_API_KEY
 
 The deploy task hands the key to the deploy script on stdin, so it stays out of process arguments and `-vvv` output, and hides its output from Ansible logs. The existing deploy script creates the staging Secret only once. Repeated runs preserve the JWT/session secrets, Groq key, MongoDB volume and seed Job. Changing the environment later does not rotate an existing Secret.
 
+The Grafana admin password is required (see [Monitoring](#monitoring)). Use the team's shared one, so every reservation has the same login:
+
+```bash
+read -rsp 'Grafana admin password: ' GRAFANA_ADMIN_PASSWORD; echo
+export GRAFANA_ADMIN_PASSWORD
+```
+
 Provision and record the elapsed time and task recap:
 
 ```bash
@@ -148,7 +155,7 @@ The server also gets the monitoring stack from `monitoring/` (Prometheus, Grafan
 
 - Helm `v4.3.1` is downloaded from `get.helm.sh`, checked against its SHA-256 (`roles/monitoring/defaults/main.yml`) and unpacked into `/opt/howl2go/helm-v4.3.1`. It isn't put on the `PATH`.
 - `monitoring/install.sh` runs when the committed `monitoring/` directory or the Helm version differs from the last install, recorded in `/opt/howl2go/monitoring-installed`, when the `monitoring` release isn't deployed, or when `GRAFANA_ADMIN_PASSWORD` differs from Grafana's current password. Each run of `install.sh` makes a new Helm revision, so a rerun of the same commit doesn't run it.
-- Set `GRAFANA_ADMIN_PASSWORD` on the controller, like `GROQ_API_KEY`, to give Grafana the same `admin` password on every reservation (at least 12 letters and digits; `monitoring/README.md` explains why). A changed value updates the Secret and restarts Grafana. Without it, `install.sh` generates a random password once. Neither is logged: the playbook hands the password to `install.sh` on stdin, not in a command line, and hides the task's output, so if the install fails, rerun `monitoring/install.sh` on the server to see its error.
+- `GRAFANA_ADMIN_PASSWORD` must be set on the controller, like `GROQ_API_KEY`, and gives Grafana the same `admin` password on every reservation (at least 12 letters and digits; `monitoring/README.md` explains why). The play checks it before changing any host, whenever the server is in the run, and stops if it's missing or invalid. A changed value updates the Secret and restarts Grafana. It isn't logged: the playbook hands the password to `install.sh` on stdin, not in a command line, and hides the task's output, so if the install fails, rerun `monitoring/install.sh` on the server to see its error.
 - The run then waits up to 3 minutes for every active Prometheus target to be up and fails otherwise, since a target that is down is data the release gate can't read.
 
 To reach Grafana from your machine, forward it over SSH (VCL only lets your machine reach port 22):
@@ -620,3 +627,45 @@ Four new blank reservations (server, two agents, `db` host), on this commit.
 The password appears in none of the run logs, the `-vvv` one included, and no run left the production Lease behind.
 
 Not tested on VCL: a target that stays down, which should stop the run after 3 minutes.
+
+## Dedicated experiment VMs
+
+For reproducible performance/recovery testing, use a separate single-host VCL
+reservation with no production workloads. Select the mode explicitly on the first
+provisioning run, from a committed checkout:
+
+```bash
+ansible-playbook -i "$VCL_HOST," -u "$VCL_USER" -K deploy/ansible/site.yml \
+  --extra-vars '{"staging_deployment_mode":"experiment"}'
+```
+
+The playbook records the actual kube-system UID in the experiment namespace's
+ownership annotation and checks it on repeat runs. First provisioning discovers
+that UID after K3s starts; it is an ownership record, not an independent identity
+pin. Verify the selected inventory host independently. For an existing cluster,
+copy its independently verified kube-system UID into the optional extra var
+`expected_cluster_uid`. Ansible passes that value unchanged to both its early
+preflight and deployment, so a wrong pin fails instead of being replaced by a
+freshly discovered value. For a standalone preflight, the corresponding explicit
+input is `EXPECTED_CLUSTER_UID`. Fixed refusal messages remain visible; only the
+separate Groq-secret deployment task suppresses output.
+Experiment mode uses `mongodb://mongo:27017/howl2go-staging` for both backend and
+menu seeding, with an explicit backend environment entry for runtime guards. It
+marks namespace ownership. The default mode still uses the namespace-local
+`howl2go` database. No production database setting changes.
+
+The first experiment deployment refuses an existing backend, backend Secret or
+seed Job; it cannot convert shared staging. Use a fresh dedicated reservation if
+any is present. Do not delete shared resources or patch their database URI to
+satisfy this precondition. Repeating experiment mode preserves credentials,
+dataset and the completed seed Job; it never clears user/cart records. A standard
+redeploy refuses an experiment-owned namespace, so it cannot silently switch the
+dataset. A mismatched cluster UID, namespace owner, database URI or production
+workload fails before deployment mutations.
+
+Provision dedicated normal users through the staging registration API after menu
+seeding, with passwords in ignored private files. Record account count and a
+non-secret dataset revision in workload metadata. Do not run destructive Jest
+suites against this deployment. End the reservation when experiments finish;
+do not treat its local-path storage as a backup. Recreate accounts and a fresh
+baseline on a replacement VM instead of pooling different VM results.

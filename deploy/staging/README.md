@@ -103,3 +103,17 @@ The test requests cover readiness and the home page, not logins or searches. All
     python3 -m unittest discover -s deploy/staging/tests -v
 
 These tests stub `kubectl`; they do not change a cluster.
+
+## Experiment deployment mode
+
+Ordinary staging remains the default. A separate fresh dedicated VM can select
+`STAGING_DEPLOYMENT_MODE=experiment`, `DEDICATED_EXPERIMENT_VM=true`, and
+`EXPECTED_CLUSTER_UID` equal to that cluster's kube-system namespace UID. Provide
+`IMAGE_TAG` as usual. All inputs and target/ownership preconditions are checked
+before deployment writes. The mode refuses to adopt an existing backend, backend
+Secret or seed Job and never switches an existing shared staging database.
+
+Prefer the [Ansible setup](../ansible/README.md#dedicated-experiment-vms), which
+binds the cluster UID on the explicit single-host target. After setup, keep using
+experiment mode on repeated deployments. Defaults/placeholders are in
+[.env.example](.env.example); this file is a settings reference, not credentials.

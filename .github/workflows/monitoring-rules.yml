@@ -30,3 +30,7 @@ jobs:
 
             - name: Check the rules and run their unit tests
               run: monitoring/test-rules.sh
+            - name: Test monitoring installer and ingress policy without a cluster
+              run: |
+                  bash monitoring/tests/install.test.sh
+                  python3 -m unittest discover -s monitoring/tests -p 'test_*.py' -v

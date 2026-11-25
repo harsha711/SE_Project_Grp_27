@@ -22,6 +22,67 @@ Small scripts for blue/green releases. They're meant to be called by the release
 
 `component` is `backend` or `frontend`.
 
+## Staging SLI check
+
+`release-branch.yml` runs `python3 scripts/release/staging_sli.py` after staging
+smoke, on the existing `deploy` runner. The staging job is serialized across
+release branches. The check sends five scheduled requests/second for five minutes
+with an 80/10/10 cart/login/profile mix, at most eight VUs, two-second request
+timeouts and a five-second graceful stop. It uses only the dedicated smoke
+account and reads its cart; it does not clear collections or change deployment
+configuration. Setup may create that account's cart through the normal API.
+
+The command requires the workflow's `GITHUB_SHA`, `GITHUB_REF_NAME`,
+`GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, `TEST_EMAIL` and `TEST_PASSWORD`.
+`K6_BIN` optionally selects the executable; otherwise `k6` is resolved on PATH.
+It discovers the internal staging backend and Prometheus Services through
+kubectl, checks every declared candidate replica is ready and the exact version, then checks
+that the deployment did not change during measurement. Production, external
+Services and arbitrary target overrides are unsupported.
+
+Client failures/drops and core/auth p95 are evaluated separately from the merged
+server recording-rule evaluator. Both reuse `monitoring/slo-thresholds.conf`.
+The traffic window is exactly the five-minute policy window; scrape/evaluation freshness is checked separately.
+Missing, stale or incomplete evidence fails. Zero dropped iterations is
+intentional: dropped arrivals mean the scheduled workload was not delivered, so
+the check cannot certify the candidate. Shared-host contention can cause this
+without an application regression; investigate and rerun instead of relaxing
+the check. Request/response bodies and account
+credentials are excluded from the retained JSON under
+`artifacts/release-checks/<run>.<attempt>/`; a preflight refusal produces no
+passing report. Repeating an existing run directory is refused.
+
+Signals/timeouts stop the owned k6 process group and leave an unsuccessful
+report. Uploads run even after failure and cannot turn that failure into success.
+This staging check does not change production release behavior or configure
+repository branch protection. Recovery experiments are separate.
+
+Run fixture checks with `python3 -m unittest discover -s scripts/release/tests
+-p 'test_*.py' -v` and real k6 contracts with
+`K6_BIN=/path/to/k6 node --test tests/k6/release-sli.integration.test.mjs`.
+
+[Measured staging acceptance](../../docs/evidence/staging-checks/2026-11-19-sli.json)
+records three five-minute manual runs: healthy (1,801 requests, zero failures or
+drops), 400 ms injected latency (1,799 requests, two drops, rejected by client
+and server core-p95 limits), and restored (1,800 requests, zero failures or
+drops). The original template, two replicas and health probes were restored;
+owned load and restore timers stopped. The source hashes and original failed
+report hash are retained. These dedicated single-node, direct-Service results
+are manual acceptance, not an actual release-branch Actions run or production
+certification. Merging and activating the deploy runner remain operational steps.
+
+[Five-minute job-step acceptance](../../docs/evidence/staging-checks/2026-11-19-five-minute-sli.json)
+records a fresh deploy/smoke/SLI sequence: 1,500 healthy requests passed, and
+1,500 requests with delayed error injection failed both client and server checks.
+The original template and two ready replicas were restored. This is manual
+validation on a dedicated VM, with local commit-tagged images, not an Actions run.
+
+The shared `staging-release` concurrency group has one running and one pending
+job. A third queued branch can replace the older pending job; that cancelled
+branch needs a rerun before its staging result can be accepted. Preflight
+failures print an allowlisted refusal code; raw runtime errors stay suppressed.
+The retained report includes k6 exit status and the failing collection stage.
+
 ## Example release
 
 Each release deploys images built for one commit and tagged with its full SHA, so the image always says exactly which code runs. `release.sh` runs every step for one component (see Full release below):
@@ -78,7 +139,7 @@ Only one run may change production at a time. `setup-production.sh`, `deploy-can
 
 A component whose files (`app/Howl2Go_<component>`) are the same as in a parent commit that already has an image isn't built again: that image gets the new commit's tag too, with `docker buildx imagetools create`, so both tags have the same digest. When a release branch is merged into `main`, production therefore runs the image that was tested in staging, which says the release branch's commit in its revision label. This needs the parent commits in the checkout (`fetch-depth: 2` in Actions); a checkout one commit deep always builds. The reused image isn't scanned again, and it's tagged only after the other image passed its scan.
 
-Before pushing, it scans both images with Trivy (`aquasec/trivy:0.76.2`, run in Docker). A critical vulnerability that has a fixed version stops the build, and nothing is pushed, not even the image that passed. High ones that have a fix are listed in the output and in the job summary, but don't stop it, and vulnerabilities without a fix are left out, since there's nothing to update to. If Trivy can't run, for example when its database can't be downloaded, the build stops too. Trivy gets a saved copy of each image instead of access to Docker, and keeps its database in the `trivy-cache` Docker volume. A tag that is already in the registry isn't scanned again. Run `bash scripts/release/tests/build-images.test.sh` to test the script with a fake `docker`.
+Before pushing, it scans both images with Trivy (`aquasec/trivy:0.76.2`, pinned by digest in the script, run in Docker). A critical vulnerability that has a fixed version stops the build, and nothing is pushed, not even the image that passed. High ones that have a fix are listed in the output and in the job summary, but don't stop it, and vulnerabilities without a fix are left out, since there's nothing to update to. If Trivy can't run, for example when its database can't be downloaded, the build stops too. Trivy gets a saved copy of each image instead of access to Docker, and keeps its database in the `trivy-cache` Docker volume. A tag that is already in the registry isn't scanned again. Run `bash scripts/release/tests/build-images.test.sh` to test the script with a fake `docker`. The digest doesn't follow new Trivy releases, so updating Trivy is done by hand: run `docker buildx imagetools inspect aquasec/trivy:<version>`, put the version and the index digest it prints into `trivy_image` in `build-images.sh`, and update the same reference in `build-images.test.sh`.
 
 GHCR packages for this repository are private, so the slots pull them with a login stored in the `ghcr-pull` Secret, which every slot refers to. Create or update it with a token that can read the packages (`read:packages`):
 
@@ -165,3 +226,62 @@ Each `*.test.sh` in `tests/` also runs on its own, and each exits 1 if any of it
 -   `slo-gate.test.sh` gives the gate Prometheus values, pod histories and traffic results, and checks the exit code and that the result file is valid JSON whose `passed` matches it
 -   `synthetic-traffic.test.sh` plays the k6 Job's outcomes and checks the exit codes: 0 for passing traffic, 1 for failing traffic or refused input, 2 when the traffic couldn't be run or read
 -   `release.test.sh` runs `release.sh` with stand-ins for the scripts it calls, a cluster kept in files and a throwaway git repository for the version order, and checks which slot users end on, which slot is scaled to 0, the result, and the production lock: one holder for the whole run, renewed before each check, released at the end unless a caller holds it, kept for a week when the slots can't be trusted, and a release refused while someone else holds it
+
+## Bounded staging backend recovery
+
+`staging_pod_recovery.py` reuses the read-only pod planner, authenticated SLI workload
+and server SLO evaluator. It runs after staging smoke and the five-minute SLI check
+on a release-branch push. It requires exactly two healthy backend replicas with the
+same ReplicaSet, image ID and candidate version. It never runs in production.
+
+The fixed budget is five requests per second for five minutes, with 30 healthy
+seconds before one graceful, UID/resourceVersion-conditional pod deletion. Readiness
+and all three functional operations must recover within 180 seconds, then remain
+stable for 30 seconds. The complete client and server SLO checks must also pass.
+The controller never retries an ambiguous deletion, selects another target or scales
+the Deployment. A changed configuration or unaffected replica causes failure.
+
+For an operator-run check on the cluster server, provide `TARGET_ENV=staging`, an
+explicit `KUBE_CONTEXT`, the same release identity variables used by `staging_sli.py`,
+and `TEST_EMAIL`/`TEST_PASSWORD` through the environment. Do not put credentials in
+command arguments. The output is
+`artifacts/release-checks/<run>.<attempt>/backend-pod-recovery/report.json`.
+Each identity is single-use; a rerun needs a new attempt. Private k6 points are
+removed after the owned load process stops; reports retain aggregate observations.
+
+A staging ConfigMap, `backend-pod-recovery-lock`, prevents overlapping gate runs.
+On success or ordinary failure, cleanup stops load, checks two ready replicas,
+unchanged configuration and the original authenticated session before releasing
+its own lock. Catchable signals take the same cleanup path. A forced kill or lost
+cluster connection cannot guarantee cleanup; the bounded load expires on its own,
+and the retained lock must not be bypassed. An operator must verify the recorded
+cluster, Deployment and target UIDs, confirm no old load process remains, check two
+healthy replicas and functional state, and then remove only the matching lock UID.
+Do not delete a lock owned by an unknown run.
+
+Recovery metric publication uses the protected publisher supplied by the monitoring
+change. Publication is best effort and never converts a failed gate into a pass.
+A deployment uses this gate only after that prerequisite has merged.
+
+The **HOWL2GO staging backend recovery** dashboard shows readiness, functional
+recovery, completeness and dropped iterations. Its fault annotation uses the
+recorded deletion timestamp as the event time, rather than the later publication
+time (`useValueForTime`, as defined by the
+[Grafana dashboard schema](https://grafana.github.io/grafana-foundation-sdk/java/Reference/dashboard/builder-AnnotationQueryBuilder/)).
+It is installed by the existing dashboard loader with the monitoring stack.
+
+### Publishing another bounded check
+
+`CHECK_NAME` is allowlisted to `staging-sli` (the default) or
+`backend-pod-recovery`. Recovery reports live in a separate check subdirectory,
+so publishing them cannot overwrite the SLI report. A recovery pass also requires
+confirmed deletion, bounded readiness/functional recovery, stable recovery,
+stopped load, verified restoration and release of the run's own lock. An early
+failure publishes only observed counts; missing latency remains missing.
+
+Recovery timing means authenticated traffic through the Service continued working
+after replacement readiness; the survivor can serve those requests. It does not
+prove a request reached the replacement itself. After the first 30-second stable
+window is accepted, subsequent request errors use the full-window SLO budget and
+do not retroactively reset the recovery deadline. An existing lock is reported as
+`lock_held`; never bypass another run's lock.

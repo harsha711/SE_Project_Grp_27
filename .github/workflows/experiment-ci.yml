@@ -1,0 +1,56 @@
+name: Ansible and staging deploy checks
+
+on:
+    push:
+        branches: [main, dev, 'release/**']
+        paths:
+            - 'deploy/staging/**'
+            - 'deploy/ansible/**'
+            - '.github/workflows/experiment-ci.yml'
+    pull_request:
+        paths:
+            - 'deploy/staging/**'
+            - 'deploy/ansible/**'
+            - '.github/workflows/experiment-ci.yml'
+
+permissions:
+    contents: read
+
+concurrency:
+    group: experiment-deploy-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: true
+
+jobs:
+    experiment-deploy:
+        runs-on: self-hosted
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: .nvmrc
+            - name: Install isolated playbook test tooling
+              shell: bash
+              run: |
+                  directory="$RUNNER_TEMP/howl2go-ansible-${{ github.run_id }}-${{ github.run_attempt }}"
+                  python3 -m venv --without-pip "$directory"
+                  curl --retry 3 --retry-all-errors -fsSL \
+                    https://files.pythonhosted.org/packages/py3/p/pip/pip-24.2-py3-none-any.whl \
+                    -o "$directory/pip.whl"
+                  echo "2cd581cf58ab7fcfca4ce8efa6dcacd0de5bf8d0a3eb9ec927e07405f4d9e2a2  $directory/pip.whl" | sha256sum -c -
+                  "$directory/bin/python" "$directory/pip.whl/pip" install \
+                    --disable-pip-version-check --retries 3 --timeout 30 \
+                    -r deploy/ansible/requirements.txt
+                  echo "$directory/bin" >> "$GITHUB_PATH"
+            - name: Check shell and playbook syntax
+              run: |
+                  bash -n deploy/staging/deploy.sh deploy/staging/experiment-preflight.sh
+                  ansible-playbook -i localhost, -c local --syntax-check deploy/ansible/site.yml
+            - name: Test playbook integration without a cluster
+              run: python3 -m unittest discover -s deploy/ansible/tests -v
+            - name: Test deployment contracts without a cluster
+              run: python3 -m unittest discover -s deploy/staging/tests -v
+            - name: Remove this job's test tooling
+              if: always()
+              shell: bash
+              run: rm -rf -- "${RUNNER_TEMP:?}/howl2go-ansible-${{ github.run_id }}-${{ github.run_attempt }}"

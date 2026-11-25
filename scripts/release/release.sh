@@ -44,6 +44,8 @@ live_gate=skipped
 live=""
 live_version=""
 candidate=""
+# The idle slot's version, image and replicas just before deploy-candidate.sh runs, empty if they couldn't be read
+candidate_before=""
 have_lock=false
 keep_lock=false
 # The production lock (the production-change Lease from helpers.sh). Every script this one runs takes it under the
@@ -121,6 +123,27 @@ keep_both_slots() {
   keep_lock=true
 }
 
+# Prints the idle slot's version, image and replicas on one line, or nothing if any of them can't be read
+candidate_state() {
+  local v i r
+  v="$(slot_version "$component" "$candidate" "$namespace" 2>/dev/null)" \
+    && i="$(slot_image "$component" "$candidate" "$namespace" 2>/dev/null)" \
+    && r="$(slot_replicas "$component" "$candidate" "$namespace" 2>/dev/null)" \
+    && echo "$v $i $r"
+  return 0
+}
+
+# Whether this run changed the idle slot. The version label alone can't tell: a rollback copy can carry the version
+# being requested, and deploy-candidate.sh refuses bad input before it touches the slot. So the slot counts as this
+# run's candidate when it carries the new version and differs from how it was before the deploy, or when either
+# reading failed, so nothing is known to be the rollback copy.
+candidate_is_ours() {
+  local now
+  [ "$(slot_version "$component" "$candidate" "$namespace" 2>/dev/null)" = "$version" ] || return 1
+  now="$(candidate_state)"
+  [ -z "$candidate_before" ] || [ -z "$now" ] || [ "$now" != "$candidate_before" ]
+}
+
 # Keeps a rejected slot's logs, then frees its resources. It holds the candidate, not the rollback copy.
 # Returns 0 explicitly: a bare return in a trap handler returns the status from before the trap, and set -e
 # would then end finish before it writes the result and removes the lock.
@@ -172,8 +195,8 @@ finish() {
     fi
     code=1
   elif [ "$stage" = deploying ] || [ "$stage" = preview ] || [ "$stage" = switching ]; then
-    # Only a slot that already carries the new version is retired; otherwise it still holds the rollback copy
-    if [ "$(slot_version "$component" "$candidate" "$namespace" 2>/dev/null)" = "$version" ]; then
+    # Only a slot this run changed is retired; otherwise it still holds the rollback copy
+    if candidate_is_ours; then
       retire_candidate
     fi
   fi
@@ -290,11 +313,12 @@ slot_ready "$component" "$live" "$namespace" \
 
 log "releasing $component $version: live is $live ($live_version), candidate goes to $candidate"
 
+candidate_before="$(candidate_state)"
 stage=deploying
 if ! bash "$here/deploy-candidate.sh" "$component" "$image" "$version" "$namespace"; then
   result=rejected
   # Refused input leaves the idle slot untouched, and it still holds the rollback copy (finish checks the same)
-  if [ "$(slot_version "$component" "$candidate" "$namespace" 2>/dev/null)" != "$version" ]; then
+  if ! candidate_is_ours; then
     reason="deploy-candidate.sh stopped before changing $candidate, see the error above"
   else
     reason="the candidate didn't become ready"

@@ -14,7 +14,15 @@ its base branch, so a PR based on another feature branch also gets checks.
 Pushing a feature branch alone does not run CI; open a PR. A push to a
 `release/` branch runs the same checks through the release branch workflow
 (below), so a release branch with an open PR is checked twice, once from the PR
-and once from the push. `production.yml` runs only after the merge into `main`
+and once from the push. Both runs are needed. A job can only wait for jobs in the
+same workflow run (`needs:`), so the PR's checks can't hold back the release
+branch workflow's build or staging deploy, and they test the PR's merge with
+`main` rather than the release commit that is built and deployed. Skipping the
+PR's checks for release branches with an `if:` doesn't work either: GitHub counts
+a job skipped that way as passed, so `main`'s required checks would pass without
+running. The second run costs about three minutes of runner time per release
+push (backend-test 1.5 min, frontend-test 1.5 min and semgrep 10 s on #234's
+release branch). `production.yml` runs only after the merge into `main`
 (see [RELEASE.md](RELEASE.md)). There are no path filters, so documentation-only PRs
 also report checks.
 
@@ -51,7 +59,21 @@ to a `release/` branch. Each job starts only when the ones before it passed:
 | --- | --- | --- |
 | `backend`, `frontend`, `static-analysis` | the CI runner | The three workflows above, called with `workflow_call`, on the release commit |
 | `build` | the CI runner | `scripts/release/build-images.sh`: builds both images from the commit, scans them with Trivy and pushes them to GHCR, tagged with the commit's full SHA. A component whose files didn't change since the previous commit reuses that commit's image |
-| `staging` | the cluster's runner (`deploy`) | Stores the GHCR login in the `ghcr-pull` Secret, then runs `deploy/staging/deploy.sh` with `IMAGE_REGISTRY`, so staging runs the images the build pushed. Then runs the smoke check from `tests/k6` against staging and keeps its report as an artifact; a failed check fails the job |
+| `staging` | the cluster's runner (`deploy`) | Stores the GHCR login in the `ghcr-pull` Secret, then runs `deploy/staging/deploy.sh` with `IMAGE_REGISTRY`, so staging runs the images the build pushed. Then runs smoke and a five-minute, five-request/second backend SLI check using the shared SLO policy; failed or incomplete evidence fails the job, with reports retained as artifacts |
+
+The staging job has a 30-minute timeout, including deployment waits, smoke,
+tool downloads and five minutes of SLI traffic plus bounded cleanup. The SLI
+check requires all replicas declared by the Deployment to be ready and keeps
+zero tolerance for dropped iterations. A Prometheus outage or missing/stale SLO
+series blocks the staging job. Shared-cluster contention can invalidate the
+measurement without proving an application regression; investigate and rerun.
+The shared staging concurrency group retains one pending job across release
+branches; a newer pending job can replace an older one.
+
+`smoke-tooling` runs `npm run test:smoke`, whose `tests/k6/*.test.mjs` glob includes
+the real-k6 staging SLI integration scenarios. `release-scripts` runs the Python
+gate contracts when either release helpers, their SLO evaluator or the workload
+changes.
 
 The scan stops the build, and nothing is pushed, when either image has a
 critical vulnerability with a fixed version. High ones are listed in the job
@@ -71,6 +93,13 @@ The `staging` job needs:
 | `GHCR_PULL_USER`, `GHCR_PULL_TOKEN` | secrets | A login with `read:packages`. The job fails without them, since staging can't pull the private images |
 | `GROQ_API_KEY` | secret, optional | Stored in staging's `backend-secrets` when `deploy.sh` first creates it, to enable search |
 | `SMOKE_TEST_EMAIL`, `SMOKE_TEST_PASSWORD` | secrets | The dedicated account the smoke check logs in with. The job registers it on a new staging database and only checks the login after that (`tests/k6/README.md`) |
+
+Staging check reporting uses `RELEASE_CHECK_METRICS=true` and a publication
+step after the SLI producer. Metrics and verdicts appear in the staging
+release-check dashboard once the monitoring owner deploys/accepts the internal
+receiver. Publication failure retains a receipt and warns without overwriting
+the gate verdict. The dashboard currently contains SLI measurements and verdicts only; the
+normal release workflow supplies no recovery or fault events.
 
 The Ansible playbook sets up the cluster this job deploys to, and the job needs
 nothing else from it: `deploy.sh` creates the namespace, MongoDB and

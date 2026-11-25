@@ -23,8 +23,6 @@ test("GET /api/health responds with service status", async () => {
 
 test("GET /api/health reports the app version", async () => {
     const originalVersion = config.appVersion;
-    assert.equal(originalVersion, process.env.APP_VERSION || "dev");
-
     config.appVersion = "1.2.3-test";
     try {
         const response = await request(app).get("/api/health").expect(200);

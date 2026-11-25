@@ -1,27 +1,28 @@
 #!/usr/bin/env bash
 # Installs or upgrades the monitoring stack. Safe to re-run.
-# Usage: [GRAFANA_ADMIN_PASSWORD=...] monitoring/install.sh
+# Usage: GRAFANA_ADMIN_PASSWORD=... monitoring/install.sh
 set -euo pipefail
 
 namespace=monitoring
 chart_version="92.21.1"
 here="$(dirname "$0")"
 
-# Set GRAFANA_ADMIN_PASSWORD to keep the same Grafana login on every cluster. Without it, one is generated once.
-password=""
-if [ -n "${GRAFANA_ADMIN_PASSWORD+set}" ]; then
-  password="$GRAFANA_ADMIN_PASSWORD"
-  # helm and kubectl don't need it in their environment
-  unset GRAFANA_ADMIN_PASSWORD
-  # Letters and digits only: Grafana expands ${...} and $__env{...} inside the value. Checked in the C locale,
-  # since in others, such as en_US.UTF-8, the range A-Z also matches accented letters.
-  if ! ( LC_ALL=C; [[ "$password" =~ ^[A-Za-z0-9]{12,}$ ]] ); then
-    echo "ERROR: GRAFANA_ADMIN_PASSWORD must be at least 12 letters and digits, with no spaces or line endings." >&2
-    exit 1
-  fi
+# Required, so every cluster has the same known Grafana login instead of one nobody has seen.
+password="${GRAFANA_ADMIN_PASSWORD:-}"
+# helm and kubectl don't need it in their environment
+unset GRAFANA_ADMIN_PASSWORD
+# Letters and digits only: Grafana expands ${...} and $__env{...} inside the value. Checked in the C locale,
+# since in others, such as en_US.UTF-8, the range A-Z also matches accented letters.
+if ! ( LC_ALL=C; [[ "$password" =~ ^[A-Za-z0-9]{12,}$ ]] ); then
+  echo "ERROR: set GRAFANA_ADMIN_PASSWORD to at least 12 letters and digits, with no spaces or line endings." >&2
+  exit 1
 fi
 
+# Validate the complete allowlist before writes; enforce it before Helm enables receiving.
+policy="$(kubectl get nodes -o json | python3 "$here/prometheus-policy.py")"
 kubectl create namespace "$namespace" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+printf '%s\n' "$policy" | kubectl apply -f - >/dev/null
+unset policy
 
 # The Grafana password is never written to a file or printed. It reaches base64 and kubectl only through
 # stdin, so it never appears in a process's arguments, and base64 makes any character safe in the YAML.
@@ -30,15 +31,13 @@ grafana_secret() {
     "$namespace" "$encoded"
 }
 written=false
+encoded="$(printf '%s' "$password" | base64 | tr -d '\n')"
 found="$(kubectl get secret grafana-admin -n "$namespace" -o name --ignore-not-found)"
 if [ -z "$found" ]; then
-  [ -n "$password" ] || password="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  encoded="$(printf '%s' "$password" | base64 | tr -d '\n')"
   grafana_secret | kubectl create -f - >/dev/null
   echo "created grafana-admin secret"
   written=true
-elif [ -n "$password" ]; then
-  encoded="$(printf '%s' "$password" | base64 | tr -d '\n')"
+else
   # Read into a variable first: a failed lookup inside an if test wouldn't stop the script
   current="$(kubectl get secret grafana-admin -n "$namespace" -o jsonpath='{.data.admin-password}')"
   if [ "$current" != "$encoded" ]; then

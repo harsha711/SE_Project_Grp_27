@@ -9,6 +9,9 @@
   vars:
     source_root: "{{ playbook_dir }}/../.."
     remote_root: /opt/howl2go
+    staging_deployment_mode: standard
+    # Optional independent pin for an existing dedicated cluster; blank VMs have no UID yet.
+    expected_cluster_uid: ""
     # An inline single-host inventory has no groups; that host is the server.
     k3s_server_host: "{{ groups['server'][0] if 'server' in groups else groups['all'][0] }}"
     k3s_is_server: "{{ inventory_hostname == k3s_server_host }}"
@@ -29,7 +32,37 @@
           - ansible_distribution_version == '24.04'
           - ansible_architecture == 'x86_64'
           - not ansible_check_mode
+          - staging_deployment_mode in ['standard', 'experiment']
+          - expected_cluster_uid == '' or expected_cluster_uid is match('^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
+          - staging_deployment_mode != 'experiment' or (groups['all'] | length == 1 and groups['db'] | default([]) | length == 0)
         fail_msg: Use dedicated Ubuntu 24.04 amd64 VCL VMs, with exactly one in the server group when there are several and at most one separate db host. Check mode is unsupported.
+
+    # The monitoring role needs it at the end of the run, so a missing value fails here, before any host changes.
+    - name: Check GRAFANA_ADMIN_PASSWORD on the controller
+      when: k3s_server_host in ansible_play_hosts_all
+      run_once: true
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'GRAFANA_ADMIN_PASSWORD') is match('[A-Za-z0-9]{12,}\Z')
+        fail_msg: Set GRAFANA_ADMIN_PASSWORD on the controller to at least 12 letters and digits (see monitoring/README.md). Nothing was changed.
+        quiet: true
+
+    - name: Check for an existing experiment platform before changing it
+      when: staging_deployment_mode == 'experiment'
+      ansible.builtin.stat:
+        path: /usr/local/bin/k3s
+      register: existing_experiment_platform
+
+    - name: Refuse unsafe experiment targets before platform mutations
+      when: staging_deployment_mode == 'experiment' and existing_experiment_platform.stat.exists
+      ansible.builtin.script:
+        cmd: "../staging/experiment-preflight.sh"
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        PATH: "/usr/local/bin:/usr/bin:/bin"
+        DEDICATED_EXPERIMENT_VM: 'true'
+        EXPECTED_CLUSTER_UID: "{{ expected_cluster_uid }}"
+      changed_when: false
 
     - name: Read the committed source revision on the controller
       ansible.builtin.command:
@@ -156,6 +189,13 @@
           register: images
           changed_when: "'IMAGES_IMPORTED' in images.stdout"
 
+        - name: Read the experiment cluster UID for namespace ownership
+          when: k3s_is_server and staging_deployment_mode == 'experiment'
+          ansible.builtin.command:
+            argv: [/usr/local/bin/k3s, kubectl, get, namespace, kube-system, '-o', 'jsonpath={.metadata.uid}']
+          register: experiment_cluster
+          changed_when: false
+
         # The key goes in on stdin: Ansible puts `environment` values in the command line it runs over SSH, where ps
         # and -vvv show them. The prefix keeps stdin non-empty: Ansible opens no pipe for empty stdin, and read would
         # wait on the SSH session's.
@@ -174,6 +214,9 @@
             PATH: "/usr/local/bin:{{ ansible_env.PATH }}"
             # Each node imported this revision's tag, so a new revision rolls the pods and a rerun keeps them
             IMAGE_TAG: "{{ source_revision.stdout }}"
+            STAGING_DEPLOYMENT_MODE: "{{ staging_deployment_mode }}"
+            DEDICATED_EXPERIMENT_VM: "{{ 'true' if staging_deployment_mode == 'experiment' else 'false' }}"
+            EXPECTED_CLUSTER_UID: "{{ expected_cluster_uid if expected_cluster_uid else (experiment_cluster.stdout | default('')) }}"
           register: deployment
           changed_when: "deployment.stdout is search('(?m) (created|configured)$')"
           no_log: true
@@ -245,7 +288,7 @@
               - '--'
               - mongo
               - '--quiet'
-              - howl2go
+              - "{{ 'howl2go-staging' if staging_deployment_mode == 'experiment' else 'howl2go' }}"
               - '--eval'
               - db.fastfooditems.countDocuments({})
           register: menu_count
