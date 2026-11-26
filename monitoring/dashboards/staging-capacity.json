@@ -1,6 +1,6 @@
 {
   "schemaVersion": 41,
-  "version": 4,
+  "version": 5,
   "editable": true,
   "timezone": "browser",
   "templating": {
@@ -572,13 +572,268 @@
       }
     },
     {
+      "id": 10,
+      "title": "Achieved throughput by offered rate",
+      "type": "barchart",
+      "description": "Compare achieved requests per second across replica counts at the same offered rate.",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 16,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (offered_rps, replicas) (last_over_time(k6_capacity_achieved_rps{namespace=\"staging\",execution=\"$execution\",stage=\"replica-comparison\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns",
+            "valueLabel": "replicas"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "offered_rps": 0,
+              "1": 1,
+              "2": 2,
+              "3": 3
+            },
+            "renameByName": {
+              "offered_rps": "Offered RPS",
+              "1": "1 replica",
+              "2": "2 replicas",
+              "3": "3 replicas"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Offered RPS",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "xField": "Offered RPS",
+        "orientation": "vertical",
+        "stacking": "none",
+        "groupWidth": 0.75,
+        "barWidth": 0.9,
+        "barRadius": 0.06,
+        "showValue": "never",
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "decimals": 1,
+          "custom": {
+            "fillOpacity": 84,
+            "lineWidth": 0,
+            "axisLabel": "Achieved RPS"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "1 replica"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "2 replicas"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "3 replicas"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "title": "Replica cases by verdict",
+      "type": "piechart",
+      "description": "Each case is one replica count tested at one offered rate.",
+      "gridPos": {
+        "x": 16,
+        "y": 12,
+        "w": 8,
+        "h": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(last_over_time(k6_capacity_healthy{namespace=\"staging\",execution=\"$execution\",stage=\"replica-comparison\"}[$__range]) == bool 1)",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "Pass"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(last_over_time(k6_capacity_healthy{namespace=\"staging\",execution=\"$execution\",stage=\"replica-comparison\"}[$__range]) == bool 0)",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "legendFormat": "Fail"
+        }
+      ],
+      "options": {
+        "pieType": "donut",
+        "displayLabels": [
+          "percent"
+        ],
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "table",
+          "placement": "bottom",
+          "values": [
+            "value"
+          ]
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Pass"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fail"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": 8,
       "title": "Replica load sweep",
       "description": "Matched load steps across replica counts. Dropped work counts separately from HTTP failures.",
       "type": "table",
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 21,
         "w": 24,
         "h": 14
       },
@@ -863,7 +1118,7 @@
       "type": "table",
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 35,
         "w": 24,
         "h": 7
       },

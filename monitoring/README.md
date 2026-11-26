@@ -171,8 +171,10 @@ replica handled a request.
 ## Manual capacity and endurance results
 
 The **HOWL2GO staging capacity and endurance** dashboard shows the soak result,
-request count, dropped iterations and restoration at the top. The comparison
-tables show throughput, latency and verdicts by replica count and offered rate,
+request count, dropped iterations and restoration at the top. The bar chart
+compares achieved throughput across replica counts at each offered rate. The
+donut chart counts passing and failing replica cases. The tables show detailed
+throughput, latency and verdicts by replica count and offered rate,
 and separate the spike, post-spike control and soak. Dropped iterations and HTTP
 failures are reported separately. Missing measurements display a dash.
 
