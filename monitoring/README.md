@@ -167,3 +167,29 @@ The **HOWL2GO staging backend recovery** dashboard shows Service traffic recover
 after replacement readiness, readiness duration, completeness and drops, with the
 recorded deletion time as an annotation. Service success does not identify which
 replica handled a request.
+
+## Manual capacity and endurance results
+
+The **HOWL2GO staging capacity and endurance** dashboard shows the soak result,
+request count, dropped iterations and restoration at the top. The comparison
+tables show throughput, latency and verdicts by replica count and offered rate,
+and separate the spike, post-spike control and soak. Dropped iterations and HTTP
+failures are reported separately. Missing measurements display a dash.
+
+Download the sanitized `measurements.zip` from the experiment VM before it
+expires and retain a copy independently of Actions artifacts. An operator can
+preview the allowlisted gauges with:
+
+    python3 scripts/performance/publish_capacity.py measurements.zip --execution 12345-1
+
+Use the Actions run ID and attempt for the execution ID. After reviewing the
+preview, run that command with `--publish` from a trusted monitoring host with
+k6 and kubectl configured for the intended cluster. The publisher uses the
+existing internal Prometheus receiver, with no direct connection from the
+experiment runner to the shared cluster. Install the dashboard through the
+existing monitoring installer in an agreed window.
+
+In Grafana, select the execution and a time range covering the import time.
+These gauges summarize completed stages. Use the original archive for detailed
+resource evidence and the service overview for live cluster telemetry. Metrics
+expire with Prometheus retention, so keep the archive for longer term evidence.
