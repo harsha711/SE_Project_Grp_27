@@ -4,11 +4,14 @@ on:
     paths:
       - scripts/performance/endurance*
       - scripts/performance/export_endurance.py
+      - scripts/performance/publish_capacity.py
+      - tests/k6/publish-capacity.js
       - scripts/performance/resource_sampler.py
       - scripts/performance/tests/test_endurance_launcher.py
       - scripts/performance/tests/test_endurance.py
       - scripts/performance/tests/test_resource_sampler.py
       - scripts/performance/tests/test_export_endurance.py
+      - scripts/performance/tests/test_publish_capacity.py
       - scripts/performance/capacity.py
       - scripts/performance/manual_cluster.py
       - scripts/performance/dataset-receipt.mjs
@@ -21,11 +24,14 @@ on:
     paths:
       - scripts/performance/endurance*
       - scripts/performance/export_endurance.py
+      - scripts/performance/publish_capacity.py
+      - tests/k6/publish-capacity.js
       - scripts/performance/resource_sampler.py
       - scripts/performance/tests/test_endurance_launcher.py
       - scripts/performance/tests/test_endurance.py
       - scripts/performance/tests/test_resource_sampler.py
       - scripts/performance/tests/test_export_endurance.py
+      - scripts/performance/tests/test_publish_capacity.py
       - scripts/performance/capacity.py
       - scripts/performance/manual_cluster.py
       - scripts/performance/dataset-receipt.mjs
@@ -52,4 +58,5 @@ jobs:
       - run: python3 -m unittest discover -s scripts/performance/tests -p test_endurance.py -v
       - run: python3 -m unittest discover -s scripts/performance/tests -p test_resource_sampler.py -v
       - run: python3 -m unittest discover -s scripts/performance/tests -p test_export_endurance.py -v
+      - run: python3 -m unittest discover -s scripts/performance/tests -p test_publish_capacity.py -v
       - run: python3 -m unittest discover -s scripts/performance/tests -p test_endurance_launcher.py -v
