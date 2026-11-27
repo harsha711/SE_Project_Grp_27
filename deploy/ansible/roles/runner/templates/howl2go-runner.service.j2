@@ -7,9 +7,13 @@ Wants=network-online.target
 User={{ runner_user }}
 WorkingDirectory={{ runner_dir }}
 ExecStart={{ runner_dir }}/run.sh
+# run.sh only forwards the stop signal to the listener with this set. Without it a restart stopped run.sh alone, the old
+# listener kept taking jobs with the old settings, and the new one looped on "a session for this runner already exists".
+Environment=RUNNER_MANUALLY_TRAP_SIG=1
 Restart=always
-# Lets a running job finish its step when the service stops, as the runner's own service script does.
-KillMode=process
+# The listener gets SIGINT, as from the runner's own service script, and can finish the job's step. Anything still
+# running once run.sh exits is killed, which also clears a listener left over from before this setting.
+KillMode=mixed
 KillSignal=SIGTERM
 TimeoutStopSec=5min
 
