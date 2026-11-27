@@ -20,7 +20,9 @@ case "$method $path" in
   "GET /branches/dev") echo '{"commit":{"sha":"abcdef1234567890"}}' ;;
   "GET /commits/abcdef1234567890/check-runs"*) cat "$s/checks" ;;
   "GET /compare/main...abcdef1234567890") echo '{"commits":[{"sha":"c1"},{"sha":"c2"}]}' ;;
-  "GET /commits/c1/pulls") echo '[{"number":10,"title":"feat: a","body":"Closes #3","base":{"ref":"dev"},"head":{"ref":"x"},"merged_at":"t"}]' ;;
+  "GET /commits/c1/pulls") [ -f "$s/big-body" ] && { printf '[{"number":10,"title":"feat: a","body":"Closes #3 %0200000d","base":{"ref":"dev"},"head":{"ref":"x"},"merged_at":"t"}]' 0; exit; }
+    [ -f "$s/pulls-fail" ] && exit 22
+    echo '[{"number":10,"title":"feat: a","body":"Closes #3","base":{"ref":"dev"},"head":{"ref":"x"},"merged_at":"t"}]' ;;
   # c2 is in #10 and #11; a PR into another branch, a PR still open and a PR into main don't count
   "GET /commits/c2/pulls") echo '[{"number":11,"title":"fix: b","body":"fixes #4, Refs #5","base":{"ref":"dev"},"head":{"ref":"y"},"merged_at":"t"},{"number":10,"title":"feat: a","body":"Closes #3","base":{"ref":"dev"},"head":{"ref":"x"},"merged_at":"t"},{"number":14,"title":"stacked","body":"Closes #8","base":{"ref":"x"},"head":{"ref":"w"},"merged_at":"t"},{"number":12,"title":"open","body":"Closes #6","base":{"ref":"dev"},"head":{"ref":"z"},"merged_at":null},{"number":13,"title":"rel","body":"Closes #7","base":{"ref":"main"},"head":{"ref":"release/v0.1.0"},"merged_at":"t"}]' ;;
   "POST /issues") echo '{"number":99}' ;;
@@ -62,6 +64,13 @@ expect "a dry run passes without RELEASE_TOKEN" 0 "$code"
 expect "a dry run creates nothing" 0 "$(writes)"
 expect "the included PRs are the ones merged into dev" "- #10: feat: a|- #11: fix: b" "$(grep '^- #' <<< "$out" | paste -sd'|')"
 expect "the Closes lines are the release issue and the PRs' closing keywords" "Closes #N|Closes #3|Closes #4" "$(grep '^Closes' <<< "$out" | paste -sd'|')"
+
+make=big-body DRY_RUN=1 run 1.2.0
+expect "a 200 KB PR body is read" "0 - #10: feat: a" "$code $(grep -m1 '^- #' <<< "$out")"
+
+make=pulls-fail run 1.2.0
+expect "a failed PR lookup is refused" 1 "$code"
+expect "a failed PR lookup creates nothing" 0 "$(writes)"
 
 run 1.2.0
 expect "a release is cut" 0 "$code"
