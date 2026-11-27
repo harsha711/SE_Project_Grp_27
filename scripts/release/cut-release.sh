@@ -42,11 +42,10 @@ done
 
 # PRs merged into dev whose commits aren't on main yet. GitHub credits a stacked PR's commits to the PR that carried
 # them into dev, so a stacked PR shows only through that one; add it to the list by hand.
-prs='[]'
-for commit in $(api "$GITHUB_TOKEN" GET "/compare/main...$sha" | jq -r '.commits[].sha'); do
-  prs="$(jq -c --argjson add "$(api "$GITHUB_TOKEN" GET "/commits/$commit/pulls")" \
-    '(. + [$add[] | select(.base.ref == "dev" and .merged_at != null and .head.ref != "main") | {number, title, body}]) | unique_by(.number)' <<< "$prs")"
-done
+# The responses go to jq on stdin: as an argument, long PR bodies (Dependabot's release notes) exceed the size limit.
+prs="$(for commit in $(api "$GITHUB_TOKEN" GET "/compare/main...$sha" | jq -r '.commits[].sha'); do
+  api "$GITHUB_TOKEN" GET "/commits/$commit/pulls" || fail "couldn't list the PRs of commit $commit"
+done | jq -cs '[.[][] | select(.base.ref == "dev" and .merged_at != null and .head.ref != "main") | {number, title, body}] | unique_by(.number)')"
 [ "$(jq length <<< "$prs")" -gt 0 ] || fail "dev ($short) has no merged PRs that main doesn't have"
 included="$(jq -r '.[] | "- #\(.number): \(.title)"' <<< "$prs")"
 # The issues the included PRs close. Their own keywords didn't fire because they merged into dev.
