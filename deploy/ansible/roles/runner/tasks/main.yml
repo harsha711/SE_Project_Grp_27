@@ -138,6 +138,8 @@
 # runner_dir, which the runner's user owns, so a job could still delete and replace them. Only a job that already passed
 # the check could do that, and it already holds the kubeconfig. The runner reads .env from runner_dir, so moving
 # check-job.sh alone wouldn't close this.
+# The runner's kubectl is the k3s binary, which also reads the server's root-only /etc/rancher/k3s/config.yaml.d and
+# warns on every call when it can't. Pointing K3S_CONFIG_FILE at /dev/null skips that; a client needs none of it.
 - name: Set the runner's environment and job check
   ansible.builtin.copy:
     content: "{{ item.content }}"
@@ -146,7 +148,7 @@
     group: root
     mode: "{{ item.mode }}"
   loop:
-    - {name: .env, mode: '0644', content: "ACTIONS_RUNNER_HOOK_JOB_STARTED={{ runner_dir }}/check-job.sh\nKUBECONFIG={{ runner_home }}/kubeconfig\nLANG=C.UTF-8\n"}
+    - {name: .env, mode: '0644', content: "ACTIONS_RUNNER_HOOK_JOB_STARTED={{ runner_dir }}/check-job.sh\nKUBECONFIG={{ runner_home }}/kubeconfig\nK3S_CONFIG_FILE=/dev/null\nLANG=C.UTF-8\n"}
     - {name: .path, mode: '0644', content: "/usr/local/bin:/usr/bin:/bin\n"}
     - {name: check-job.sh, mode: '0755', content: "{{ lookup('ansible.builtin.file', 'check-job.sh') }}\n"}
   loop_control:
