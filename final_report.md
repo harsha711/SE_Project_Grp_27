@@ -12,9 +12,9 @@
 
 HOWL2GO is a food-discovery web application with a Next.js frontend, an Express backend, MongoDB and natural-language search through the Groq API. The application existed before this course and is the starting workload. Our project is the DevOps platform around it: a Kubernetes (K3s) platform that Ansible builds on VCL machines (Depth 1), observability and blue/green releases gated on service level objectives, or SLOs (Depth 2), and performance and resilience checks (Depth 3).
 
-As shown in our pipeline figure, a change starts on a feature branch and reaches `dev` through a reviewed pull request that must pass lint, unit tests and static analysis. Pushing a release branch runs those checks again, builds and scans the container images, and deploys them to staging, where a smoke check, an SLO check under load and a pod-recovery check can each stop the release. Merging the release branch into `main` deploys each changed component to the idle blue/green copy in production, tests it with synthetic traffic and checks it against the SLOs. Only a version that passes receives users. It is checked again with users on it, and a failure moves them back to the previous version automatically. [Adit, Harsha: the SLO and pod-recovery checks are merged into dev but had not run in a release by November 25. Confirm after the final release.]
+As shown in our pipeline figure, a change starts on a feature branch and reaches `dev` through a reviewed pull request that must pass lint, unit tests and static analysis. Pushing a release branch runs those checks again, builds and scans the container images, and deploys them to staging, where a smoke check, an SLO check under load and a pod-recovery check can each stop the release. Merging the release branch into `main` deploys each changed component to the idle blue/green copy in production, tests it with synthetic traffic and checks it against the SLOs. Only a version that passes receives users. It is checked again with users on it, and a failure moves them back to the previous version automatically. The final release, v0.6.1, went through every step of this: all three staging checks passed ([staging run](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46041848392)), and the merge into `main` released both components and published the release with no manual step ([production run](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46049185241)).
 
-One Ansible command provisions the platform, and measured repeat runs reported no changes. In ten release evaluation runs on VCL, all four healthy versions were released and six faulty ones were stopped or rolled back, with no false rejections. Versions 0.5.0 and 0.5.1 were then deployed to production with no manual steps after the merge. In staging tests on dedicated VCL machines, the service recovered from a deleted backend pod in 11.3 seconds, handled 40 requests per second but not 80, and served 144,002 requests over a two-hour test without a failure. The main differences from the proposal are that weighted canary releases and Discord alerts were not done, SLOs are measured over 5 minutes instead of hours, and the capacity, spike and endurance tests are run by hand instead of in every release. [Update with the final release.]
+One Ansible command provisions the platform, and a repeat run changes nothing that matters (at most one directory's permissions on the deploy runner). In ten release evaluation runs on VCL, all four healthy versions were released and six faulty ones were stopped or rolled back, with no false rejections. Versions 0.5.0, 0.5.1 and 0.6.1 were then deployed to production with no manual steps after the merge, and 0.6.1 released the frontend as well as the backend. After a rebuild on new VCL machines, the release, rejection and rollback runs were repeated with the same results. In staging tests on dedicated VCL machines, the service recovered from a deleted backend pod in 11.3 seconds, handled 40 requests per second but not 80, and served 144,002 requests over a two-hour test without a failure. The main differences from the proposal are that weighted canary releases and Discord alerts were not done, SLOs are measured over 5 minutes instead of hours, and the capacity, spike and endurance tests are run by hand instead of in every release.
 
 ### Final pipeline figure
 
@@ -38,13 +38,19 @@ One Ansible command provisions the platform, and measured repeat runs reported n
 
 **What I accomplished.**
 
-*Provisioning.* VCL reservations expire, so the platform has to be rebuilt often. One Ansible playbook turns blank Ubuntu machines into a K3s cluster (a server and any number of agents) and a separate database machine, then deploys staging and production and installs the monitoring stack. It checks its inputs before changing a host, sets the firewall from the inventory, and pins the K3s, Helm and runner versions. A local k3d cluster uses the same staging manifests for development.
+Everything in this area started from one constraint: VCL reservations expire, so the platform has to be rebuilt often, and rebuilding it by hand takes too long and never comes out the same twice. So I wrote one Ansible playbook that turns blank Ubuntu machines into a K3s cluster (a server and any number of agents) and a separate database machine. It checks its inputs before it changes any host, sets each machine's firewall from the inventory, and pins the K3s, Helm and runner versions, so two runs weeks apart build the same platform. For development, a local k3d cluster uses the same staging manifests.
 
-*Staging and production.* Each has its own namespace, configuration, Secrets and database. Every application Deployment has startup, readiness and liveness probes, resource limits and two replicas. When I first stopped an agent, production was down for almost six minutes, so I spread the replicas and Traefik across machines and cut the wait before pods on a lost machine are replaced from 300 s to 30 s. Production's MongoDB runs outside the cluster, so losing a cluster machine does not lose the data.
+On that cluster the playbook deploys staging and production and installs the monitoring stack that Depth 2 builds on. Staging and production each have their own namespace, configuration, Secrets and database. Every application Deployment has startup, readiness and liveness probes, resource limits and two replicas, so Kubernetes replaces a broken pod while the other replica keeps serving.
 
-*Keeping production safe.* The application's database user can only read and write its own database. MongoDB is backed up every night to two machines, and a restore checks the dump before it replaces anything. A production lock makes releases and playbook runs take turns. Rerunning the playbook puts replicas, pod spread, Traefik and firewall rules back to the repository's settings, but never changes the released version of an existing copy.
+Next I tested whether that was enough. When I stopped an agent machine, production was down for almost six minutes. Both replicas and Traefik could sit on the same machine, and Kubernetes waited 300 s before replacing pods on a lost machine. I spread the replicas and Traefik across machines and cut that wait to 30 s. In the same test afterwards, the last failed request came 50 s after the stop. For the same reason, production's MongoDB runs on its own machine outside the cluster, so losing a cluster machine never loses the data.
 
-*Deploying from GitHub Actions.* Our CI runner cannot reach VCL's cluster API, so the playbook registers a second runner on the K3s server. A check before each job accepts only the release-branch workflow from a `release/` branch and the production workflow from `main`. I also wrote the CI workflows for tests, lint and Semgrep, and the workflow that cuts a release.
+With the data on its own machine, I protected it next. The application's database user can only read and write its own database. MongoDB is backed up every night to two machines, and a restore checks the dump before it replaces anything. I tested this by dropping the database and restoring it.
+
+The playbook is meant to be run again at any time, including against a live production, so a rerun has to be safe. A production lock makes releases and playbook runs take turns. A rerun puts replicas, pod spread, Traefik and firewall rules back to the repository's settings, but never changes the version a copy is running, so it cannot undo a release.
+
+The last step connected the platform to the release pipeline. Our CI runner cannot reach VCL's cluster API, so the playbook registers a second runner, used only for deploying, on the K3s server. A check before each job accepts only the release-branch workflow from a `release/` branch and the production workflow from `main`. I also wrote the CI workflows for tests, lint and Semgrep, and the workflow that cuts a release.
+
+To close the loop, on November 27 I rebuilt everything on four new VCL machines from `main` and released v0.6.1 through that runner. The playbook ran in 15 min 19 s with no failed task, and the release went from merge to published with nobody touching it (Depth 2).
 
 **Proposed and delivered.**
 
@@ -69,6 +75,9 @@ One Ansible command provisions the platform, and measured repeat runs reported n
 | Failed readiness probe | New pod never became ready and the old pods kept serving; 0 failed in 506 test rounds | [Nov 12](deploy/staging/README.md#vcl-results-2026-11-12) |
 | Agent machine stopped | Production frontend's last failure came 50 s after the stop, with 6 of 410 requests failed; before the fix it was down for 353 s | [Nov 12](deploy/ansible/README.md#vcl-results-2026-11-12-replicas-spread-across-nodes) |
 | Database dropped, then restored from the copy on the server | Menu (1,146 items), user and cart all back | [Nov 15](deploy/ansible/README.md#vcl-results-2026-11-15-backups-and-a-restore) |
+| Rebuild on four new VCL machines from `main` | One run, 15 min 19 s, 0 failed. Repeat: 4 min 15 s, one change (the deploy runner directory's permissions) | [Nov 27](docs/evidence/final-release/README.md) |
+| Live production backend pod deleted | Replaced and ready in about 7 s; 40 of 40 health checks succeeded | [Nov 27](docs/evidence/final-release/README.md) |
+| v0.6.1 production release through the deploy runner | Both components released and the release published, 26 min after the merge, with no manual step | [run](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46049185241) |
 
 **What changed or was not done.**
 
@@ -78,8 +87,8 @@ One Ansible command provisions the platform, and measured repeat runs reported n
 - Preview and staging can be reached from outside the cluster ([#135](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/135)).
 - Staging can be deployed by a release or by the playbook, and whichever ran last decides what it runs.
 - The backup schedules were tested at moved times, not at their real 03:00 and 03:30 UTC.
-
-[Update after the final release: the rebuild on new VCL machines on November 25, and the final release through the new deploy runner.]
+- The workflow that cuts a release failed for v0.6.1 because its token lacked a permission, so that release branch was cut by hand.
+- Every `kubectl` call on the deploy runner logs a harmless permission warning for a K3s configuration directory, which makes the release logs noisy.
 
 ### Depth 2: Observability and SLO-Gated Releases
 
@@ -126,19 +135,20 @@ One Ansible command provisions the platform, and measured repeat runs reported n
 | Too little CPU (E7), missing image (F2) | Both rejected | [evidence](docs/evidence/depth2/README.md) |
 | Fault that starts after the switch (E5) | Rolled back about 110 s after users moved | [evidence](docs/evidence/depth2/README.md) |
 | Alerts under injected faults | Six fired, then cleared | [evidence](docs/evidence/depth2/README.md) |
-| Automatic releases | Deployed with no manual steps after the merge; no failed test requests | [v0.5.0](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/44428494366), [v0.5.1](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/44438843467) |
+| Automatic releases | Deployed with no manual steps after the merge; no failed test requests. v0.6.1 released the backend and then the frontend, 0 of 6,983 test requests failed | [v0.5.0](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/44428494366), [v0.5.1](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/44438843467), [v0.6.1](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46049185241) |
+| E1, E3 and E5 repeated on the rebuilt cluster | E1 released with 0 of 3,612 requests failed; E3 rejected (core p95 0.975 s); E5 rolled back 118 s after users moved | [Nov 27](docs/evidence/final-release/README.md) |
 
 In the runs rejected before the switch, users stayed on the working version.
 
 **What changed or was not done.**
 
-- The ten evaluation runs were done by hand: nine with the release script and E7 with the scripts it calls. [Update if a rollback is shown through the workflow.]
-- The automatic releases above changed only the backend. The frontend was released by hand (F1). [Update after the final release.]
+- The ten evaluation runs were done by hand: nine with the release script and E7 with the scripts it calls. No rollback has run through the workflow itself, because no faulty version was merged into `main`. E5 shows it, twice, with `release.sh`, the same script the workflow runs.
+- v0.5.0 and v0.5.1 changed only the backend, and the frontend was first released by hand (F1). v0.6.1 was the first automatic release of the frontend.
 - Alerts show in Alertmanager and Grafana but are not sent to Discord.
 - The preview copy can be reached from outside the cluster during a release ([#135](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/135)).
 - Errors before a route is matched, such as a failing session store, are left out of core availability. The gate catches them through the test traffic's own failures, once they pass 1% of its requests.
 
-[Screenshot: the blue/green dashboard during the final release, with a caption]
+![The blue/green dashboard during the v0.6.1 release (times in EST). The backend moved from green to blue at 13:31 and the frontend from blue to green at 13:44, each after its preview copy passed the gate under test traffic. Errors stayed at 0% and latency stayed under its limits, and the previous versions kept running for rollback.](docs/evidence/final-release/grafana-v061-production-release.png)
 
 ### Depth 3: Resilience and Performance Validation
 
