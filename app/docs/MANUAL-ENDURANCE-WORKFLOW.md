@@ -4,9 +4,10 @@ Requires the reviewed [dedicated endurance controller](ENDURANCE.md).
 
 ## Manual GitHub entry point
 
-`manual-endurance.yml` provides `workflow_dispatch` and a restricted pre-merge
-acceptance trigger; it is not a release gate. `plan-only` is the default. Execution additionally requires a `dev`/`main`
-ref, `PERFORMANCE_EXPERIMENTS=on`, a runner labelled `performance`, and the
+`manual-endurance.yml` runs through `workflow_dispatch`. The default
+`plan-only` option prints the protocol on an ordinary CI runner. Dedicated
+staging execution additionally requires a `dev`/`main` ref,
+`PERFORMANCE_EXPERIMENTS=on`, a runner labelled `performance`, and the
 `staging-performance` environment. Its deployment policies permit only branches
 `dev` and `main`. The current repository plan does not provide required-reviewer
 approval for this environment, and administrator bypass is enabled. These branch
@@ -57,9 +58,9 @@ under `/var/lib/howl2go-performance/public`; private jobs/config remain restrict
 The launcher returns only its completed sanitized export directory on stdout;
 controller diagnostics stay in the private jobs directory. The workflow uploads
 only that receipt path and skips upload when a refusal produced no receipt.
-It never falls back to earlier exports. Workflow artifacts expire after two days. Enabling this entry point and claiming
-a real Actions run require owner activation and the workflow on the default branch;
-native command acceptance must be distinguished from Actions execution.
+It never falls back to earlier exports. Workflow artifacts expire after two days.
+GitHub makes manual dispatch available after the workflow reaches the default
+branch.
 
 ## Native acceptance
 
@@ -68,11 +69,10 @@ records execution through the installed fixed launcher: matched replica comparis
 HPA, spike, post-spike control and a healthy full two-hour soak. It also retains
 unqualified-reference refusal, interrupted-controller restoration and independent
 verification that an unexpected launcher argument exits before creating a job.
-Linux contracts verify launcher cancellation waits for cleanup before export.
-This validates the native entry point; repository-owner activation and an actual
-Actions dispatch remain tracked separately in #61.
+Linux contracts verify that launcher cancellation waits for cleanup before
+export.
 
-## Cancellation proof and remaining activation
+## Cancellation proof
 
 Run `python3 scripts/performance/prove-sudo-cancellation.py` as an unprivileged
 operator with existing sudo on a disposable Linux VM. It creates only temporary
@@ -84,12 +84,10 @@ production host.
 
 The [native lifecycle receipt](../../docs/evidence/endurance/2026-11-23-launcher-lifecycle.json)
 records sudo-boundary cancellation and Linux permission/overlap regressions.
-This does not claim another full endurance run or an Actions dispatch.
-Only this workflow PR remains open; historical capacity, failed-spike and recovery
-evidence stays with its implementation. The rollback-copy regression in #238
-now passes against current dev (163 Linux release assertions).
 
-Before activation, register the dedicated restricted runner identity using
+## Runner and environment setup
+
+Register the dedicated restricted runner identity using
 `--no-default-labels --labels performance`. The measurement job selects only
 `performance`, so removing default labels must not prevent it from matching.
 This keeps ordinary jobs targeting `self-hosted` away from that runner. The plan
@@ -97,46 +95,21 @@ job can continue using a normal CI runner. Keep the environment's `dev`/`main`
 branch restrictions and enable the repository variable only for the agreed window.
 Keep the performance execution identity separate from any general Docker-enabled
 CI account: Docker group access is root-equivalent and defeats the restricted
-sudo boundary. Demonstrate healthy, refused and cancelled Actions executions,
-then verify restoration and artifact provenance. Until those runs or an explicit
-team-approved deferral to #61, this PR must remain draft.
+sudo boundary. The runner label controls scheduling. The restricted account,
+immutable controller, fixed sudo command and staging-only connectivity limit
+execution. Record the installed controller commit and checksums with results.
 
-## Pre-merge Actions acceptance
+## Recorded Actions acceptance
 
-The new manual workflow cannot receive workflow_dispatch before it exists on the
-default branch. For acceptance before merge, its `pull_request: labeled` trigger
-requires all of: PR #273 in this repository (never a fork), the label
-`endurance-acceptance`, the exact head commit in the owner-controlled variable
-`PERFORMANCE_ACCEPTANCE_SHA`, and `PERFORMANCE_EXPERIMENTS=on`. It runs the same
-measurement job and installed controller, with no repository checkout. Merely
-pushing commits or applying a label with the switch off does not start a study.
-Any new head requires the owner to review and update the pin.
+The dedicated measurement job and installed controller were exercised during
+#273's pre-merge acceptance window:
 
-The owner must temporarily add the exact branch policy `refs/pull/273/merge` to
-`staging-performance`; do not allow all PR refs. Configure the pin and switch only
-when the reviewed controller, runner, qualified baseline and staging are ready.
-The operator removes/reapplies the label for healthy, refused and cancelled cases,
-without changing the reviewed head or allowing overlapping experiments. After
-evidence collection, disable the switch, remove the acceptance SHA and label, and
-have the owner remove the temporary PR deployment policy. Normal dev/main dispatch
-remains available after the workflow reaches the default branch. This trigger
-provides actual pre-merge Actions evidence; it does not waive the real-run rule.
+- [Healthy study](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/45698848015)
+  completed the two-hour soak and verified restoration.
+- [Deliberate refusal](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/45732778034)
+  skipped the artifact upload and preserved the earlier export.
+- [Active cancellation](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/45732842441)
+  restored staging and blocked a second invocation during cleanup.
 
-The concurrency group belongs only to the `measure` job. Label events that fail
-the acceptance guards must not enter the experiment queue. The root-owned host
-lock separately protects restoration even after a cancelled Actions job ends.
-
-The SHA pin prevents accidental execution of an unreviewed head; it does not
-constrain a malicious writer who can change PR workflow code. Likewise, a runner
-label is scheduling metadata, not an access boundary. The actual boundary is the
-restricted execution account, immutable operator-installed controller, fixed sudo
-command and staging-only connectivity. Results must include the installed
-controller commit/checksums, not just the workflow head.
-
-Keep the accepted head unchanged while collecting evidence and merging this PR.
-Remove the temporary PR-only trigger and its conditions in a small subsequent
-implementation PR, with its own issue and checks. This preserves the link between
-the tested workflow head and the evidence instead of deleting the trigger before
-merge and presenting an untested head as identical. Disable the switch and remove
-the temporary policy/pin/label immediately after the acceptance window; do not
-wait for that follow-up. Deregister the temporary runner after cleanup.
+The owner closed the temporary acceptance window and removed its execution
+settings. Future runs use manual dispatch.
