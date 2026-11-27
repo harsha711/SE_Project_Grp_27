@@ -1,0 +1,1 @@
+{"component":"backend","namespace":"production","target":"http://backend-preview:4000","requests":1821,"failed":0,"failed_ratio":0,"connection_failures":0,"dropped_iterations":0,"p95_ms":827.053932,"seconds":363,"started_at":1795799259,"ended_at":1795799622,"passed":true}
