@@ -1,0 +1,215 @@
+name: Release branch
+# A push to a release branch runs lint and tests first, then builds, scans and pushes the images to GHCR,
+# then deploys them to staging. Nothing is built unless every check passes, and nothing is deployed unless
+# the build passed its scan. Merging the branch into main releases it (production.yml).
+on:
+    push:
+        branches: ["release/**"]
+concurrency:
+    # One run per release branch at a time. A newer push waits instead of cancelling a deploy halfway.
+    # GitHub keeps one waiting run, so after several quick pushes only the newest runs.
+    group: release-branch-${{ github.ref_name }}
+    cancel-in-progress: false
+permissions:
+    contents: read
+defaults:
+    run:
+        # Sets pipefail, so a script that fails before a pipe stops the step
+        shell: bash
+jobs:
+    # The same checks a pull request gets, run on the release commit
+    backend:
+        uses: ./.github/workflows/backend-ci.yml
+    frontend:
+        uses: ./.github/workflows/frontend-ci.yml
+    static-analysis:
+        uses: ./.github/workflows/static-analysis.yml
+
+    build:
+        needs: [backend, frontend, static-analysis]
+        # The CI runner, which has Docker
+        runs-on: self-hosted
+        # Two builds and two scans; the first scan on a new runner also downloads the ~1.7 GB vulnerability database
+        timeout-minutes: 45
+        permissions:
+            contents: read
+            packages: write
+        steps:
+            - name: Check out code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  # With the parent commit, a component that didn't change reuses the parent's image
+                  fetch-depth: 2
+                  persist-credentials: false
+            - name: Log in to GHCR
+              env:
+                  TOKEN: ${{ github.token }}
+                  ACTOR: ${{ github.actor }}
+              run: printf '%s' "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+            - name: Build, scan and push images
+              env:
+                  OWNER: ${{ github.repository_owner }}
+              run: scripts/release/build-images.sh "ghcr.io/${OWNER,,}" "$GITHUB_SHA"
+            - name: Log out of GHCR
+              if: always()
+              run: docker logout ghcr.io
+
+    staging:
+        permissions:
+            contents: read
+            actions: read
+        needs: build
+        concurrency:
+            group: staging-release
+            cancel-in-progress: false
+        # The repository variable STAGING_RELEASES turns deploys on once the deploy runner and the staging
+        # environment are set up (app/docs/CI.md); until then the run stops after the build instead of
+        # waiting for a runner. The branch check keeps the cluster's runner on release branches even if
+        # more triggers are added above.
+        if: startsWith(github.ref, 'refs/heads/release/') && vars.STAGING_RELEASES == 'on'
+        # The cluster's own runner, the only machine that reaches its Kubernetes API
+        runs-on: deploy
+        environment: staging
+        env:
+            RELEASE_CHECK_METRICS: 'true'
+        # deploy.sh waits up to 180 s each for MongoDB, the seed Job, the backend and the frontend, then the
+        # smoke/downloads add several minutes; SLI takes 5–6 min, recovery up to 9.5 min,
+        # publication/comparison up to 3 min. Leave margin for deployment waits and cleanup.
+        timeout-minutes: 45
+        steps:
+            - name: Check out code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            # The images are private, so staging can't run them without the login
+            - name: Refresh the image pull secret
+              env:
+                  REGISTRY_USER: ${{ secrets.GHCR_PULL_USER }}
+                  REGISTRY_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+              run: |
+                  if [ -z "$REGISTRY_USER" ] || [ -z "$REGISTRY_TOKEN" ]; then
+                    echo "::error::GHCR_PULL_USER or GHCR_PULL_TOKEN isn't set, so staging can't pull the release images"
+                    exit 1
+                  fi
+                  # pull-secret.sh needs the namespace, which a new cluster doesn't have yet
+                  kubectl apply -f deploy/namespaces.yaml
+                  scripts/release/pull-secret.sh staging
+            - name: Deploy to staging
+              env:
+                  OWNER: ${{ github.repository_owner }}
+                  GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+              run: |
+                  IMAGE_REGISTRY="ghcr.io/${OWNER,,}" IMAGE_TAG="$GITHUB_SHA" deploy/staging/deploy.sh
+                  echo "Staging runs ghcr.io/${OWNER,,}/howl2go-backend and howl2go-frontend at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+            # The smoke check from tests/k6 needs Node and k6 on this runner, installed for this job only
+            - name: Set up Node.js
+              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: .nvmrc
+            # The same download and checksum as smoke-ci.yml
+            - name: Install checksum-verified k6
+              run: |
+                  directory="$RUNNER_TEMP/howl2go-k6-${{ github.run_id }}-${{ github.run_attempt }}"
+                  mkdir -p "$directory"
+                  curl --retry 3 --retry-all-errors -fsSL \
+                    https://github.com/grafana/k6/releases/download/v2.3.0/k6-v2.3.0-linux-amd64.tar.gz \
+                    -o "$directory/k6.tar.gz"
+                  echo "39c3117b6af817592dcd0ce4242105c0a7af10948c2a425306f0be8f7a8a8ab1  $directory/k6.tar.gz" | sha256sum -c -
+                  tar -xzf "$directory/k6.tar.gz" -C "$directory"
+                  echo "K6_BIN=$directory/k6-v2.3.0-linux-amd64/k6" >> "$GITHUB_ENV"
+            # Staging's ingress only routes to the frontend, so the check uses the Services' cluster IPs,
+            # which this runner reaches because it runs on the cluster's server
+            - name: Smoke-test staging
+              env:
+                  TEST_EMAIL: ${{ secrets.SMOKE_TEST_EMAIL }}
+                  TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
+                  TARGET_ENV: staging
+                  GIT_SHA: ${{ github.sha }}
+              run: |
+                  if [ -z "$TEST_EMAIL" ] || [ -z "$TEST_PASSWORD" ]; then
+                    echo "::error::SMOKE_TEST_EMAIL or SMOKE_TEST_PASSWORD isn't set, so the smoke check can't log in"
+                    exit 1
+                  fi
+                  backend_ip="$(kubectl get service backend -n staging -o jsonpath='{.spec.clusterIP}')"
+                  frontend_ip="$(kubectl get service frontend -n staging -o jsonpath='{.spec.clusterIP}')"
+                  if [ -z "$backend_ip" ] || [ -z "$frontend_ip" ]; then
+                    echo "::error::could not read the staging Services"
+                    exit 1
+                  fi
+                  # Registers the account on a new staging database; after that it only checks the login
+                  BACKEND_URL="http://$backend_ip:4000" npm run seed:smoke:api -- --confirm-staging
+                  BACKEND_URL="http://$backend_ip:4000" FRONTEND_URL="http://$frontend_ip:3000" npm run smoke
+            - name: Check staging backend SLIs
+              id: staging_sli
+              env:
+                  TEST_EMAIL: ${{ secrets.SMOKE_TEST_EMAIL }}
+                  TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
+              run: python3 scripts/release/staging_sli.py
+            - name: Keep the staging check report
+              if: always()
+              continue-on-error: true
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: staging-checks-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: artifacts/release-checks/
+                  if-no-files-found: ignore
+            # The report only records the result, so a failed upload (for example a full artifact storage quota)
+            # shows as a warning instead of failing a staging deploy that passed its smoke check
+            - name: Keep the smoke report
+              if: always()
+              continue-on-error: true
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: staging-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: artifacts/k6/
+                  if-no-files-found: ignore
+            - name: Publish staging check result
+              if: always() && (steps.staging_sli.outcome == 'success' || steps.staging_sli.outcome == 'failure')
+              continue-on-error: true
+              env:
+                  CHECK_OUTCOME: ${{ steps.staging_sli.outcome }}
+              run: python3 scripts/release/publish_check.py
+            - name: Keep check publication receipt
+              if: always()
+              continue-on-error: true
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: staging-publication-${{ github.run_id }}-${{ github.run_attempt }}
+                  path: |
+                      artifacts/release-checks/*/publication.json
+                      artifacts/release-checks/*/publication-metrics.json
+                  if-no-files-found: ignore
+            - name: Check staging backend pod recovery
+              id: backend_recovery
+              env:
+                  TARGET_ENV: staging
+                  TEST_EMAIL: ${{ secrets.SMOKE_TEST_EMAIL }}
+                  TEST_PASSWORD: ${{ secrets.SMOKE_TEST_PASSWORD }}
+              run: KUBE_CONTEXT="$(kubectl config current-context)" python3 scripts/release/staging_pod_recovery.py
+            - name: Publish backend recovery result
+              if: always() && (steps.backend_recovery.outcome == 'success' || steps.backend_recovery.outcome == 'failure')
+              continue-on-error: true
+              env:
+                  CHECK_NAME: backend-pod-recovery
+                  CHECK_OUTCOME: ${{ steps.backend_recovery.outcome }}
+              run: python3 scripts/release/publish_check.py
+            - name: Report staging performance observations
+              id: performance_report
+              if: always() && (steps.staging_sli.outcome == 'success' || steps.staging_sli.outcome == 'failure')
+              continue-on-error: true
+              timeout-minutes: 2
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+              run: python3 scripts/release/report_performance.py
+            - name: Keep the performance comparison
+              if: always()
+              continue-on-error: true
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: staging-comparison-${{ github.run_id }}-${{ github.run_attempt }}
+                  retention-days: 2
+                  path: artifacts/release-comparisons/${{ github.run_id }}.${{ github.run_attempt }}/
+                  if-no-files-found: ignore
+            - name: Remove this job's downloaded k6
+              if: always()
+              run: rm -rf -- "${RUNNER_TEMP:?}/howl2go-k6-${{ github.run_id }}-${{ github.run_attempt }}"

@@ -22,15 +22,23 @@ class DeployTests(unittest.TestCase):
         self.manifest = self.root / "secret.json"
         kubectl = self.root / "kubectl"
         kubectl.write_text('''#!/usr/bin/env python3
-import json, os, pathlib, sys
+import base64, json, os, pathlib, sys
 args = sys.argv[1:]
 with open(os.environ['CALLS'], 'a') as log:
     log.write(json.dumps(args) + '\\n')
-if args[:3] == ['get', 'secret', 'backend-secrets']:
+if args[:2] == ['get', 'namespace']:
+    if os.environ.get('NAMESPACE_ERROR') == 'true': sys.exit(43)
+    print(os.environ.get('CLUSTER_UID', '') if args[2] == 'kube-system' else os.environ.get('EXPERIMENT_OWNER', ''))
+elif args[:2] == ['get', 'pods']:
+    print(os.environ.get('PRODUCTION_PODS', ''))
+elif args[:3] == ['get', 'deployment', 'backend']:
+    if os.environ.get('EXISTING_BACKEND') == 'true': print('deployment.apps/backend')
+elif args[:3] == ['get', 'secret', 'backend-secrets']:
     if os.environ['SECRET_ERROR'] == 'true':
         sys.exit(42)
     if os.environ['EXISTING_SECRET'] == 'true':
-        print('secret/backend-secrets')
+        if args[-1] == 'name': print('secret/backend-secrets')
+        else: print(base64.b64encode(os.environ.get('EXPERIMENT_URI', 'mongodb://mongo:27017/howl2go-staging').encode()).decode())
 elif args[:3] == ['get', 'job', 'seed-fastfood']:
     if '-o' in args and args[-1] == 'name':
         if os.environ['EXISTING_JOB'] == 'true':
@@ -56,7 +64,8 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
                         CALLS=str(self.calls), MANIFEST=str(self.manifest),
                         APPLIED=str(self.root / "applied"), CREATED=str(self.root / "created"),
                         EXISTING_SECRET="false", EXISTING_JOB="false", IMAGE_TAG="0f3c9a1",
-                        FAILED_JOB="false", SECRET_ERROR="false", GROQ_API_KEY="")
+                        FAILED_JOB="false", SECRET_ERROR="false", GROQ_API_KEY="",
+                        STAGING_DEPLOYMENT_MODE="standard", EXPERIMENT_OWNER="", PRODUCTION_PODS="")
 
     def run_deploy(self, script=SCRIPT):
         return subprocess.run(["bash", str(script)], env=self.env,
@@ -165,11 +174,167 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
                     self.assertIn("wasn't rewritten to :0f3c9a1", result.stderr)
                     self.assertFalse(self.calls.exists())
 
+    def test_image_registry_reaches_the_app_and_seed(self):
+        for registry in ('ghcr.io/owner', 'localhost:5000/team/apps'):
+            with self.subTest(registry=registry):
+                for name in ('applied', 'created', 'calls'):
+                    (self.root / name).unlink(missing_ok=True)
+                self.env['IMAGE_REGISTRY'] = registry
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                applied = (self.root / 'applied').read_text()
+                self.assertEqual(re.findall(r'image: (\S*howl2go-\S+)', applied),
+                                 [f'{registry}/howl2go-backend:0f3c9a1', f'{registry}/howl2go-frontend:0f3c9a1'])
+                self.assertIn('image: mongo:4.4.30\n', applied)
+                self.assertEqual(re.findall(r'image: (\S*howl2go-\S+)', (self.root / 'created').read_text()),
+                                 [f'{registry}/howl2go-backend:0f3c9a1'])
+
+    def test_empty_image_registry_keeps_the_images_on_the_nodes(self):
+        self.env['IMAGE_REGISTRY'] = ''
+        result = self.run_deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.images_and_versions('applied')[0], ['howl2go-backend:0f3c9a1', 'howl2go-frontend:0f3c9a1'])
+        self.assertEqual(self.images_and_versions('created')[0], ['howl2go-backend:0f3c9a1'])
+
+    def test_invalid_image_registry_changes_nothing(self):
+        for registry in ('GHCR.io/owner', 'ghcr.io/Owner', 'ghcr.io/owner/', '/owner', 'ghcr.io//owner',
+                         'https://ghcr.io/owner', 'ghcr.io/o|x', 'ghcr.io/o&x', 'ghcr.io/o\\1', 'ghcr.io/owner;rm',
+                         'ghcr.io/owner x', 'ghcr.io/owner\nimage: evil', '-ghcr.io'):
+            with self.subTest(registry=registry):
+                self.env['IMAGE_REGISTRY'] = registry
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('IMAGE_REGISTRY must be lowercase', result.stderr)
+                self.assertFalse(self.calls.exists())
+
+    def test_every_app_pod_can_use_the_pull_secret(self):
+        result = self.run_deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'applied').read_text().count('- name: ghcr-pull\n'), 2)
+        self.assertIn('- name: ghcr-pull\n', (self.root / 'created').read_text())
+
+    def test_failed_job_hint_keeps_the_registry(self):
+        self.env.update(EXISTING_SECRET='true', EXISTING_JOB='true', FAILED_JOB='true', IMAGE_REGISTRY='ghcr.io/owner')
+        result = self.run_deploy()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('IMAGE_REGISTRY=ghcr.io/owner IMAGE_TAG=0f3c9a1 deploy/staging/deploy.sh', result.stderr)
+
     def test_secret_lookup_error_does_not_attempt_creation(self):
         self.env['SECRET_ERROR'] = 'true'
         result = self.run_deploy()
         self.assertEqual(result.returncode, 42)
         self.assertFalse(self.manifest.exists())
+
+
+    def experiment_mode(self):
+        self.env.update(STAGING_DEPLOYMENT_MODE='experiment', DEDICATED_EXPERIMENT_VM='true',
+                        EXPECTED_CLUSTER_UID='12345678-1234-1234-1234-123456789abc',
+                        CLUSTER_UID='12345678-1234-1234-1234-123456789abc')
+
+    def assert_no_mutations(self):
+        self.assertFalse(any(c[0] in ('apply', 'create', 'annotate', 'label', 'delete') for c in self.commands()))
+
+    def test_experiment_mode_refuses_invalid_settings_without_cluster_calls(self):
+        for updates in ({'STAGING_DEPLOYMENT_MODE': 'unknown'},
+                        {'STAGING_DEPLOYMENT_MODE': 'experiment'},
+                        {'STAGING_DEPLOYMENT_MODE': 'experiment', 'DEDICATED_EXPERIMENT_VM': 'true',
+                         'EXPECTED_CLUSTER_UID': 'bad;value'}):
+            with self.subTest(updates=updates):
+                self.calls.unlink(missing_ok=True)
+                self.env.update(updates)
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse(self.calls.exists())
+
+    def test_standalone_preflight_refuses_shared_or_production_targets_without_writes(self):
+        self.experiment_mode()
+        for updates in [{'EXISTING_BACKEND':'true'},{'PRODUCTION_PODS':'production-uid'},
+                        {'EXPERIMENT_OWNER':'12345678-1234-1234-1234-123456789abc',
+                         'EXISTING_SECRET':'true','EXPERIMENT_URI':'mongodb://mongo:27017/howl2go'}]:
+            with self.subTest(updates=updates):
+                env={**self.env,**updates}
+                self.calls.unlink(missing_ok=True)
+                result=subprocess.run(['bash',str(SCRIPT.with_name('experiment-preflight.sh'))],env=env,capture_output=True,text=True)
+                self.assertEqual(result.returncode,2)
+                self.assert_no_mutations()
+
+    def test_standalone_preflight_accepts_owned_isolated_targets_without_writes(self):
+        self.experiment_mode()
+        self.env.update(EXPERIMENT_OWNER=self.env['CLUSTER_UID'],EXISTING_SECRET='true')
+        result=subprocess.run(['bash',str(SCRIPT.with_name('experiment-preflight.sh'))],env=self.env,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout,'')
+        self.assert_no_mutations()
+
+    def test_standalone_preflight_preserves_an_operator_supplied_cluster_identity(self):
+        self.experiment_mode()
+        self.env['EXPECTED_CLUSTER_UID'] = '87654321-4321-4321-4321-cba987654321'
+        result = subprocess.run(['bash', str(SCRIPT.with_name('experiment-preflight.sh'))],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('Cluster identity mismatch', result.stderr)
+        self.assert_no_mutations()
+
+    def test_standalone_preflight_can_discover_identity_when_not_supplied(self):
+        self.experiment_mode()
+        self.env.pop('EXPECTED_CLUSTER_UID')
+        result = subprocess.run(['bash', str(SCRIPT.with_name('experiment-preflight.sh'))],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_no_mutations()
+
+    def test_standard_mode_refuses_an_experiment_namespace_before_mutation(self):
+        self.env['EXPERIMENT_OWNER'] = '12345678-1234-1234-1234-123456789abc'
+        self.assertEqual(self.run_deploy().returncode, 2)
+        self.assert_no_mutations()
+
+    def test_experiment_mode_refuses_wrong_cluster_existing_staging_or_production(self):
+        cases = [{'CLUSTER_UID': 'another-cluster'}, {'EXISTING_SECRET': 'true'},
+                 {'EXISTING_BACKEND': 'true'}, {'EXISTING_JOB': 'true'}, {'PRODUCTION_PODS': 'production-uid'},
+                 {'EXPERIMENT_OWNER': 'another-owner'}]
+        initial = dict(self.env)
+        for updates in cases:
+            with self.subTest(updates=updates):
+                self.env = dict(initial); self.experiment_mode(); self.env.update(updates)
+                self.calls.unlink(missing_ok=True)
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assert_no_mutations()
+
+    def test_namespace_api_failure_is_not_treated_as_missing_ownership(self):
+        self.env['NAMESPACE_ERROR'] = 'true'
+        self.assertEqual(self.run_deploy().returncode, 43)
+        self.assert_no_mutations()
+
+    def test_fresh_experiment_mode_pins_database_for_backend_and_seed(self):
+        self.experiment_mode()
+        result = self.run_deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads(self.manifest.read_text())
+        self.assertEqual(manifest['stringData']['MONGODB_URI'], 'mongodb://mongo:27017/howl2go-staging')
+        applied = (self.root / 'applied').read_text()
+        self.assertIn('name: MONGODB_URI\n              value: mongodb://mongo:27017/howl2go-staging', applied)
+        self.assertIn('name: backend-secrets', (self.root / 'created').read_text())
+        self.assertIn('name: MONGODB_URI\n              value: mongodb://mongo:27017/howl2go-staging', (self.root / 'created').read_text())
+        self.assertTrue(any(c[:3] == ['annotate', 'namespace', 'staging'] for c in self.commands()))
+
+    def test_repeated_experiment_deploy_preserves_credentials_and_seed(self):
+        self.experiment_mode()
+        self.env.update(EXPERIMENT_OWNER=self.env['EXPECTED_CLUSTER_UID'], EXISTING_SECRET='true', EXISTING_JOB='true')
+        for _ in range(2):
+            self.assertEqual(self.run_deploy().returncode, 0)
+        self.assertFalse(self.manifest.exists())
+        self.assertFalse((self.root / 'created').exists())
+        self.assertFalse(any(c[0] == 'delete' for c in self.commands()))
+
+    def test_experiment_mode_refuses_changed_database_without_printing_uri(self):
+        self.experiment_mode()
+        self.env.update(EXPERIMENT_OWNER=self.env['EXPECTED_CLUSTER_UID'], EXISTING_SECRET='true',
+                        EXPERIMENT_URI='mongodb://private-user:private-password@other/howl2go')
+        result = self.run_deploy()
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn('private-password', result.stdout + result.stderr + self.calls.read_text())
+        self.assert_no_mutations()
 
 
 class K3dUpTests(unittest.TestCase):
@@ -186,6 +351,23 @@ class K3dUpTests(unittest.TestCase):
                                             env=dict(env, IMAGE_TAG=tag), capture_output=True, text=True)
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertFalse(calls.exists())
+
+    def test_a_registry_left_in_the_shell_is_not_used(self):
+        with tempfile.TemporaryDirectory() as temp:
+            applied = Path(temp) / 'applied'
+            for tool in ('k3d', 'docker'):
+                (Path(temp) / tool).write_text('#!/bin/bash\n')
+                (Path(temp) / tool).chmod(0o700)
+            (Path(temp) / 'kubectl').write_text(
+                f'#!/bin/bash\nif [ "$1" = apply ] && [ "${{@: -1}}" = - ]; then cat >> "{applied}"; fi\n')
+            (Path(temp) / 'kubectl').chmod(0o700)
+            env = dict(os.environ, PATH=f"{temp}:{os.environ['PATH']}",
+                       IMAGE_TAG='0f3c9a1', IMAGE_REGISTRY='ghcr.io/owner')
+            result = subprocess.run(['bash', str(SCRIPT.parents[1] / 'local/k3d-up.sh')],
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(re.findall(r'image: (\S*howl2go-\S+)', applied.read_text()),
+                             ['howl2go-backend:0f3c9a1', 'howl2go-frontend:0f3c9a1'])
 
 
 if __name__ == '__main__':

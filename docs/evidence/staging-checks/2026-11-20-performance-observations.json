@@ -1,0 +1,56 @@
+{
+  "archive_sha256": "0bc8fde7ee4811ade3958cc34f33a5e8650da39f9a4a79880137cc118a38bbe0",
+  "comparison": {
+    "candidate": {
+      "check": "staging-sli",
+      "execution": "manual-validation",
+      "namespace": "staging",
+      "release": "release/v0.0.0-validation",
+      "run_id": "2026112005.1",
+      "version": "2ca073bca8395cf4307f4078fe1c45a08557e55a"
+    },
+    "flags": [],
+    "limits": [
+      "Shared load and dataset contents are not controlled or independently attested.",
+      "Context matching is not a qualified performance baseline or promotion decision."
+    ],
+    "measurements": {
+      "achieved_rps": {
+        "candidate": 5.003016475623211,
+        "change_percent": 0.0033331222355936774,
+        "ratio": 1.000033331222356,
+        "reference": 5.002849724526629
+      },
+      "auth_p95_seconds": {
+        "candidate": 0.34540590744999994,
+        "change_percent": 0.7126980279161366,
+        "ratio": 1.0071269802791614,
+        "reference": 0.34296162669999997
+      },
+      "core_p95_seconds": {
+        "candidate": 0.034353159,
+        "change_percent": 0.2796011077906835,
+        "ratio": 1.0027960110779068,
+        "reference": 0.03425737499999999
+      }
+    },
+    "non_blocking": true,
+    "reason": "informational_shared_staging",
+    "reference": {
+      "origin": "manual-validation",
+      "report_sha256": "4ad4309ed1ebc5e5fac6114077c7d7124e4f222caa4239f4690c840ce95d59a7",
+      "run_id": "2026112001.1",
+      "version": "2ca073bca8395cf4307f4078fe1c45a08557e55a"
+    },
+    "schema_version": 1,
+    "status": "observed_changes"
+  },
+  "files": 24,
+  "limits": [
+    "Two healthy five-minute windows used the same unchanged candidate on dedicated test VMs.",
+    "Changed-context and checksum-negative cases reuse those measurements with deliberately altered reference metadata, not new traffic runs.",
+    "Infrastructure context identities are redacted; matching context digests and original report checksums are retained.",
+    "Real read-only Actions lookup completed without finding a recent comparison artifact. No GitHub Actions release or production rollout is claimed."
+  ],
+  "schema_version": 1
+}

@@ -1,0 +1,1 @@
+{"component":"backend","namespace":"production","version":"0.4.5-e5","image":"howl2go-backend:d17-e5","previous_slot":"green","previous_version":"0.4.1-e1","candidate_slot":"blue","result":"rolled_back","reason":"the live check failed after the switch","preview_gate":"passed","live_gate":"failed","started_at":"2026-11-17T23:10:28Z","ended_at":"2026-11-17T23:18:48Z","seconds":500}

@@ -2,10 +2,18 @@
 # Deploys staging to the cluster kubectl points at. Safe to re-run.
 # Optional: GROQ_API_KEY in the environment is stored in backend-secrets on the first run.
 # Required: IMAGE_TAG, the image tag and version label for the app and seed, such as the commit SHA.
+# Optional: IMAGE_REGISTRY, such as ghcr.io/<owner>, to run the images build-images.sh pushed there
+# instead of images already on the nodes.
 set -euo pipefail
 cd "$(dirname "$0")"
 ns=staging
 tag="${IMAGE_TAG:-}"
+registry="${IMAGE_REGISTRY:-}"
+# The same rule as build-images.sh: lowercase, as image names must be, and nothing for sed to interpret
+if [[ -n "$registry" && ! "$registry" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)*$ ]]; then
+  echo "IMAGE_REGISTRY must be lowercase, like ghcr.io/owner, got '$registry'" >&2
+  exit 2
+fi
 # A tag that names one build, so a restart can't pick up different code and the version label says what runs.
 if [[ -z "$tag" || "$tag" == dev || "$tag" == latest || "$tag" == SET-BY-DEPLOY ]]; then
   echo "Set IMAGE_TAG to the build to deploy, such as the commit SHA; '${tag}' doesn't name one build" >&2
@@ -16,14 +24,38 @@ if [[ ! "$tag" =~ ^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$ ]]; then
   echo "IMAGE_TAG must be 1-63 letters, digits, '.', '_' or '-', starting and ending alphanumeric" >&2
   exit 2
 fi
+mode="${STAGING_DEPLOYMENT_MODE:-standard}"
+if [[ "$mode" != standard && "$mode" != experiment ]]; then
+  echo 'STAGING_DEPLOYMENT_MODE must be standard or experiment' >&2
+  exit 2
+fi
+if [[ "$mode" == experiment ]] && { [[ "${DEDICATED_EXPERIMENT_VM:-}" != true ]] ||
+   ! [[ "${EXPECTED_CLUSTER_UID:-}" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]; }; then
+  echo 'Experiment mode requires a dedicated VM acknowledgement and EXPECTED_CLUSTER_UID' >&2
+  exit 2
+fi
+database=howl2go
+[[ "$mode" != experiment ]] || database=howl2go-staging
+
 # The manifests carry a placeholder tag; rewriting it on every run keeps a re-run on the tag it was given.
 render() {
   local out
-  out="$(sed -e "s/^\( *image: howl2go-[a-z]*\):SET-BY-DEPLOY\$/\1:$tag/" -e "s/^\( *version:\) SET-BY-DEPLOY\$/\1 \"$tag\"/" "$1")"
+  out="$(sed -e "s|^\( *image: \)\(howl2go-[a-z]*\):SET-BY-DEPLOY\$|\1${registry:+$registry/}\2:$tag|" -e "s/^\( *version:\) SET-BY-DEPLOY\$/\1 \"$tag\"/" "$1")"
   # CRLF, a quoted image or a registry prefix slips past the pattern and would deploy an image that doesn't exist.
   if grep -q SET-BY-DEPLOY <<<"$out" || grep 'image:.*howl2go-' <<<"$out" | grep -qv ":${tag//./\\.}\$"; then
     echo "$1: an image line wasn't rewritten to :$tag" >&2
     return 1
+  fi
+  if [[ "$mode" == experiment && "$1" == backend.yaml ]]; then
+    # The explicit value is also checked by the experiment runtime guards.
+    [[ "$out" == *$'\n          env:\n'* ]] || { echo 'backend env anchor missing' >&2; return 1; }
+    local env_block=$'          env:\n            - name: MONGODB_URI\n              value: mongodb://mongo:27017/howl2go-staging'
+    out="${out/          env:/$env_block}"
+  fi
+  if [[ "$mode" == experiment && "$1" == seed/seed-job.yaml ]]; then
+    [[ "$out" == *$'\n          envFrom:\n'* ]] || { echo 'seed env anchor missing' >&2; return 1; }
+    local seed_env=$'          env:\n            - name: MONGODB_URI\n              value: mongodb://mongo:27017/howl2go-staging\n          envFrom:'
+    out="${out/          envFrom:/$seed_env}"
   fi
   printf '%s\n' "$out"
 }
@@ -32,10 +64,21 @@ app_manifests="$(for manifest in *.yaml; do render "$manifest" || exit 1; echo -
 seed_manifest="$(render seed/seed-job.yaml)"
 repo="$(git rev-parse --show-toplevel 2>/dev/null || (cd ../.. && pwd))"
 
+source ./experiment-preflight.sh
+validate_experiment_deployment
+
 kubectl apply -f ../namespaces.yaml
+if [[ "$mode" == experiment && -z "$owner" ]]; then
+  kubectl annotate namespace staging "howl2go.dev/experiment-cluster=$EXPECTED_CLUSTER_UID"
+fi
 
 # Generated once, then left alone so re-runs don't log everyone out
-existing_secret="$(kubectl get secret backend-secrets -n "$ns" --ignore-not-found -o name)"
+if [[ "$mode" == experiment ]]; then
+  # Keep the validated absence/existence; a concurrent create must fail, not be adopted.
+  existing_secret="$existing"
+else
+  existing_secret="$(kubectl get secret backend-secrets -n "$ns" --ignore-not-found -o name)"
+fi
 if [[ -z "$existing_secret" ]]; then
   jwt_secret="$(openssl rand -hex 32 | tr -d '\n' | openssl base64 -A)"
   refresh_secret="$(openssl rand -hex 32 | tr -d '\n' | openssl base64 -A)"
@@ -47,7 +90,7 @@ if [[ -z "$existing_secret" ]]; then
   "apiVersion": "v1", "kind": "Secret",
   "metadata": {"name": "backend-secrets"},
   "type": "Opaque",
-  "stringData": {"MONGODB_URI": "mongodb://mongo:27017/howl2go"},
+  "stringData": {"MONGODB_URI": "mongodb://mongo:27017/$database"},
   "data": {
     "JWT_SECRET": "$jwt_secret",
     "JWT_REFRESH_SECRET": "$refresh_secret",
@@ -78,7 +121,7 @@ fi
 seed_failed="$(kubectl get job seed-fastfood -n "$ns" -o 'jsonpath={.status.conditions[?(@.type=="Failed")].status}')"
 if [[ "$seed_failed" == True ]]; then
   echo 'Seed Job failed. Inspect: kubectl logs job/seed-fastfood -n staging' >&2
-  echo "After fixing the cause, run: kubectl delete job/seed-fastfood -n staging && IMAGE_TAG=$tag deploy/staging/deploy.sh" >&2
+  echo "After fixing the cause, run: kubectl delete job/seed-fastfood -n staging && ${registry:+IMAGE_REGISTRY=$registry }IMAGE_TAG=$tag deploy/staging/deploy.sh" >&2
   exit 1
 fi
 kubectl wait --for=condition=complete job/seed-fastfood -n "$ns" --timeout=180s

@@ -2,6 +2,8 @@
 
 prometheus:
   prometheusSpec:
+    # Low-volume release checks send k6 series through the existing internal ClusterIP Service.
+    enableRemoteWriteReceiver: true
     retention: 7d
     retentionSize: 4GB
     scrapeInterval: 15s
