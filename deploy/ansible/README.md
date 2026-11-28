@@ -113,7 +113,7 @@ View or edit it with `ansible-vault view` or `ansible-vault edit` and the same o
 
 Whether the encrypted file is committed is the team's choice; the playbook reads it from the controller either way and never copies it to a host. If it isn't committed, keep it out of `git add` and copy it, with `.vault-pass`, into each checkout you provision from. If it is, anyone who can read the repository can try vault passwords offline for as long as the history exists, so use a long random one.
 
-- **Rotate a value:** make the new Groq key or Grafana password, put it in with `ansible-vault edit`, run the playbook, check that search and the Grafana login work, then revoke the old one. Update the `GROQ_API_KEY` GitHub secret at the same time (`app/docs/CI.md`): the release workflow stores its own key in staging, so a stale one would put the old key back.
+- **Rotate a value:** make the new Groq key or Grafana password, put it in with `ansible-vault edit`, run the playbook, check that search and the Grafana login work, then revoke the old one. Release runs pass no key, so staging and production keep the vault's until the next playbook run.
 - **Change the vault password:** `ansible-vault rekey --vault-password-file deploy/ansible/.vault-pass --new-vault-password-file <new-file> deploy/ansible/vault.yml`, then replace the old password file. This protects only the new file: earlier committed versions still open with the old password.
 - **Vault password leaked:** rekey, and rotate every value, since anyone with an earlier copy of the file can read them.
 - **Vault password lost:** nothing in the file can be recovered. Delete it and create a new one with a new Groq key and Grafana password; the next run replaces the stored ones.

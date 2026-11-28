@@ -94,10 +94,10 @@ jobs:
                   # pull-secret.sh needs the namespace, which a new cluster doesn't have yet
                   kubectl apply -f deploy/namespaces.yaml
                   scripts/release/pull-secret.sh staging
+            # No Groq key here: staging keeps the one the playbook stored from the Ansible Vault, its only source
             - name: Deploy to staging
               env:
                   OWNER: ${{ github.repository_owner }}
-                  GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
               run: |
                   IMAGE_REGISTRY="ghcr.io/${OWNER,,}" IMAGE_TAG="$GITHUB_SHA" deploy/staging/deploy.sh
                   echo "Staging runs ghcr.io/${OWNER,,}/howl2go-backend and howl2go-frontend at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
