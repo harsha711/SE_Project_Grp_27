@@ -24,7 +24,7 @@ Each different build gets a new tag, so re-running `k3d-up.sh` after a change ro
 
 Uses whatever cluster `kubectl` points at. It creates the `staging` and `production` namespaces, the `backend-secrets` Secret, the menu data, MongoDB, the app and the ingress, then waits until everything is ready. Re-running it changes nothing.
 
-`backend-secrets` is created on the first run with random JWT and session secrets and a `MONGODB_URI` for the in-cluster MongoDB. Set `GROQ_API_KEY` in your shell to enable search, on the first run or any later one. A key that differs from the stored one replaces only that value and restarts the backend pods; the JWT and session secrets stay, so nobody is logged out. The same key, or none, changes nothing.
+`backend-secrets` is created on the first run with random JWT and session secrets and a `MONGODB_URI` for the in-cluster MongoDB. Set `GROQ_API_KEY` in your shell to enable search, on the first run or any later one. A key that differs from the stored one replaces only that value and restarts the backend pods; the JWT and session secrets stay, so nobody is logged out. The same key, or none, changes nothing. Release runs (`release-branch.yml`) pass none, so on the cluster the key comes only from the playbook and its vault (`deploy/ansible/README.md`).
 
 Secret values are encoded into a manifest sent on standard input, so they do not appear in `kubectl` process arguments. Nothing else in an existing Secret is changed. Its `resourceVersion` is recorded on the backend's pod template (`howl2go/backend-secrets-version`), so a run that stopped after storing a key is finished by the next one, and a Secret edited by hand restarts the backend on the next deploy.
 
