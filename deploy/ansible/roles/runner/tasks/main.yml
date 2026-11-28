@@ -62,7 +62,7 @@
 - name: Say why no runner is registered
   when: not runner_registered.stat.exists and runner_admin_token == ''
   ansible.builtin.debug:
-    msg: GITHUB_ADMIN_TOKEN isn't set on the controller, so this run registers no deploy runner. Set it and rerun.
+    msg: Neither vault_github_admin_token in deploy/ansible/vault.yml nor GITHUB_ADMIN_TOKEN on the controller is set, so this run registers no deploy runner. Set one and rerun.
 
 - name: Register the runner
   when: not runner_registered.stat.exists and runner_admin_token != ''

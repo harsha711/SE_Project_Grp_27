@@ -55,7 +55,7 @@ read -rsp 'Grafana admin password: ' GRAFANA_ADMIN_PASSWORD; echo
 export GRAFANA_ADMIN_PASSWORD
 ```
 
-Provision and record the elapsed time and task recap. With a vault file, add `--vault-password-file ~/.howl2go-vault-pass`:
+Provision and record the elapsed time and task recap. With a vault file, add `--vault-password-file deploy/ansible/.vault-pass`:
 
 ```bash
 set -o pipefail
@@ -85,37 +85,38 @@ Then use `http://localhost:8080` with the `staging.howl2go.test` host header.
 
 ## Secrets in Ansible Vault
 
-The playbook reads two secrets from `deploy/ansible/vault.yml` when that file exists, encrypted with `ansible-vault`. `vault.example.yml` shows its contents:
+The playbook reads three secrets from `deploy/ansible/vault.yml` when that file exists, encrypted with `ansible-vault`. `vault.example.yml` shows its contents:
 
 | Variable | Environment variable | Required |
 | --- | --- | --- |
 | `vault_groq_api_key` | `GROQ_API_KEY` | No; without it search stays off on a new cluster |
 | `vault_grafana_admin_password` | `GRAFANA_ADMIN_PASSWORD` | Yes, at least 12 letters and digits |
+| `vault_github_admin_token` | `GITHUB_ADMIN_TOKEN` | No; without it the run registers no deploy runner (see Deploy runner) |
 
 `group_vars/all.yml` is the only place that decides between them: an environment variable that is set and not empty wins over the vault, so unset a leftover one before relying on the vault. Without the file, only the environment counts. The run stops before changing any host when the file isn't encrypted or can't be decrypted, even if the environment has both values, and when the resulting Grafana password is missing or invalid. A `--limit` run that leaves the server out doesn't read the file. Syntax checks and the tests need no vault password.
 
-Keep the vault password in your own password manager and in a file outside the repository that only you can read. `.gitignore` covers the common names, as a second line of defence:
+Keep the vault password in your own password manager and in `deploy/ansible/.vault-pass`, next to the vault file, readable only by you. `.gitignore` ignores every `*vault-pass*` name, so git never offers it for a commit:
 
 ```bash
-(umask 077; read -rsp 'Vault password: ' p; echo; printf '%s\n' "$p" > ~/.howl2go-vault-pass)
-chmod 600 ~/.howl2go-vault-pass
+(umask 077; read -rsp 'Vault password: ' p; echo; printf '%s\n' "$p" > deploy/ansible/.vault-pass)
+chmod 600 deploy/ansible/.vault-pass
 ```
 
-Create the file. The editor opens an empty file; type the two lines from `vault.example.yml` with the real values in quotes. Only the encrypted version is written to the repository folder:
+Create the file. The editor opens an empty file; type the lines from `vault.example.yml` with the real values in quotes. Only the encrypted version is written to the repository folder:
 
 ```bash
-ansible-vault create --vault-password-file ~/.howl2go-vault-pass deploy/ansible/vault.yml
+ansible-vault create --vault-password-file deploy/ansible/.vault-pass deploy/ansible/vault.yml
 head -n 1 deploy/ansible/vault.yml   # $ANSIBLE_VAULT;1.1;AES256
 ```
 
 View or edit it with `ansible-vault view` or `ansible-vault edit` and the same option. Never run `ansible-vault decrypt` on it, which leaves the values in plain text. Set `ANSIBLE_VAULT_PASSWORD_FILE` instead of passing the option each time, if you prefer.
 
-Whether the encrypted file is committed is the team's choice; the playbook reads it from the controller either way and never copies it to a host. If it isn't committed, keep it out of `git add` and copy it into each checkout you provision from. If it is, anyone who can read the repository can try vault passwords offline for as long as the history exists, so use a long random one.
+Whether the encrypted file is committed is the team's choice; the playbook reads it from the controller either way and never copies it to a host. If it isn't committed, keep it out of `git add` and copy it, with `.vault-pass`, into each checkout you provision from. If it is, anyone who can read the repository can try vault passwords offline for as long as the history exists, so use a long random one.
 
 - **Rotate a value:** make the new Groq key or Grafana password, put it in with `ansible-vault edit`, run the playbook, check that search and the Grafana login work, then revoke the old one. Release runs pass no key, so staging and production keep the vault's until the next playbook run.
-- **Change the vault password:** `ansible-vault rekey --vault-password-file ~/.howl2go-vault-pass --new-vault-password-file <new-file> deploy/ansible/vault.yml`, then replace the old password file. This protects only the new file: earlier committed versions still open with the old password.
-- **Vault password leaked:** rekey, and rotate both values, since anyone with an earlier copy of the file can read them.
-- **Vault password lost:** nothing in the file can be recovered. Delete it and create a new one with a new Groq key and Grafana password; the next run replaces the stored ones.
+- **Change the vault password:** `ansible-vault rekey --vault-password-file deploy/ansible/.vault-pass --new-vault-password-file <new-file> deploy/ansible/vault.yml`, then replace the old password file. This protects only the new file: earlier committed versions still open with the old password.
+- **Vault password leaked:** rekey, and rotate every value, since anyone with an earlier copy of the file can read them.
+- **Vault password lost:** nothing in the file can be recovered. Delete it and create a new one with a new Groq key, Grafana password and runner token; the next run replaces the stored ones.
 - **Key absent:** an empty or missing `vault_groq_api_key` keeps whatever key the cluster has. Removing a key from the vault doesn't remove it from the cluster; revoke it at Groq.
 
 Tested on a fresh three-VM VCL reservation (2026-11-27), with neither secret in the environment: a wrong vault password stopped the run before any host changed; a run with the vault provisioned all three VMs (15 min), with the vault's Groq key in the staging and production Secrets and its Grafana password accepted at login; a rerun took 4 min and changed nothing from this playbook's secrets. Replacing the key in an existing Secret is covered only by the tests against a fake cluster.
@@ -206,13 +207,7 @@ Then open http://localhost:3001 and log in as `admin`.
 The server also gets a GitHub Actions runner labelled only `deploy`, which the release workflows deploy from, since the CI runner can't reach the cluster's API:
 
 - Runner `2.338.2` is downloaded from `actions/runner`'s releases, checked against its SHA-256 (`roles/runner/defaults/main.yml`) and run by the `howl2go-runner` service as the `howl2go-runner` user, with a copy of the cluster's kubeconfig in that user's home.
-- To register it, set `GITHUB_ADMIN_TOKEN` on the controller to a token that can administer this repository's runners (for a fine-grained token, "Administration: read and write" on this repository), the same way as `GROQ_API_KEY` above. It's the operator's own token, so it stays out of the vault file:
-
-  ```bash
-  read -rsp 'GitHub admin token: ' GITHUB_ADMIN_TOKEN; echo
-  export GITHUB_ADMIN_TOKEN
-  ```
-
+- To register it, put a token that can administer this repository's runners in the vault as `vault_github_admin_token` (or set `GITHUB_ADMIN_TOKEN`, which wins, as above). Make it a fine-grained token limited to this repository with only "Administration: read and write" and a short expiry, since anyone who opens the vault gets it. When it expires, make a new one and replace it with `ansible-vault edit`.
   The playbook uses it on the controller only, to ask GitHub for a one-hour registration token, which reaches `config.sh` on stdin. Neither is logged or put in a command line. The run then waits for the runner to show online in the repository. Without the token, the run skips registration and says so; a runner that is already registered keeps running.
 - Every reservation registers under the name `howl2go-deploy`. Before registering, the run deletes any runner with that name from the repository, which disconnects a previous reservation's runner that's still running, so jobs go only to the new server. `config.sh --replace` isn't used, because it keeps the old runner's session and the old server keeps taking the jobs. Two reservations provisioned at once would take it from each other.
 - Any branch's workflow can ask for the `deploy` label, so before each job a check (`roles/runner/files/check-job.sh`) fails every job that isn't `production.yml` from `main` or `release-branch.yml` from a `release/` branch. Anyone who can push a `release/` branch can still change what `release-branch.yml` runs there.
