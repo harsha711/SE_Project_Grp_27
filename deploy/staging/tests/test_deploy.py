@@ -37,8 +37,21 @@ elif args[:3] == ['get', 'secret', 'backend-secrets']:
     if os.environ['SECRET_ERROR'] == 'true':
         sys.exit(42)
     if os.environ['EXISTING_SECRET'] == 'true':
+        stored = json.loads(pathlib.Path(os.environ['STORED']).read_text())
         if args[-1] == 'name': print('secret/backend-secrets')
+        elif 'GROQ_API_KEY' in args[-1]: print(stored['key'], end='')
+        elif 'resourceVersion' in args[-1]: print(stored['version'], end='')
         else: print(base64.b64encode(os.environ.get('EXPERIMENT_URI', 'mongodb://mongo:27017/howl2go-staging').encode()).decode())
+elif args[:3] == ['patch', 'secret', 'backend-secrets']:
+    if os.environ.get('FAIL_PATCH') == 'true': sys.exit(45)
+    path = pathlib.Path(os.environ['STORED'])
+    stored = json.loads(path.read_text())
+    patch = json.load(sys.stdin)
+    stored.update(key=patch['data']['GROQ_API_KEY'], version=stored['version'] + 1, patches=stored['patches'] + [patch])
+    path.write_text(json.dumps(stored))
+    print('secret/backend-secrets patched')
+elif args[:2] == ['create', 'configmap'] and os.environ.get('FAIL_CONFIGMAP') == 'true':
+    sys.exit(44)
 elif args[:3] == ['get', 'job', 'seed-fastfood']:
     if '-o' in args and args[-1] == 'name':
         if os.environ['EXISTING_JOB'] == 'true':
@@ -65,7 +78,20 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
                         APPLIED=str(self.root / "applied"), CREATED=str(self.root / "created"),
                         EXISTING_SECRET="false", EXISTING_JOB="false", IMAGE_TAG="0f3c9a1",
                         FAILED_JOB="false", SECRET_ERROR="false", GROQ_API_KEY="",
-                        STAGING_DEPLOYMENT_MODE="standard", EXPERIMENT_OWNER="", PRODUCTION_PODS="")
+                        STAGING_DEPLOYMENT_MODE="standard", EXPERIMENT_OWNER="", PRODUCTION_PODS="",
+                        STORED=str(self.root / "stored"))
+        self.store("")
+
+    def store(self, key, version=7):
+        (self.root / "stored").write_text(json.dumps(
+            {"key": base64.b64encode(key.encode()).decode(), "version": version, "patches": []}))
+
+    def stored(self):
+        return json.loads((self.root / "stored").read_text())
+
+    def applied_secret_version(self):
+        """The version in the last applied backend, which restarts its pods when it changes."""
+        return re.findall(r'howl2go/backend-secrets-version: (\S+)', (self.root / 'applied').read_text())[-1]
 
     def run_deploy(self, script=SCRIPT):
         return subprocess.run(["bash", str(script)], env=self.env,
@@ -101,6 +127,74 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
         self.assertFalse(any(cmd[0] == 'create' and 'seed/seed-job.yaml' in cmd for cmd in self.commands()))
         self.assertTrue(any(cmd[0] == 'wait' for cmd in self.commands()))
 
+    def test_an_empty_or_different_stored_key_is_replaced_once_and_restarts_the_backend(self):
+        for old in ('', 'old-dummy-key'):
+            for key in ('new-dummy-key', 'dummy-"quoted"\\back $HOME `id` %s & {{ x }} \'end'):
+                with self.subTest(old=old, key=key):
+                    self.calls.unlink(missing_ok=True)
+                    self.store(old)
+                    self.env.update(EXISTING_SECRET='true', EXISTING_JOB='true', GROQ_API_KEY=key)
+                    result = self.run_deploy()
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    # Nothing but the key is in the patch, so the JWT and session secrets keep their values
+                    encoded = base64.b64encode(key.encode()).decode()
+                    self.assertEqual(self.stored()['patches'], [{'data': {'GROQ_API_KEY': encoded}}])
+                    self.assertEqual(self.applied_secret_version(), '"8"')
+                    for value in (key, encoded):
+                        self.assertNotIn(value, self.calls.read_text() + result.stdout + result.stderr)
+                        self.assertFalse(any(value in arg for cmd in self.commands() for arg in cmd))
+                    # What site.yml reports as a change
+                    self.assertRegex(result.stdout, r'(?m) patched$')
+
+                    result = self.run_deploy()
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(len(self.stored()['patches']), 1)
+                    self.assertEqual(self.applied_secret_version(), '"8"')
+                    self.assertNotIn('patched', result.stdout)
+
+    def test_no_key_leaves_the_stored_key(self):
+        self.store('old-dummy-key')
+        for key in ('', None):
+            with self.subTest(key=key):
+                self.env.update(EXISTING_SECRET='true', EXISTING_JOB='true')
+                self.env.pop('GROQ_API_KEY', None)
+                if key is not None:
+                    self.env['GROQ_API_KEY'] = key
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.stored()['patches'], [])
+                self.assertEqual(self.applied_secret_version(), '"7"')
+
+    def test_a_run_that_stops_after_the_patch_is_finished_by_the_next_one(self):
+        self.env.update(EXISTING_SECRET='true', EXISTING_JOB='true', GROQ_API_KEY='new-dummy-key',
+                        FAIL_CONFIGMAP='true')
+        self.assertEqual(self.run_deploy().returncode, 44)
+        self.assertEqual(self.stored()['version'], 8)
+        self.assertFalse((self.root / 'applied').exists() and 'kind: Deployment' in (self.root / 'applied').read_text())
+
+        self.env['FAIL_CONFIGMAP'] = 'false'
+        for key in ('', 'new-dummy-key'):
+            with self.subTest(key=key):
+                self.env['GROQ_API_KEY'] = key
+                result = self.run_deploy()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(self.stored()['patches']), 1)
+                self.assertEqual(self.applied_secret_version(), '"8"')
+
+    def test_a_failed_patch_stops_before_the_deploy(self):
+        self.env.update(EXISTING_SECRET='true', EXISTING_JOB='true', GROQ_API_KEY='new-dummy-key', FAIL_PATCH='true')
+        self.assertEqual(self.run_deploy().returncode, 45)
+        self.assertFalse((self.root / 'applied').exists())
+
+    def test_the_version_is_on_the_backend_pod_template_only(self):
+        self.env.update(EXISTING_SECRET='true', EXISTING_JOB='true')
+        self.assertEqual(self.run_deploy().returncode, 0)
+        documents = (self.root / 'applied').read_text().split('\n---\n')
+        marked = [d for d in documents if 'backend-secrets-version' in d]
+        self.assertEqual(len(marked), 1)
+        self.assertIn('component: backend', marked[0])
+        self.assertRegex(marked[0], r'(?s)  template:\n    metadata:.*\n      annotations:\n[^\n]*\n        howl2go/backend-secrets-version: "7"\n    spec:')
+
     def test_generated_objects_are_labeled_on_every_run(self):
         for existing in ('false', 'true'):
             with self.subTest(existing_secret=existing):
@@ -128,7 +222,7 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
 
     def images_and_versions(self, name):
         text = (self.root / name).read_text()
-        return re.findall(r'image: (howl2go-\S+)', text), re.findall(r'version: (\S+)', text)
+        return re.findall(r'image: (howl2go-\S+)', text), re.findall(r'(?<=\s)version: (\S+)', text)
 
     def test_image_tag_reaches_the_app_and_seed(self):
         for tag, version in (('1234567', '"1234567"'), ('0f3c9a1', '"0f3c9a1"')):
@@ -326,6 +420,17 @@ elif args[:1] == ['apply'] and args[-2:] == ['-f', '-']:
         self.assertFalse(self.manifest.exists())
         self.assertFalse((self.root / 'created').exists())
         self.assertFalse(any(c[0] == 'delete' for c in self.commands()))
+
+    def test_a_repeated_experiment_deploy_never_changes_the_stored_key(self):
+        self.experiment_mode()
+        self.env.update(EXPERIMENT_OWNER=self.env['EXPECTED_CLUSTER_UID'], EXISTING_SECRET='true', EXISTING_JOB='true',
+                        GROQ_API_KEY='new-dummy-key')
+        for old in ('', 'old-dummy-key'):
+            with self.subTest(old=old):
+                self.store(old)
+                self.assertEqual(self.run_deploy().returncode, 0)
+                self.assertEqual(self.stored()['patches'], [])
+                self.assertEqual(self.applied_secret_version(), '"7"')
 
     def test_experiment_mode_refuses_changed_database_without_printing_uri(self):
         self.experiment_mode()

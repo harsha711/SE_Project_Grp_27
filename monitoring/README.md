@@ -44,7 +44,7 @@ Needs `kubectl` and `helm`, with `kubectl` pointing at the cluster, and the Graf
 
 The same command does both, so it's safe to re-run. Helm's revision number goes up on every run, even when nothing changed.
 
-The Grafana admin password is stored in the `grafana-admin` Secret, never in the repo. The script requires it in `GRAFANA_ADMIN_PASSWORD` and refuses to run without it, before changing anything, so every cluster has the same known login.
+The Grafana admin password is stored in the `grafana-admin` Secret, never in the repo. The Ansible playbook takes it from its vault file or from `GRAFANA_ADMIN_PASSWORD` ([Secrets in Ansible Vault](../deploy/ansible/README.md#secrets-in-ansible-vault)). The script requires it in `GRAFANA_ADMIN_PASSWORD` and refuses to run without it, before changing anything, so every cluster has the same known login.
 
 Any password of 12 or more letters and digits works, for example one from a password manager or `openssl rand -hex 16`. Other characters are refused, because Grafana reads `${...}` in a password as a variable. Keep it outside the repo, in a password manager or in a file only you can read (`chmod 600`), and pass it in the environment as above, never as an argument to another command. `monitoring/tests/install.test.sh` tests this against a fake `kubectl` and `helm`, so it needs no cluster.
 
