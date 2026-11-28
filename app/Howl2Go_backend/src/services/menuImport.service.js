@@ -31,7 +31,12 @@ const parseNumber = (value, column) => {
     if (!/^\d+(\.\d+)?$/.test(text)) {
         throw new Error(`${column} is "${text}", not a number`);
     }
-    return Number(text);
+    // Enough digits pass the pattern but overflow to Infinity, which the model's validation also accepts
+    const number = Number(text);
+    if (!Number.isFinite(number)) {
+        throw new Error(`${column} has ${text.length} characters, too large to store`);
+    }
+    return number;
 };
 
 const toItem = (row) => ({

@@ -77,6 +77,16 @@ describe("parseMenuCsv", () => {
         const items = await parseMenuCsv(CSV);
         expect(items.find(({ company, item }) => company === "KFC" && item === "Coleslaw").cholesterol).toBeNull();
     });
+
+    test("rejects a number too large to store instead of reading it as Infinity", async () => {
+        const huge = "9".repeat(400);
+        const overflow = variant("overflow.csv", (text) => text.replace("McDonald’s,Cheeseburger,300,", `McDonald’s,Cheeseburger,${huge},`));
+        await expect(parseMenuCsv(overflow)).rejects.toThrow(/data row \d+: Calories has 400 characters, too large to store/);
+        // The largest value that still fits is kept, and so are ordinary decimals
+        const big = variant("big.csv", (text) => text.replace("McDonald’s,Cheeseburger,300,", `McDonald’s,Cheeseburger,${"9".repeat(308)}.5,`));
+        const items = await parseMenuCsv(big);
+        expect(Number.isFinite(items.find(({ company, item }) => company === "McDonald’s" && item === "Cheeseburger").calories)).toBe(true);
+    });
 });
 
 describe("syncMenu", () => {
