@@ -39,3 +39,6 @@ artifacts/k6/
 smoke-summary.json
 
 
+
+# Filled-in Ansible inventory: reservation IPs change and stay out of commits.
+deploy/ansible/inventory.ini
