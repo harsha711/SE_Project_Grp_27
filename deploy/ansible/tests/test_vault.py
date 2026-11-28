@@ -13,7 +13,8 @@ ANSIBLE = Path(__file__).resolve().parents[1]
 SITE = yaml.safe_load((ANSIBLE / "site.yml").read_text())
 NAMES = ("Load the Ansible Vault file", "Check GRAFANA_ADMIN_PASSWORD on the controller",
          "Check GROQ_API_KEY on the controller")
-VAULT = "vault_groq_api_key: 'vault-dummy-groq'\nvault_grafana_admin_password: 'VaultDummy12345'\n"
+VAULT = ("vault_groq_api_key: 'vault-dummy-groq'\nvault_grafana_admin_password: 'VaultDummy12345'\n"
+         "vault_github_admin_token: 'vault-dummy-github'\n")
 
 
 @unittest.skipUnless(shutil.which("ansible-vault"), "Ansible is needed to run the secret checks")
@@ -28,6 +29,10 @@ class VaultTests(unittest.TestCase):
         (self.root / "inventory").write_text(
             "[agents]\nagent1 ansible_connection=local\n[server]\nserver1 ansible_connection=local\n")
         values = {"dest": str(self.seen), "content": "{{ groq_api_key }}|{{ grafana_admin_password }}"}
+        self.token = self.root / "token"
+        # What the runner role would get, from its own default
+        runner = yaml.safe_load((ANSIBLE / "roles/runner/defaults/main.yml").read_text())["runner_admin_token"]
+        token = {"dest": str(self.token), "content": runner + "|"}
         (self.root / "site.yml").write_text(yaml.safe_dump([
             {"hosts": "all", "gather_facts": False, "any_errors_fatal": True,
              "vars": {"k3s_server_host": "server1"},
@@ -36,11 +41,12 @@ class VaultTests(unittest.TestCase):
                                                  "state": "touch"}}]},
             # Like the production play, a later one: the values have to last.
             {"hosts": "server", "gather_facts": False,
-             "tasks": [{"ansible.builtin.copy": values, "no_log": True}]}]))
+             "tasks": [{"ansible.builtin.copy": values, "no_log": True},
+                       {"ansible.builtin.copy": token, "no_log": True}]}]))
         self.password = self.root / "password"
         self.password.write_text("dummy-vault-password\n")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("ANSIBLE_")}
-        self.env.update(ANSIBLE_NOCOLOR="1", GROQ_API_KEY="", GRAFANA_ADMIN_PASSWORD="")
+        self.env.update(ANSIBLE_NOCOLOR="1", GROQ_API_KEY="", GRAFANA_ADMIN_PASSWORD="", GITHUB_ADMIN_TOKEN="")
 
     def vault(self, content=VAULT, encrypt=True):
         path = self.root / "vault.yml"
@@ -57,7 +63,7 @@ class VaultTests(unittest.TestCase):
         result = subprocess.run(cmd, env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode == 0, ok, output)
-        for value in ("vault-dummy-groq", "VaultDummy12345", "dummy-vault-password"):
+        for value in ("vault-dummy-groq", "VaultDummy12345", "vault-dummy-github", "dummy-vault-password"):
             self.assertNotIn(value, output)
         if not ok:
             self.assertEqual(list(self.root.glob("*-changed")), [], output)
@@ -70,7 +76,7 @@ class VaultTests(unittest.TestCase):
         self.assertLess(names.index(NAMES[-1]), names.index("Allocate a temporary controller archive"))
 
     def test_the_secrets_are_read_in_one_place(self):
-        lookup = re.compile(r"lookup\([^)]*(GROQ_API_KEY|GRAFANA_ADMIN_PASSWORD)")
+        lookup = re.compile(r"lookup\([^)]*(GROQ_API_KEY|GRAFANA_ADMIN_PASSWORD|GITHUB_ADMIN_TOKEN)")
         files = [p for p in ANSIBLE.rglob("*.yml") if lookup.search(p.read_text())]
         self.assertEqual(files, [ANSIBLE / "group_vars/all.yml"])
 
@@ -87,6 +93,19 @@ class VaultTests(unittest.TestCase):
         self.env.update(GROQ_API_KEY="", GRAFANA_ADMIN_PASSWORD="EnvDummy123456")
         self.run_play()
         self.assertEqual(self.seen.read_text(), "vault-dummy-groq|EnvDummy123456")
+
+    def test_the_runner_token_comes_from_the_vault_unless_the_environment_sets_one(self):
+        self.vault()
+        self.run_play()
+        self.assertEqual(self.token.read_text(), "vault-dummy-github|")
+        self.env["GITHUB_ADMIN_TOKEN"] = "env-dummy-github"
+        self.run_play()
+        self.assertEqual(self.token.read_text(), "env-dummy-github|")
+        # Without either, the role sees an empty token and skips registration.
+        self.env["GITHUB_ADMIN_TOKEN"] = ""
+        self.vault(VAULT.replace("'vault-dummy-github'", "''"))
+        self.run_play()
+        self.assertEqual(self.token.read_text(), "|")
 
     def test_without_a_vault_file_the_environment_is_enough(self):
         for key in ("env-dummy-groq", ""):

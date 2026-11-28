@@ -4,3 +4,5 @@
 vault_groq_api_key: ''
 # At least 12 letters and digits (monitoring/README.md). The playbook refuses this placeholder.
 vault_grafana_admin_password: 'replace-me'
+# Optional. A fine-grained token with only "Administration: read and write" on this repository; empty skips the deploy runner.
+vault_github_admin_token: ''
