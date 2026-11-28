@@ -24,11 +24,11 @@ One Ansible command provisions the platform, and a repeat run changes nothing th
 
 ## Area(s) of Depth
 
-| Area of depth | Owner |
-|:------------------------------------------------|:-------------------------|
+| Area of depth                                                   | Owner                  |
+| :-------------------------------------------------------------- | :--------------------- |
 | 1. Reproducible Kubernetes Platform and Container Orchestration | Harsha Vardhan Puvvadi |
-| 2. Observability and SLO-Gated Releases | Sailesh Sridhar |
-| 3. Resilience and Performance Validation | Adit Shah |
+| 2. Observability and SLO-Gated Releases                         | Sailesh Sridhar        |
+| 3. Resilience and Performance Validation                        | Adit Shah              |
 
 ### Depth 1: Reproducible Kubernetes Platform and Container Orchestration
 
@@ -38,13 +38,13 @@ One Ansible command provisions the platform, and a repeat run changes nothing th
 
 **What I accomplished.**
 
-Everything in this area started from one constraint: VCL reservations expire, so the platform has to be rebuilt often, and rebuilding it by hand takes too long and never comes out the same twice. So I wrote one Ansible playbook that turns blank Ubuntu machines into a K3s cluster (a server and any number of agents) and a separate database machine. It checks its inputs before it changes any host, sets each machine's firewall from the inventory, and pins the K3s, Helm and runner versions, so two runs weeks apart build the same platform. For development, a local k3d cluster uses the same staging manifests.
+Everything in this area started from one constraint: VCL reservations expire, so the platform has to be rebuilt often, and rebuilding it by hand takes too long and never comes out the same twice. So I wrote one Ansible playbook that turns blank Ubuntu machines into a K3s cluster (a server and any number of agents) and a separate database machine. It checks its inputs before it changes any host, sets each machine's firewall from the inventory, and pins the K3s, Helm and runner versions, so two runs that are weeks apart build the same platform. For development, a local k3d cluster uses the same staging manifests.
 
 On that cluster the playbook deploys staging and production and installs the monitoring stack that Depth 2 builds on. Staging and production each have their own namespace, configuration, Secrets and database. Every application Deployment has startup, readiness and liveness probes, resource limits and two replicas, so Kubernetes replaces a broken pod while the other replica keeps serving.
 
 Next I tested whether that was enough. When I stopped an agent machine, production was down for almost six minutes. Both replicas and Traefik could sit on the same machine, and Kubernetes waited 300 s before replacing pods on a lost machine. I spread the replicas and Traefik across machines and cut that wait to 30 s. In the same test afterwards, the last failed request came 50 s after the stop. For the same reason, production's MongoDB runs on its own machine outside the cluster, so losing a cluster machine never loses the data.
 
-With the data on its own machine, I protected it next. The application's database user can only read and write its own database. MongoDB is backed up every night to two machines, and a restore checks the dump before it replaces anything. I tested this by dropping the database and restoring it.
+With the data on its own machine, I protected it next. The application's database user can only read and write its own database. MongoDB is backed up every night to two machines, and a restore checks the dump before it replaces anything. I tested this by dropping the database and restoring it. On VCL these backups do not outlive a reservation, because both machines expire with it, and a rebuild reloads the menu from the repository's CSV while users and carts start empty. I built them anyway because nightly backups kept off the database machine are standard practice for a production database, and on machines that last, the same playbook keeps them.
 
 The playbook is meant to be run again at any time, including against a live production, so a rerun has to be safe. A production lock makes releases and playbook runs take turns. A rerun puts replicas, pod spread, Traefik and firewall rules back to the repository's settings, but never changes the version a copy is running, so it cannot undo a release.
 
@@ -54,30 +54,30 @@ To close the loop, on November 27 I rebuilt everything on four new VCL machines 
 
 **Proposed and delivered.**
 
-| Proposed | Status | Where |
-|:----------------------------|:------------------------------------|:-------------------|
-| Ansible roles and one-command K3s provisioning on VCL | Done, extended to several nodes and a database host | [deploy/ansible](deploy/ansible) |
-| Local k3d cluster | Done | [k3d-up.sh](deploy/local/k3d-up.sh) |
-| Staging and production namespaces | Done | [namespaces.yaml](deploy/namespaces.yaml) |
-| Deployments, Services, ingress and service discovery | Done | [staging](deploy/staging), [production](deploy/production) |
-| ConfigMaps, Secrets, probes, resource limits and labels | Done. Production secrets are generated on the machines instead of copied from GitHub | [staging](deploy/staging), [production](deploy/production) |
-| Replicas and automatic pod recovery | Done, also across machines | [staging checks](deploy/staging/README.md) |
-| Reproducibility and idempotency checks | Done | [VCL results](deploy/ansible/README.md) |
-| Added: backups, limited database user, production lock, deploy runner | Done | [VCL results](deploy/ansible/README.md) |
+| Proposed                                                              | Status                                                                               | Where                                                      |
+| :-------------------------------------------------------------------- | :----------------------------------------------------------------------------------- | :--------------------------------------------------------- |
+| Ansible roles and one-command K3s provisioning on VCL                 | Done, extended to several nodes and a database host                                  | [deploy/ansible](deploy/ansible)                           |
+| Local k3d cluster                                                     | Done                                                                                 | [k3d-up.sh](deploy/local/k3d-up.sh)                        |
+| Staging and production namespaces                                     | Done                                                                                 | [namespaces.yaml](deploy/namespaces.yaml)                  |
+| Deployments, Services, ingress and service discovery                  | Done                                                                                 | [staging](deploy/staging), [production](deploy/production) |
+| ConfigMaps, Secrets, probes, resource limits and labels               | Done. Production secrets are generated on the machines instead of copied from GitHub | [staging](deploy/staging), [production](deploy/production) |
+| Replicas and automatic pod recovery                                   | Done, also across machines                                                           | [staging checks](deploy/staging/README.md)                 |
+| Reproducibility and idempotency checks                                | Done                                                                                 | [VCL results](deploy/ansible/README.md)                    |
+| Added: backups, limited database user, production lock, deploy runner | Done                                                                                 | [VCL results](deploy/ansible/README.md)                    |
 
 **Results.** All of these ran on VCL:
 
-| What was tested | Result | Evidence |
-|:----------------------------|:------------------------------------|:-------------------|
-| Four blank machines (server, two agents, database) to a running platform with monitoring | One run, 20 min 20 s | [Nov 18](deploy/ansible/README.md#vcl-results-2026-11-18-a-blank-cluster-the-password-hand-off-and-runs-without-a-db-host) |
-| Same command repeated | `changed=0` on all four machines, 6 min 33 s | [Nov 18](deploy/ansible/README.md#vcl-results-2026-11-18-a-blank-cluster-the-password-hand-off-and-runs-without-a-db-host) |
-| Pod deletion in staging | Back to 2/2 in 6 s; 0 failed in 249 test rounds | [Nov 12](deploy/staging/README.md#vcl-results-2026-11-12) |
-| Failed readiness probe | New pod never became ready and the old pods kept serving; 0 failed in 506 test rounds | [Nov 12](deploy/staging/README.md#vcl-results-2026-11-12) |
-| Agent machine stopped | Production frontend's last failure came 50 s after the stop, with 6 of 410 requests failed; before the fix it was down for 353 s | [Nov 12](deploy/ansible/README.md#vcl-results-2026-11-12-replicas-spread-across-nodes) |
-| Database dropped, then restored from the copy on the server | Menu (1,146 items), user and cart all back | [Nov 15](deploy/ansible/README.md#vcl-results-2026-11-15-backups-and-a-restore) |
-| Rebuild on four new VCL machines from `main` | One run, 15 min 19 s, 0 failed. Repeat: 4 min 15 s, one change (the deploy runner directory's permissions) | [Nov 27](docs/evidence/final-release/README.md) |
-| Live production backend pod deleted | Replaced and ready in about 7 s; 40 of 40 health checks succeeded | [Nov 27](docs/evidence/final-release/README.md) |
-| v0.6.1 production release through the deploy runner | Both components released and the release published, 26 min after the merge, with no manual step | [run](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46049185241) |
+| What was tested                                                                          | Result                                                                                                                           | Evidence                                                                                                                   |
+| :--------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------- |
+| Four blank machines (server, two agents, database) to a running platform with monitoring | One run, 20 min 20 s                                                                                                             | [Nov 18](deploy/ansible/README.md#vcl-results-2026-11-18-a-blank-cluster-the-password-hand-off-and-runs-without-a-db-host) |
+| Same command repeated                                                                    | `changed=0` on all four machines, 6 min 33 s                                                                                     | [Nov 18](deploy/ansible/README.md#vcl-results-2026-11-18-a-blank-cluster-the-password-hand-off-and-runs-without-a-db-host) |
+| Pod deletion in staging                                                                  | Back to 2/2 in 6 s; 0 failed in 249 test rounds                                                                                  | [Nov 12](deploy/staging/README.md#vcl-results-2026-11-12)                                                                  |
+| Failed readiness probe                                                                   | New pod never became ready and the old pods kept serving; 0 failed in 506 test rounds                                            | [Nov 12](deploy/staging/README.md#vcl-results-2026-11-12)                                                                  |
+| Agent machine stopped                                                                    | Production frontend's last failure came 50 s after the stop, with 6 of 410 requests failed; before the fix it was down for 353 s | [Nov 12](deploy/ansible/README.md#vcl-results-2026-11-12-replicas-spread-across-nodes)                                     |
+| Database dropped, then restored from the copy on the server                              | Menu (1,146 items), user and cart all back                                                                                       | [Nov 15](deploy/ansible/README.md#vcl-results-2026-11-15-backups-and-a-restore)                                            |
+| Rebuild on four new VCL machines from `main`                                             | One run, 15 min 19 s, 0 failed. Repeat: 4 min 15 s, one change (the deploy runner directory's permissions)                       | [Nov 27](docs/evidence/final-release/README.md)                                                                            |
+| Live production backend pod deleted                                                      | Replaced and ready in about 7 s; 40 of 40 health checks succeeded                                                                | [Nov 27](docs/evidence/final-release/README.md)                                                                            |
+| v0.6.1 production release through the deploy runner                                      | Both components released and the release published, 26 min after the merge, with no manual step                                  | [run](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46049185241)                                 |
 
 **What changed or was not done.**
 
@@ -98,45 +98,45 @@ To close the loop, on November 27 I rebuilt everything on four new VCL machines 
 
 **What I accomplished.**
 
-*Observability.* The backend reports how long its requests take, by route template and status code (health checks and the metrics endpoint are left out). Prometheus collects this together with Traefik and cluster metrics, and labels the backend's series with component, slot and version. Recording rules turn them into availability and p95 latency per component. Nine alert rules cover the SLOs, the backend, MongoDB and crashing pods, and the two Grafana dashboards I built show the service and each blue/green release. The stack, rules and dashboards are files in the repository, and CI runs unit tests on the rules.
+_Observability._ The backend reports how long its requests take, by route template and status code (health checks and the metrics endpoint are left out). Prometheus collects this together with Traefik and cluster metrics, and labels the backend's series with component, slot and version. Recording rules turn them into availability and p95 latency per component. Nine alert rules cover the SLOs, the backend, MongoDB and crashing pods, and the two Grafana dashboards I built show the service and each blue/green release. The stack, rules and dashboards are files in the repository, and CI runs unit tests on the rules.
 
-*Release gate.* A candidate must serve at least 100 requests in a 5-minute window with at most 1% errors, and a p95 under 300 ms for core backend routes, 1 s for password routes and 500 ms for the frontend. I gave password routes their own limit after measuring them on VCL: bcrypt makes them slow on purpose, and they hid the speed of everything else. The gate also checks the test traffic's own failures, pod availability and restarts, because Prometheus alone can miss a timeout or a missing pod. Data it can't read never counts as a pass.
+_Release gate._ A candidate must serve at least 100 requests in a 5-minute window with at most 1% errors, and a p95 under 300 ms for core backend routes, 1 s for password routes and 500 ms for the frontend. I gave password routes their own limit after measuring them on VCL: bcrypt makes them slow on purpose, and they hid the speed of everything else. The gate also checks the test traffic's own failures, pod availability and restarts, because Prometheus alone can miss a timeout or a missing pod. Data it can't read never counts as a pass.
 
-*Blue/green releases.* Each component has a blue and a green copy. Merging a release branch into `main` deploys each changed component to the idle copy, sends it test traffic and runs the gate. Only then are users switched, and the same checks run again with users on it. A failure moves users back to the old copy, which keeps running. The release holds the production lock built in Depth 1, so only one change happens at a time.
+_Blue/green releases._ Each component has a blue and a green copy. Merging a release branch into `main` deploys each changed component to the idle copy, sends it test traffic and runs the gate. Only then are users switched, and the same checks run again with users on it. A failure moves users back to the old copy, which keeps running. The release holds the production lock built in Depth 1, so only one change happens at a time.
 
-*Release branches and images.* A push to a release branch runs lint and tests first, then builds one image per component, scans it with Trivy and stores it under its commit. A critical vulnerability that has a fix stops it. The images are then deployed to staging, where the Depth 3 checks run. Production normally reuses those exact images. After each release, a cleanup job removes the carts and logins the test traffic left behind.
+_Release branches and images._ A push to a release branch runs lint and tests first, then builds one image per component, scans it with Trivy and stores it under its commit. A critical vulnerability that has a fix stops it. The images are then deployed to staging, where the Depth 3 checks run. Production normally reuses those exact images. After each release, a cleanup job removes the carts and logins the test traffic left behind.
 
 **Proposed and delivered.**
 
-| Proposed | Status | Where |
-|:----------------------------|:------------------------------------|:-------------------|
-| Prometheus, Grafana and Alertmanager from Helm values | Done | [values.yaml](monitoring/helm/values.yaml) |
-| Backend, Traefik and cluster metrics | Done | [metrics.js](app/Howl2Go_backend/src/config/metrics.js), [podmonitors](monitoring/podmonitors) |
-| Component, slot and version labels | Done for the backend. Traefik has no slot or version, so the frontend is measured per Service | [backend.yaml](monitoring/podmonitors/backend.yaml) |
-| Availability and p95 SLIs as recording rules | Done | [sli.rules.yaml](monitoring/rules/sli.rules.yaml), [SLO.md](monitoring/SLO.md) |
-| Blue/green copies with stable and preview Services | Done | [deploy/production](deploy/production) |
-| Production workflow on merge to main, with the SLO gate, promotion and rollback | Done | [production.yml](.github/workflows/production.yml), [scripts/release](scripts/release) |
-| Alert rules and dashboards as code | Done | [alerts.rules.yaml](monitoring/rules/alerts.rules.yaml), [dashboards](monitoring/dashboards) |
-| SLO windows of hours | Changed to 5 minutes | [SLO.md](monitoring/SLO.md) |
-| Evaluation with injected faults | Done | [evidence](docs/evidence/depth2/README.md) |
-| Extension: compare with the live version | Partly: minimum request count only | [slo-thresholds.conf](monitoring/slo-thresholds.conf) |
-| Extension: burn-rate alerts with promtool tests | Partly: promtool tests in CI, on fixed-threshold alerts | [rules.test.yaml](monitoring/tests/rules.test.yaml) |
-| Extension: Groq and MongoDB metrics | Not done (one alert covers MongoDB being down) | |
-| Extension: weighted canary | Not done; blue/green is used | |
+| Proposed                                                                        | Status                                                                                        | Where                                                                                          |
+| :------------------------------------------------------------------------------ | :-------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------- |
+| Prometheus, Grafana and Alertmanager from Helm values                           | Done                                                                                          | [values.yaml](monitoring/helm/values.yaml)                                                     |
+| Backend, Traefik and cluster metrics                                            | Done                                                                                          | [metrics.js](app/Howl2Go_backend/src/config/metrics.js), [podmonitors](monitoring/podmonitors) |
+| Component, slot and version labels                                              | Done for the backend. Traefik has no slot or version, so the frontend is measured per Service | [backend.yaml](monitoring/podmonitors/backend.yaml)                                            |
+| Availability and p95 SLIs as recording rules                                    | Done                                                                                          | [sli.rules.yaml](monitoring/rules/sli.rules.yaml), [SLO.md](monitoring/SLO.md)                 |
+| Blue/green copies with stable and preview Services                              | Done                                                                                          | [deploy/production](deploy/production)                                                         |
+| Production workflow on merge to main, with the SLO gate, promotion and rollback | Done                                                                                          | [production.yml](.github/workflows/production.yml), [scripts/release](scripts/release)         |
+| Alert rules and dashboards as code                                              | Done                                                                                          | [alerts.rules.yaml](monitoring/rules/alerts.rules.yaml), [dashboards](monitoring/dashboards)   |
+| SLO windows of hours                                                            | Changed to 5 minutes                                                                          | [SLO.md](monitoring/SLO.md)                                                                    |
+| Evaluation with injected faults                                                 | Done                                                                                          | [evidence](docs/evidence/depth2/README.md)                                                     |
+| Extension: compare with the live version                                        | Partly: minimum request count only                                                            | [slo-thresholds.conf](monitoring/slo-thresholds.conf)                                          |
+| Extension: burn-rate alerts with promtool tests                                 | Partly: promtool tests in CI, on fixed-threshold alerts                                       | [rules.test.yaml](monitoring/tests/rules.test.yaml)                                            |
+| Extension: Groq and MongoDB metrics                                             | Not done (one alert covers MongoDB being down)                                                |                                                                                                |
+| Extension: weighted canary                                                      | Not done; blue/green is used                                                                  |                                                                                                |
 
 **Results.** I ran ten evaluation runs on VCL, some broken on purpose with a test-only fault switch I added to the backend (errors, delays, and faults that start later). The table also has the automatic releases:
 
-| What was tested | Result | Evidence |
-|:----------------------------|:------------------------------------|:-------------------|
-| Healthy releases (E1, E4, E4b, F1) | 4 of 4 released, so no false rejections. 0 of 3,452 checks failed through the E1 switch | [evidence](docs/evidence/depth2/README.md) |
-| 20% errors (E2) | Rejected in 86 s | [evidence](docs/evidence/depth2/README.md) |
-| 10 s hangs (E6) | Rejected in 78 s | [evidence](docs/evidence/depth2/README.md) |
-| 500 ms extra latency, no errors (E3) | Rejected by the SLO gate in 6 min 19 s (core p95 0.975 s, limit 0.3 s) | [evidence](docs/evidence/depth2/README.md) |
-| Too little CPU (E7), missing image (F2) | Both rejected | [evidence](docs/evidence/depth2/README.md) |
-| Fault that starts after the switch (E5) | Rolled back about 110 s after users moved | [evidence](docs/evidence/depth2/README.md) |
-| Alerts under injected faults | Six fired, then cleared | [evidence](docs/evidence/depth2/README.md) |
-| Automatic releases | Deployed with no manual steps after the merge; no failed test requests. v0.6.1 released the backend and then the frontend, 0 of 6,983 test requests failed | [v0.5.0](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/44428494366), [v0.5.1](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/44438843467), [v0.6.1](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46049185241) |
-| E1, E3 and E5 repeated on the rebuilt cluster | E1 released with 0 of 3,612 requests failed; E3 rejected (core p95 0.975 s); E5 rolled back 118 s after users moved | [Nov 27](docs/evidence/final-release/README.md) |
+| What was tested                               | Result                                                                                                                                                     | Evidence                                                                                                                                                                                                                                                                                    |
+| :-------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Healthy releases (E1, E4, E4b, F1)            | 4 of 4 released, so no false rejections. 0 of 3,452 checks failed through the E1 switch                                                                    | [evidence](docs/evidence/depth2/README.md)                                                                                                                                                                                                                                                  |
+| 20% errors (E2)                               | Rejected in 86 s                                                                                                                                           | [evidence](docs/evidence/depth2/README.md)                                                                                                                                                                                                                                                  |
+| 10 s hangs (E6)                               | Rejected in 78 s                                                                                                                                           | [evidence](docs/evidence/depth2/README.md)                                                                                                                                                                                                                                                  |
+| 500 ms extra latency, no errors (E3)          | Rejected by the SLO gate in 6 min 19 s (core p95 0.975 s, limit 0.3 s)                                                                                     | [evidence](docs/evidence/depth2/README.md)                                                                                                                                                                                                                                                  |
+| Too little CPU (E7), missing image (F2)       | Both rejected                                                                                                                                              | [evidence](docs/evidence/depth2/README.md)                                                                                                                                                                                                                                                  |
+| Fault that starts after the switch (E5)       | Rolled back about 110 s after users moved                                                                                                                  | [evidence](docs/evidence/depth2/README.md)                                                                                                                                                                                                                                                  |
+| Alerts under injected faults                  | Six fired, then cleared                                                                                                                                    | [evidence](docs/evidence/depth2/README.md)                                                                                                                                                                                                                                                  |
+| Automatic releases                            | Deployed with no manual steps after the merge; no failed test requests. v0.6.1 released the backend and then the frontend, 0 of 6,983 test requests failed | [v0.5.0](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/44428494366), [v0.5.1](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/44438843467), [v0.6.1](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46049185241) |
+| E1, E3 and E5 repeated on the rebuilt cluster | E1 released with 0 of 3,612 requests failed; E3 rejected (core p95 0.975 s); E5 rolled back 118 s after users moved                                        | [Nov 27](docs/evidence/final-release/README.md)                                                                                                                                                                                                                                             |
 
 In the runs rejected before the switch, users stayed on the working version.
 
@@ -160,11 +160,11 @@ In the runs rejected before the switch, users stayed on the working version.
 
 **Results.** [The numbers that show it works. Keep the strongest three to six rows.]
 
-| What was tested | Result | Evidence |
-|:-------------------------|:-----------------------------------|:---------------|
-| [test] | [result] | [link] |
-| [test] | [result] | [link] |
-| [test] | [result] | [link] |
+| What was tested | Result   | Evidence |
+| :-------------- | :------- | :------- |
+| [test]          | [result] | [link]   |
+| [test]          | [result] | [link]   |
+| [test]          | [result] | [link]   |
 
 **What changed or was not done.** [Anything that differs from the proposal, was only done by hand, or does not work yet.]
 
@@ -172,17 +172,17 @@ In the runs rejected before the switch, users stayed on the working version.
 
 ## Link(s) to Commits
 
-| Person | Commit | What it did and how it relates to the area of depth |
-|:----------|:----------|:--------------------------------------------------|
-| Harsha | [201a25a](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/201a25a9cb18a1d7dbc9414f3782a55e99f580ad) | Provisions K3s on blank VCL machines with Ansible and deploys staging, the base of the platform |
-| Harsha | [12ca122](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/12ca1225b8eea4742ac2d2ea7ecf2cce800212d1) | Deploys production against a database on its own host |
-| Harsha | [58e2f6f](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/58e2f6f710e66db283bedff5c6c87476c35e2231) | Spreads the app copies across machines and moves them off a lost one sooner |
-| Harsha | [ba08c8f](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/ba08c8f7f3407a2de9b0b7034613a2a1bf258855) | Registers the deploy runner on the cluster, which lets releases deploy from GitHub Actions |
-| Sailesh | [e930f52](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/e930f52fe02d6331998120210f364f17bf3bcf5f) | Records the availability and latency SLIs the gate reads |
-| Sailesh | [6753e9e](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/6753e9ecb795a04e889f0edfd4659921efd66fff) | The SLO gate, the centre of this area: checks a candidate's SLIs, test traffic and pods |
-| Sailesh | [2882fec](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/2882fecde675a0b910234d08a47d445fd7b8e27d) | Runs a whole blue/green release: candidate, traffic, gate, switch, second check and rollback |
-| Sailesh | [6ea15c3](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/6ea15c3a02261aae2c68ca4175d3e929f833f507) | Starts that release when a release branch is merged into `main` |
-| Adit | [169c31b](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/169c31b281e3fc116782d588357734bedd592b1d) | The k6 smoke checks that run on staging before a release |
-| Adit | [7f879f6](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/7f879f69c607f6d44da01dec06514bc44524fcf4) | Adds the five-minute SLO check under load to the staging job |
-| Adit | [29e25da](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/29e25da55f7df7e2baf2d082fce8c4c1c3ff32ab) | Deletes a backend pod in staging and stops the release if it does not recover in time |
-| Adit | [0e976b5](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/0e976b59076681b5116a55a91599b03497823905) | Runs and supervises the sudden-spike and two-hour endurance tests |
+| Person  | Commit                                                                                                                | What it did and how it relates to the area of depth                                             |
+| :------ | :-------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+| Harsha  | [201a25a](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/201a25a9cb18a1d7dbc9414f3782a55e99f580ad) | Provisions K3s on blank VCL machines with Ansible and deploys staging, the base of the platform |
+| Harsha  | [12ca122](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/12ca1225b8eea4742ac2d2ea7ecf2cce800212d1) | Deploys production against a database on its own host                                           |
+| Harsha  | [58e2f6f](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/58e2f6f710e66db283bedff5c6c87476c35e2231) | Spreads the app copies across machines and moves them off a lost one sooner                     |
+| Harsha  | [ba08c8f](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/ba08c8f7f3407a2de9b0b7034613a2a1bf258855) | Registers the deploy runner on the cluster, which lets releases deploy from GitHub Actions      |
+| Sailesh | [e930f52](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/e930f52fe02d6331998120210f364f17bf3bcf5f) | Records the availability and latency SLIs the gate reads                                        |
+| Sailesh | [6753e9e](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/6753e9ecb795a04e889f0edfd4659921efd66fff) | The SLO gate, the centre of this area: checks a candidate's SLIs, test traffic and pods         |
+| Sailesh | [2882fec](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/2882fecde675a0b910234d08a47d445fd7b8e27d) | Runs a whole blue/green release: candidate, traffic, gate, switch, second check and rollback    |
+| Sailesh | [6ea15c3](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/6ea15c3a02261aae2c68ca4175d3e929f833f507) | Starts that release when a release branch is merged into `main`                                 |
+| Adit    | [169c31b](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/169c31b281e3fc116782d588357734bedd592b1d) | The k6 smoke checks that run on staging before a release                                        |
+| Adit    | [7f879f6](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/7f879f69c607f6d44da01dec06514bc44524fcf4) | Adds the five-minute SLO check under load to the staging job                                    |
+| Adit    | [29e25da](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/29e25da55f7df7e2baf2d082fce8c4c1c3ff32ab) | Deletes a backend pod in staging and stops the release if it does not recover in time           |
+| Adit    | [0e976b5](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/commit/0e976b59076681b5116a55a91599b03497823905) | Runs and supervises the sudden-spike and two-hour endurance tests                               |
