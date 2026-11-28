@@ -154,21 +154,52 @@ In the runs rejected before the switch, users stayed on the working version.
 
 **Owner:** Adit Shah (ashah45)
 
-**Goal.** [One or two sentences: what you set out to do.]
+**Goal.** Catch broken staging candidates before we promote them, and measure how much load the service can handle and how it recovers under failure. Keep heavier tests on dedicated staging so they can use controlled data and resources.
 
-**What I accomplished.** [Two or three short paragraphs: what you built, how it works in the pipeline, and why you made the main choices. For example: staging checks, failure experiments, capacity and endurance. Say for each whether it blocks a release, only reports, or is run by hand.]
+**What I accomplished.**
 
-**Results.** [The numbers that show it works. Keep the strongest three to six rows.]
+*CI and release checks.* I extended the CI branch filters and made the default Groq tests deterministic. The backend integration suite uses disposable MongoDB, and the live provider test runs separately ([#33](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/33)). I built the k6 smoke check for frontend page content, backend health, login, profile and cart persistence ([#40](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/40)). On a release-branch push it runs after the staging deploy, followed by a five-minute backend SLI check at five requests per second ([#265](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/265)). The SLI check reads both client results and Prometheus measurements. An unhealthy result or missing evidence fails the staging job.
 
-| What was tested | Result   | Evidence |
-| :-------------- | :------- | :------- |
-| [test]          | [result] | [link]   |
-| [test]          | [result] | [link]   |
-| [test]          | [result] | [link]   |
+*Recovery and release evidence.* I added the backend pod recovery check ([#270](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/270)). It verifies two healthy replicas of the same build, deletes one identified staging pod under light traffic and requires functional recovery within 180 seconds and 30 seconds of stable service. It checks that traffic has stopped and that staging has reconciled. I published staging SLI and recovery results to Prometheus and Grafana ([#266](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/266), [#270](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/270)). The separate release-to-release latency and throughput comparison is report-only and shows when it lacks a comparable reference ([#193](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/193)).
 
-**What changed or was not done.** [Anything that differs from the proposal, was only done by hand, or does not work yet.]
+*Baselines, capacity and endurance.* I built a repeatable k6 baseline for 80% cart, 10% login and 10% profile traffic. It records latency percentiles, served traffic, failures, dropped iterations, CPU, memory, replicas and restarts, with the image, workload and dataset used for each run ([#73](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/73), [#153](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/153)). On an isolated staging deployment I used matching conditions to compare one, two and three replicas, measured Horizontal Pod Autoscaler (HPA) behavior separately, and ran a spike and a two-hour soak ([#190](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/190), [#232](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/232), [#271](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/271)). I added a manual Actions workflow that defaults to planning and uses a restricted runner for measured runs. The controller stops owned traffic and restores staging after cancellation ([#273](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/273), [#281](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/281)). The Grafana capacity dashboard imports a verified study archive through the existing Prometheus stack. It shows replica throughput, test outcomes, drops, HPA timing and soak results ([#279](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/279)).
 
-[Optional: one screenshot, with a caption]
+**Results.** The release checks ran on the release cluster. The baseline, fault experiments and capacity studies below used dedicated VCL staging. Each result refers to its own run.
+
+| What was tested | Result | Evidence |
+| :--- | :--- | :--- |
+| Repeatable baseline | Three five-minute runs at 10 offered requests/s completed 9,007 requests with zero failures, drops or restarts. Combined p95 was 306–308 ms across the three runs. | [VCL baseline](tests/k6/baselines/results/vcl-2026-11-15-a48dd13.md) |
+| Healthy staging release and deliberate failure | v0.6.1 passed smoke, SLI and pod recovery. A separate v0.6.0 fault candidate passed smoke, failed the SLI gate and did not reach production. The healthy v0.6.0 redeploy passed all three checks. | [Healthy v0.6.1 run](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46041848392), [fault run](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/45748879940), [restore](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/45685618380/attempts/2) |
+| Backend pod recovery | The dedicated two-node run recovered functionally in 11.271 s with zero failures in 1,500 requests and verified cleanup. Slow recovery and interruption failed as expected, and staging was restored. | [Recovery results](docs/evidence/staging-checks/2026-11-20-backend-recovery.md) |
+| Matched replica and HPA tests | All three replica counts passed at 10, 20 and 40 offered requests/s. All missed the criteria at 80. The separate HPA test reached two ready replicas at 36 s and returned to one at 394 s from HPA creation. | [Capacity and HPA measurements](docs/evidence/endurance/2026-11-22-endurance.md) |
+| Spike and two-hour soak | The spike missed the capacity criteria and the 20 requests/s control passed afterwards. The dedicated soak served 144,002 requests with zero failures or drops and p95 of 333 ms. The independent check confirmed two ready replicas per app and 17 of 17 Prometheus targets up. | [Spike, soak and restoration](docs/evidence/endurance/2026-11-22-endurance.md) |
+| Manual Actions workflow | The healthy run completed all 12 replica cases and a separate two-hour soak with 144,003 requests and zero failures or drops. A refused run left the earlier export intact. Cancelling a run stopped live load and the controller verified restoration. | [Healthy run](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/45698848015), [refused run](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/45732778034), [cancelled run](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/45732842441), [acceptance record](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/273#issuecomment-7179388588) |
+
+**What changed or was not done.**
+
+- Only the bounded backend pod experiment became a release check. The wider dedicated-staging exercise covered frontend and backend pod loss, process, CPU, memory, network latency, MongoDB and a controlled Groq outage. The memory, MongoDB and original provider scenarios missed their targets, and those results are retained. A later provider fix returned a retryable HTTP 503 and was verified in a separate run. MongoDB fault testing remains outside the release gate. [Fault matrix](docs/evidence/manual/STAGING-MATRIX-2026-11-16.md), [provider fix](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/189), [later validation](docs/evidence/manual/STAGING-MANUAL-VALIDATION-2026-11-18.md), [#208](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/208).
+- The capacity bounds apply to the tested VCL setup. At 80 offered requests/s the four-vCPU host averaged 3.79–3.93 busy cores; k6 and MongoDB each used less than 0.06 cores on average. That points to host CPU contention and the fixed k6 virtual-user budget as constraints. The test did not establish a production throughput limit. [Resource observations](docs/evidence/endurance/2026-11-22-endurance.md#resource-observations).
+- The heavier tests run by manual dispatch. When the Actions artifact quota prevented an upload, I retained the verified export outside the VM. The capacity Grafana dashboard displayed the saved study on isolated staging, with all 12 throughput measurements and a nine-pass, three-fail split. Publication of a capacity study on the shared stack remains open. [Workflow evidence](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/273), [Grafana validation](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/pull/279), [#278](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/issues/278).
+
+![GitHub Actions summary for release branch v0.6.1 showing passing backend, frontend, static analysis, build and staging jobs.](docs/evidence/final-release/actions-v061-staging.png)
+
+*The v0.6.1 release-branch workflow passed. The staging job contains the smoke, backend SLI and pod recovery steps. [Staging job](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46041848392/job/140653531833).*
+
+![Terminal output for the smoke test unit suite showing 16 passes and zero failures.](docs/evidence/final-release/local-smoke-tests.png)
+
+*The local smoke unit suite passed all 16 tests, including input validation and safe test-account setup.*
+
+The v0.6.1 staging job recorded the following backend pod recovery results. [Release evidence](docs/evidence/final-release/README.md).
+
+| Recovery measurement | v0.6.1 staging result |
+| :--- | :--- |
+| Replacement pod ready | About 9 seconds |
+| Service traffic recovered | About 11 seconds |
+| Dropped iterations | 0 |
+
+![Grafana capacity dashboard for execution 45698848015-1 with 144,003 soak requests, zero dropped iterations, verified restoration, throughput bars by replica count and a nine-pass, three-fail verdict chart.](docs/evidence/final-release/grafana-staging-capacity.png)
+
+*Capacity on dedicated staging. The bars compare achieved throughput across one, two and three replicas. The verdict chart shows nine passing cases and three failing cases. [Manual workflow run](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/45698848015).*
 
 ## Link(s) to Commits
 
