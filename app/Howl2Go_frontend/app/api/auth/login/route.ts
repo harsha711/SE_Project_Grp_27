@@ -1,9 +1,11 @@
-
+import { readJsonBody } from "@/lib/readJsonBody";
 import { cookies } from "next/headers";
 import { authCookieOptions, ACCESS_TOKEN_MAX_AGE, REFRESH_TOKEN_MAX_AGE } from "@/lib/authCookies";
 
 export async function POST(req: Request) {
-  const { email, password } = await req.json();
+  const body = await readJsonBody(req);
+  if (body instanceof Response) return body;
+  const { email, password } = body;
 
   const res = await fetch(`${process.env.BACKEND_URL}/api/users/login`, {
     method: "POST",
