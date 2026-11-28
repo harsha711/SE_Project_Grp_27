@@ -24,9 +24,9 @@ Each different build gets a new tag, so re-running `k3d-up.sh` after a change ro
 
 Uses whatever cluster `kubectl` points at. It creates the `staging` and `production` namespaces, the `backend-secrets` Secret, the menu data, MongoDB, the app and the ingress, then waits until everything is ready. Re-running it changes nothing.
 
-`backend-secrets` is created on the first run with random JWT and session secrets and a `MONGODB_URI` for the in-cluster MongoDB. Set `GROQ_API_KEY` in your shell before the first run to enable search; to add it later, delete the Secret and re-run, which also logs everyone out.
+`backend-secrets` is created on the first run with random JWT and session secrets and a `MONGODB_URI` for the in-cluster MongoDB. Set `GROQ_API_KEY` in your shell to enable search, on the first run or any later one. A key that differs from the stored one replaces only that value and restarts the backend pods; the JWT and session secrets stay, so nobody is logged out. The same key, or none, changes nothing. Release runs (`release-branch.yml`) pass none, so on the cluster the key comes only from the playbook and its vault (`deploy/ansible/README.md`).
 
-Secret values are encoded into a manifest sent on standard input, so they do not appear in `kubectl` process arguments. Existing Secrets are left unchanged.
+Secret values are encoded into a manifest sent on standard input, so they do not appear in `kubectl` process arguments. Nothing else in an existing Secret is changed. Its `resourceVersion` is recorded on the backend's pod template (`howl2go/backend-secrets-version`), so a run that stopped after storing a key is finished by the next one, and a Secret edited by hand restarts the backend on the next deploy.
 
 `IMAGE_TAG` is required. It selects the image tag for the backend, frontend and seed Job, and the `version` label the backend reports. `dev` and `latest` are refused, because a tag that moves between builds lets a restart change the code and makes the label meaningless. The manifests carry a placeholder tag, so applying one without `deploy.sh` fails to pull instead of running an old build. Unless `IMAGE_REGISTRY` is set (below), the images must already be on the cluster's nodes; `deploy.sh` doesn't build them. Re-running with the same tag leaves the running revision in place, and a bad tag stops the script before it changes anything:
 
@@ -55,7 +55,7 @@ Without the Secret, images already on the nodes still run, and a private image f
 
 The labels match production's, minus `slot`, so the monitoring PodMonitor already picks up staging backends. `kubectl get all,ingress,configmap,secret,pvc -n staging -l app.kubernetes.io/name=howl2go` lists every object staging owns, including the `backend-secrets` Secret and `fastfood-data` ConfigMap that `deploy.sh` generates.
 
-Annotations aren't part of the staging interface: monitoring selects staging pods by label, and the PodMonitor ignores `prometheus.io/*` annotations. Production differs: the release scripts in `scripts/release` find Deployments and Services by name and keep slot state in Service annotations. A `kubernetes.io/change-cause` annotation isn't needed: the `version` label already names the build each pod runs.
+The `howl2go/backend-secrets-version` annotation is only for `deploy.sh`. Annotations aren't part of the staging interface: monitoring selects staging pods by label, and the PodMonitor ignores `prometheus.io/*` annotations. Production differs: the release scripts in `scripts/release` find Deployments and Services by name and keep slot state in Service annotations. A `kubernetes.io/change-cause` annotation isn't needed: the `version` label already names the build each pod runs.
 
 ## Reload the menu data
 
@@ -111,7 +111,7 @@ Ordinary staging remains the default. A separate fresh dedicated VM can select
 `EXPECTED_CLUSTER_UID` equal to that cluster's kube-system namespace UID. Provide
 `IMAGE_TAG` as usual. All inputs and target/ownership preconditions are checked
 before deployment writes. The mode refuses to adopt an existing backend, backend
-Secret or seed Job and never switches an existing shared staging database.
+Secret or seed Job, never changes the Groq key in its own existing Secret and never switches an existing shared staging database.
 
 Prefer the [Ansible setup](../ansible/README.md#dedicated-experiment-vms), which
 binds the cluster UID on the explicit single-host target. After setup, keep using
