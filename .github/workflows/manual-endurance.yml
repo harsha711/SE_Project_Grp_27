@@ -1,0 +1,47 @@
+name: Manual staging capacity and endurance
+on:
+  workflow_dispatch:
+    inputs:
+      execution:
+        description: Requires an exclusive dedicated staging window and reviewed operator installation
+        type: choice
+        options: [plan-only, run-dedicated-staging]
+        default: plan-only
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: self-hosted
+    timeout-minutes: 5
+    steps:
+      - name: Explain the bounded manual protocol
+        run: |
+          echo 'Dedicated staging only: matched 1/2/3 replicas; separate HPA; spike; post-spike control; full two-hour soak; restore two replicas.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The operator must install the reviewed fixed controller, private configuration and qualified reference before enabling execution.' >> "$GITHUB_STEP_SUMMARY"
+  measure:
+    concurrency:
+      group: dedicated-staging-endurance
+      cancel-in-progress: false
+    needs: plan
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      vars.PERFORMANCE_EXPERIMENTS == 'on' &&
+      inputs.execution == 'run-dedicated-staging' &&
+      (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+    runs-on: performance
+    environment: staging-performance
+    timeout-minutes: 360
+    steps:
+      # No repository checkout or caller-selected command runs with privilege.
+      - name: Execute the operator-installed fixed controller
+        id: execute
+        run: python3 /usr/local/libexec/howl2go-endurance-client
+      - name: Retain sanitized measurements
+        if: always() && steps.execute.outputs.artifact_path != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manual-endurance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.execute.outputs.artifact_path }}/
+          retention-days: 2
+          if-no-files-found: warn

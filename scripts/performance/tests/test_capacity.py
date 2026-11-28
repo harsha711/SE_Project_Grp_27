@@ -195,14 +195,17 @@ class CapacityContracts(unittest.TestCase):
     def test_restoration_ignores_repeated_signals_and_restores_handlers(self):
         import signal
 
+        signals = (signal.SIGINT, signal.SIGTERM)
+        previous = {sig: signal.getsignal(sig) for sig in signals}
         original = signal.signal
         with patch("capacity.signal.signal", wraps=original) as handlers:
             state, result = self.execution_fixture()
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            self.assertTrue(
-                any(c.args == (sig, signal.SIG_IGN) for c in handlers.call_args_list)
-            )
-            self.assertNotEqual(signal.getsignal(sig), signal.SIG_IGN)
+        for sig in signals:
+            changes = [
+                call.args[1] for call in handlers.call_args_list if call.args[0] == sig
+            ]
+            self.assertIn(signal.SIG_IGN, changes[1:-1])
+            self.assertEqual(signal.getsignal(sig), previous[sig])
         self.assertTrue(result["cleanup_verified"])
         self.assertEqual(state["spec"]["replicas"], 2)
 
