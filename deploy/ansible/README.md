@@ -118,7 +118,7 @@ Whether the encrypted file is committed is the team's choice; the playbook reads
 - **Vault password lost:** nothing in the file can be recovered. Delete it and create a new one with a new Groq key and Grafana password; the next run replaces the stored ones.
 - **Key absent:** an empty or missing `vault_groq_api_key` keeps whatever key the cluster has. Removing a key from the vault doesn't remove it from the cluster; revoke it at Groq.
 
-This has been tested with unit tests against a fake cluster and throwaway vaults only. It has not been run on VCL yet.
+Tested on a fresh three-VM VCL reservation (2026-11-27), with neither secret in the environment: a wrong vault password stopped the run before any host changed; a run with the vault provisioned all three VMs (15 min), with the vault's Groq key in the staging and production Secrets and its Grafana password accepted at login; a rerun took 4 min and changed nothing from this playbook's secrets. Replacing the key in an existing Secret is covered only by the tests against a fake cluster.
 
 ## Provision several reservations
 
