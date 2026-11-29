@@ -123,17 +123,13 @@ Tested on a fresh three-VM VCL reservation (2026-11-27), with neither secret in 
 
 ## Provision several reservations
 
-Reserve the VMs, connect to each once, and list them in an inventory file outside the repository:
+Reserve the VMs, connect to each once, and list them in an inventory. Copy the template and replace its placeholders with the reservations' IPs; git ignores `inventory.ini`, so the IPs stay out of commits:
 
-```ini
-[server]
-<server-vm-ip>
-
-[agents]
-<agent-vm-ip>
+```bash
+cp deploy/ansible/inventory.example.ini deploy/ansible/inventory.ini
 ```
 
-Then pass `-i <inventory-file>` instead of the inline host. Exactly one host goes in `server`; every other host joins it as an agent. Nodes talk over their private interface, `eth0` by default (set `k3s_node_iface` if it differs), because VCL's default route uses the public one. On a VM provisioned before nodes were pinned to that interface, the next run restarts K3s once and the node's IP changes to the private address.
+Then pass `-i deploy/ansible/inventory.ini` instead of the inline host. Leave the `db` group empty for a cluster without production (see below). Exactly one host goes in `server`; every other host joins it as an agent. Nodes talk over their private interface, `eth0` by default (set `k3s_node_iface` if it differs), because VCL's default route uses the public one. On a VM provisioned before nodes were pinned to that interface, the next run restarts K3s once and the node's IP changes to the private address.
 
 If you replace an agent reservation, the old node stays in the cluster as NotReady. The playbook waits only for the nodes in the inventory, so the run still passes, but delete the old node with `sudo k3s kubectl delete node <old-node-name>` on the server so pods still bound to it are cleaned up instead of waiting out the eviction timeout.
 
