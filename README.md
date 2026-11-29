@@ -40,21 +40,9 @@ Where to start:
 
 ## How a change reaches production
 
-```mermaid
-flowchart LR
-    A[Issue and feature branch] --> B[Pull request into dev<br/>review, lint, tests, Semgrep]
-    B --> C[Cut release<br/>release/vX.Y.Z from dev]
-    C --> D[Release-branch workflow<br/>checks again, build images,<br/>Trivy scan, push to GHCR]
-    D --> E[Staging<br/>smoke check, SLO check under load,<br/>pod recovery check]
-    E --> F[Release pull request into main<br/>review]
-    F --> G[Production workflow<br/>candidate on the idle blue/green slot]
-    G --> H{SLO gate on<br/>test traffic}
-    H -- fail --> R1[Rejected,<br/>users stay on the old version]
-    H -- pass --> I[Users switched]
-    I --> J{SLO gate<br/>with users on it}
-    J -- fail --> R2[Rolled back automatically]
-    J -- pass --> K[Released and<br/>vX.Y.Z published]
-```
+![HOWL2GO CI/CD pipeline: CI into dev, the release branch tested on staging, the SLO-gated blue/green release into production, observability and the Ansible infrastructure workflow](docs/figures/howl2go-cicd-pipeline.png)
+
+The figure is the design from the proposal. The [final report](final_report.pdf) lists what changed since then: for example, production normally reuses the release branch's images, and alerts are not sent to Discord.
 
 In short: a feature branch goes into `dev` through a reviewed pull request that must pass lint, tests and static analysis. Pushing a release branch runs those checks again, builds and scans the images, deploys staging and tests it there. Merging the release branch into `main` deploys each changed component to the idle blue/green slot, checks it against the SLOs before and after users are moved to it, and moves them back if it fails.
 
