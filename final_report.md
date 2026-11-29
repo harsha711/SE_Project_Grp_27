@@ -18,7 +18,7 @@ One Ansible command provisions the platform, and a repeat run changes nothing th
 
 ![The CI/CD pipeline as designed in the proposal: CI from feature branches into `dev`, the release branch tested on staging, the SLO-gated blue/green release into production, the observability stack and the Ansible infrastructure workflow, coloured by area of depth.](docs/figures/howl2go-cicd-pipeline.png)
 
-Since the proposal, production normally reuses the images built and scanned on the release branch instead of building again from `main`, and staging runs three checks that can each stop a release: smoke, an SLO check under load and backend pod recovery. The chaos, capacity and endurance tests run as separate manual studies instead of on every release, alerts stay in Alertmanager and Grafana instead of going to Discord, and the single resilience scorecard was not built. The infrastructure added Ansible Vault for secrets, a production lock and a deploy runner on the cluster.
+Since the proposal, production normally reuses the images built and scanned on the release branch instead of building again from `main`, and staging runs three checks that can each stop a release: smoke, an SLO check under load and backend pod recovery. Of the chaos tests, only backend pod recovery became a release check; the other faults, and the capacity and endurance tests, run as separate manual studies. The performance comparison with the previous release runs on staging but only reports, so it cannot stop a release. Alerts stay in Alertmanager and Grafana instead of going to Discord. The infrastructure added Ansible Vault for secrets, a production lock and a deploy runner on the cluster.
 
 ## Area(s) of Depth
 
