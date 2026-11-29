@@ -66,9 +66,9 @@ In short: a feature branch goes into `dev` through a reviewed pull request that 
 |---------|-------|
 | GitHub Actions | [.github/workflows/](.github/workflows) |
 | Linting and testing | [backend-ci.yml](.github/workflows/backend-ci.yml), [frontend-ci.yml](.github/workflows/frontend-ci.yml) and [static-analysis.yml](.github/workflows/static-analysis.yml), which [release-branch.yml](.github/workflows/release-branch.yml) also runs before it builds anything |
-| Secret management | GitHub Secrets hold what the workflows need, listed in [CI.md](app/docs/CI.md). The playbook creates the application's own keys on the cluster |
+| Secret management | GitHub Secrets hold what the workflows need, listed in [CI.md](app/docs/CI.md). The playbook creates the application's own keys on the cluster, and reads the Groq key, the Grafana password and the runner's token from an encrypted Ansible Vault file ([Secrets in Ansible Vault](deploy/ansible/README.md#secrets-in-ansible-vault)) |
 | Ansible | [deploy/ansible/](deploy/ansible/README.md) |
-| Branch protection | `dev` , `release` and `main` need a review and passing `backend-test`, `frontend-test` and `semgrep` |
+| Branch protection | `dev` and `main` need a review and passing `backend-test`, `frontend-test` and `semgrep`. Release branches are protected too |
 | Release branch trigger | [release-branch.yml](.github/workflows/release-branch.yml) on a push to `release/**`, [production.yml](.github/workflows/production.yml) on a merge into `main` |
 | Deployment strategy | Blue/green with automatic rollback: [deploy/production/](deploy/production/README.md), [release.sh](scripts/release/release.sh) |
 | Containerized deployment | [backend](app/Howl2Go_backend/Dockerfile) and [frontend](app/Howl2Go_frontend/Dockerfile) images, one per commit, built and scanned by [build-images.sh](scripts/release/build-images.sh) |
@@ -104,6 +104,7 @@ Service level objectives (SLOs, our targets for errors and speed) decide whether
 | Production workflow | [production.yml](.github/workflows/production.yml), [RELEASE.md](app/docs/RELEASE.md) | Merge the release pull request; see Actions (Production release) and Deployments (production) |
 | Test-only fault injection | [fault.middleware.js](app/Howl2Go_backend/src/middleware/fault.middleware.js) | Off unless `FAULT_ERROR_RATE` or `FAULT_LATENCY_MS` is set on a candidate |
 | Evaluation results | [docs/evidence/depth2/](docs/evidence/depth2/README.md) | Each run's result files are in `runs/` |
+| Screenshots and releases through the workflow | [Screenshots](docs/evidence/depth2/README.md#screenshots), [releases](docs/evidence/depth2/README.md#releases-through-the-workflow) | A healthy release, a rejected candidate and a rollback on the Grafana release dashboard |
 
 ### Area of Depth 3: Resilience and Performance Validation
 
