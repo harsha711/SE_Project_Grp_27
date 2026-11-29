@@ -44,7 +44,7 @@ Needs `kubectl` and `helm`, with `kubectl` pointing at the cluster, and the Graf
 
 The same command does both, so it's safe to re-run. Helm's revision number goes up on every run, even when nothing changed.
 
-The Grafana admin password is stored in the `grafana-admin` Secret, never in the repo. The script requires it in `GRAFANA_ADMIN_PASSWORD` and refuses to run without it, before changing anything, so every cluster has the same known login.
+The Grafana admin password is stored in the `grafana-admin` Secret, never in the repo. The Ansible playbook takes it from its vault file or from `GRAFANA_ADMIN_PASSWORD` ([Secrets in Ansible Vault](../deploy/ansible/README.md#secrets-in-ansible-vault)). The script requires it in `GRAFANA_ADMIN_PASSWORD` and refuses to run without it, before changing anything, so every cluster has the same known login.
 
 Any password of 12 or more letters and digits works, for example one from a password manager or `openssl rand -hex 16`. Other characters are refused, because Grafana reads `${...}` in a password as a variable. Keep it outside the repo, in a password manager or in a file only you can read (`chmod 600`), and pass it in the environment as above, never as an argument to another command. `monitoring/tests/install.test.sh` tests this against a fake `kubectl` and `helm`, so it needs no cluster.
 
@@ -167,3 +167,31 @@ The **HOWL2GO staging backend recovery** dashboard shows Service traffic recover
 after replacement readiness, readiness duration, completeness and drops, with the
 recorded deletion time as an annotation. Service success does not identify which
 replica handled a request.
+
+## Manual capacity and endurance results
+
+The **HOWL2GO staging capacity and endurance** dashboard shows the soak result,
+request count, dropped iterations and restoration at the top. The bar chart
+compares achieved throughput across replica counts at each offered rate. The
+donut chart counts passing and failing replica cases. The tables show detailed
+throughput, latency and verdicts by replica count and offered rate,
+and separate the spike, post-spike control and soak. Dropped iterations and HTTP
+failures are reported separately. Missing measurements display a dash.
+
+Download the sanitized `measurements.zip` from the experiment VM before it
+expires and retain a copy independently of Actions artifacts. An operator can
+preview the allowlisted gauges with:
+
+    python3 scripts/performance/publish_capacity.py measurements.zip --execution 12345-1
+
+Use the Actions run ID and attempt for the execution ID. After reviewing the
+preview, run that command with `--publish` from a trusted monitoring host with
+k6 and kubectl configured for the intended cluster. The publisher uses the
+existing internal Prometheus receiver, with no direct connection from the
+experiment runner to the shared cluster. Install the dashboard through the
+existing monitoring installer in an agreed window.
+
+In Grafana, select the execution and a time range covering the import time.
+These gauges summarize completed stages. Use the original archive for detailed
+resource evidence and the service overview for live cluster telemetry. Metrics
+expire with Prometheus retention, so keep the archive for longer term evidence.

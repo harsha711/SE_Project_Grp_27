@@ -37,14 +37,16 @@ Verify the VM's SSH fingerprint when first connecting. `ssh-copy-id` asks for th
 
 For a non-default key, pass `-i /path/to/key.pub` to `ssh-copy-id`, `-i /path/to/key` to SSH and `--private-key /path/to/key` to Ansible.
 
-For natural-language search, optionally read a Groq key into the controller's environment before the first deploy:
+Give the playbook the Groq key and the Grafana admin password in an encrypted file (see [Secrets in Ansible Vault](#secrets-in-ansible-vault)) or, without one, in the environment as below.
+
+For natural-language search, optionally read a Groq key into the controller's environment:
 
 ```bash
-read -rsp 'Staging Groq key: ' GROQ_API_KEY; echo
+read -rsp 'Groq key: ' GROQ_API_KEY; echo
 export GROQ_API_KEY
 ```
 
-The deploy task hands the key to the deploy script on stdin, so it stays out of process arguments and `-vvv` output, and hides its output from Ansible logs. The existing deploy script creates the staging Secret only once. Repeated runs preserve the JWT/session secrets, Groq key, MongoDB volume and seed Job. Changing the environment later does not rotate an existing Secret.
+The deploy task hands the key to the deploy script on stdin, so it stays out of process arguments and `-vvv` output, and hides its output from Ansible logs. Every run compares the key with the one stored in staging and, with a `db` host, in production. A different key replaces only that value and restarts the backend pods that read it: the staging backend, and both production backend slots. The same key, or no key, changes nothing, so repeated runs preserve the JWT/session secrets, MongoDB volume and seed Job. On an experiment VM the key is stored only when the Secret is first created. The key must be a single line; the run stops before changing anything otherwise.
 
 The Grafana admin password is required (see [Monitoring](#monitoring)). Use the team's shared one, so every reservation has the same login:
 
@@ -53,7 +55,7 @@ read -rsp 'Grafana admin password: ' GRAFANA_ADMIN_PASSWORD; echo
 export GRAFANA_ADMIN_PASSWORD
 ```
 
-Provision and record the elapsed time and task recap:
+Provision and record the elapsed time and task recap. With a vault file, add `--vault-password-file deploy/ansible/.vault-pass`:
 
 ```bash
 set -o pipefail
@@ -81,19 +83,53 @@ ssh -N -L 8080:127.0.0.1:80 "$VCL_USER@$VCL_HOST"
 
 Then use `http://localhost:8080` with the `staging.howl2go.test` host header.
 
-## Provision several reservations
+## Secrets in Ansible Vault
 
-Reserve the VMs, connect to each once, and list them in an inventory file outside the repository:
+The playbook reads three secrets from `deploy/ansible/vault.yml` when that file exists, encrypted with `ansible-vault`. `vault.example.yml` shows its contents:
 
-```ini
-[server]
-<server-vm-ip>
+| Variable | Environment variable | Required |
+| --- | --- | --- |
+| `vault_groq_api_key` | `GROQ_API_KEY` | No; without it search stays off on a new cluster |
+| `vault_grafana_admin_password` | `GRAFANA_ADMIN_PASSWORD` | Yes, at least 12 letters and digits |
+| `vault_github_admin_token` | `GITHUB_ADMIN_TOKEN` | No; without it the run registers no deploy runner (see Deploy runner) |
 
-[agents]
-<agent-vm-ip>
+`group_vars/all.yml` is the only place that decides between them: an environment variable that is set and not empty wins over the vault, so unset a leftover one before relying on the vault. Without the file, only the environment counts. The run stops before changing any host when the file isn't encrypted or can't be decrypted, even if the environment has both values, and when the resulting Grafana password is missing or invalid. A `--limit` run that leaves the server out doesn't read the file. Syntax checks and the tests need no vault password.
+
+Keep the vault password in your own password manager and in `deploy/ansible/.vault-pass`, next to the vault file, readable only by you. `.gitignore` ignores every `*vault-pass*` name, so git never offers it for a commit:
+
+```bash
+(umask 077; read -rsp 'Vault password: ' p; echo; printf '%s\n' "$p" > deploy/ansible/.vault-pass)
+chmod 600 deploy/ansible/.vault-pass
 ```
 
-Then pass `-i <inventory-file>` instead of the inline host. Exactly one host goes in `server`; every other host joins it as an agent. Nodes talk over their private interface, `eth0` by default (set `k3s_node_iface` if it differs), because VCL's default route uses the public one. On a VM provisioned before nodes were pinned to that interface, the next run restarts K3s once and the node's IP changes to the private address.
+Create the file. The editor opens an empty file; type the lines from `vault.example.yml` with the real values in quotes. Only the encrypted version is written to the repository folder:
+
+```bash
+ansible-vault create --vault-password-file deploy/ansible/.vault-pass deploy/ansible/vault.yml
+head -n 1 deploy/ansible/vault.yml   # $ANSIBLE_VAULT;1.1;AES256
+```
+
+View or edit it with `ansible-vault view` or `ansible-vault edit` and the same option. Never run `ansible-vault decrypt` on it, which leaves the values in plain text. Set `ANSIBLE_VAULT_PASSWORD_FILE` instead of passing the option each time, if you prefer.
+
+Whether the encrypted file is committed is the team's choice; the playbook reads it from the controller either way and never copies it to a host. If it isn't committed, keep it out of `git add` and copy it, with `.vault-pass`, into each checkout you provision from. If it is, anyone who can read the repository can try vault passwords offline for as long as the history exists, so use a long random one.
+
+- **Rotate a value:** make the new Groq key or Grafana password, put it in with `ansible-vault edit`, run the playbook, check that search and the Grafana login work, then revoke the old one. Release runs pass no key, so staging and production keep the vault's until the next playbook run.
+- **Change the vault password:** `ansible-vault rekey --vault-password-file deploy/ansible/.vault-pass --new-vault-password-file <new-file> deploy/ansible/vault.yml`, then replace the old password file. This protects only the new file: earlier committed versions still open with the old password.
+- **Vault password leaked:** rekey, and rotate every value, since anyone with an earlier copy of the file can read them.
+- **Vault password lost:** nothing in the file can be recovered. Delete it and create a new one with a new Groq key, Grafana password and runner token; the next run replaces the stored ones.
+- **Key absent:** an empty or missing `vault_groq_api_key` keeps whatever key the cluster has. Removing a key from the vault doesn't remove it from the cluster; revoke it at Groq.
+
+Tested on a fresh three-VM VCL reservation (2026-11-27), with neither secret in the environment: a wrong vault password stopped the run before any host changed; a run with the vault provisioned all three VMs (15 min), with the vault's Groq key in the staging and production Secrets and its Grafana password accepted at login; a rerun took 4 min and changed nothing from this playbook's secrets. Replacing the key in an existing Secret is covered only by the tests against a fake cluster.
+
+## Provision several reservations
+
+Reserve the VMs, connect to each once, and list them in an inventory. Copy the template and replace its placeholders with the reservations' IPs; git ignores `inventory.ini`, so the IPs stay out of commits:
+
+```bash
+cp deploy/ansible/inventory.example.ini deploy/ansible/inventory.ini
+```
+
+Then pass `-i deploy/ansible/inventory.ini` instead of the inline host. Leave the `db` group empty for a cluster without production (see below). Exactly one host goes in `server`; every other host joins it as an agent. Nodes talk over their private interface, `eth0` by default (set `k3s_node_iface` if it differs), because VCL's default route uses the public one. On a VM provisioned before nodes were pinned to that interface, the next run restarts K3s once and the node's IP changes to the private address.
 
 If you replace an agent reservation, the old node stays in the cluster as NotReady. The playbook waits only for the nodes in the inventory, so the run still passes, but delete the old node with `sudo k3s kubectl delete node <old-node-name>` on the server so pods still bound to it are cleaned up instead of waiting out the eviction timeout.
 
@@ -154,8 +190,8 @@ ssh "$VCL_USER@<server-vm-ip>" "rm ~/$dump"
 The server also gets the monitoring stack from `monitoring/` (Prometheus, Grafana and Alertmanager; see `monitoring/README.md`), at the end of the cluster play and under the same production lock, so a monitoring upgrade never lands in the middle of a release's SLO gate:
 
 - Helm `v4.3.1` is downloaded from `get.helm.sh`, checked against its SHA-256 (`roles/monitoring/defaults/main.yml`) and unpacked into `/opt/howl2go/helm-v4.3.1`. It isn't put on the `PATH`.
-- `monitoring/install.sh` runs when the committed `monitoring/` directory or the Helm version differs from the last install, recorded in `/opt/howl2go/monitoring-installed`, when the `monitoring` release isn't deployed, or when `GRAFANA_ADMIN_PASSWORD` differs from Grafana's current password. Each run of `install.sh` makes a new Helm revision, so a rerun of the same commit doesn't run it.
-- `GRAFANA_ADMIN_PASSWORD` must be set on the controller, like `GROQ_API_KEY`, and gives Grafana the same `admin` password on every reservation (at least 12 letters and digits; `monitoring/README.md` explains why). The play checks it before changing any host, whenever the server is in the run, and stops if it's missing or invalid. A changed value updates the Secret and restarts Grafana. It isn't logged: the playbook hands the password to `install.sh` on stdin, not in a command line, and hides the task's output, so if the install fails, rerun `monitoring/install.sh` on the server to see its error.
+- `monitoring/install.sh` runs when the committed `monitoring/` directory or the Helm version differs from the last install, recorded in `/opt/howl2go/monitoring-installed`, when the `monitoring` release isn't deployed, or when the Grafana password differs from Grafana's current password. Each run of `install.sh` makes a new Helm revision, so a rerun of the same commit doesn't run it.
+- The Grafana password is required, from `vault_grafana_admin_password` in the vault file or `GRAFANA_ADMIN_PASSWORD` on the controller, and gives Grafana the same `admin` password on every reservation (at least 12 letters and digits; `monitoring/README.md` explains why). The play checks it before changing any host, whenever the server is in the run, and stops if it's missing or invalid. A changed value updates the Secret and restarts Grafana. It isn't logged: the playbook hands the password to `install.sh` on stdin, not in a command line, and hides the task's output, so if the install fails, rerun `monitoring/install.sh` on the server to see its error.
 - The run then waits up to 3 minutes for every active Prometheus target to be up and fails otherwise, since a target that is down is data the release gate can't read.
 
 To reach Grafana from your machine, forward it over SSH (VCL only lets your machine reach port 22):
@@ -171,13 +207,7 @@ Then open http://localhost:3001 and log in as `admin`.
 The server also gets a GitHub Actions runner labelled only `deploy`, which the release workflows deploy from, since the CI runner can't reach the cluster's API:
 
 - Runner `2.338.2` is downloaded from `actions/runner`'s releases, checked against its SHA-256 (`roles/runner/defaults/main.yml`) and run by the `howl2go-runner` service as the `howl2go-runner` user, with a copy of the cluster's kubeconfig in that user's home.
-- To register it, set `GITHUB_ADMIN_TOKEN` on the controller to a token that can administer this repository's runners (for a fine-grained token, "Administration: read and write" on this repository), the same way as `GROQ_API_KEY`:
-
-  ```bash
-  read -rsp 'GitHub admin token: ' GITHUB_ADMIN_TOKEN; echo
-  export GITHUB_ADMIN_TOKEN
-  ```
-
+- To register it, put a token that can administer this repository's runners in the vault as `vault_github_admin_token` (or set `GITHUB_ADMIN_TOKEN`, which wins, as above). Make it a fine-grained token limited to this repository with only "Administration: read and write" and a short expiry, since anyone who opens the vault gets it. When it expires, make a new one and replace it with `ansible-vault edit`.
   The playbook uses it on the controller only, to ask GitHub for a one-hour registration token, which reaches `config.sh` on stdin. Neither is logged or put in a command line. The run then waits for the runner to show online in the repository. Without the token, the run skips registration and says so; a runner that is already registered keeps running.
 - Every reservation registers under the name `howl2go-deploy`. Before registering, the run deletes any runner with that name from the repository, which disconnects a previous reservation's runner that's still running, so jobs go only to the new server. `config.sh --replace` isn't used, because it keeps the old runner's session and the old server keeps taking the jobs. Two reservations provisioned at once would take it from each other.
 - Any branch's workflow can ask for the `deploy` label, so before each job a check (`roles/runner/files/check-job.sh`) fails every job that isn't `production.yml` from `main` or `release-branch.yml` from a `release/` branch. Anyone who can push a `release/` branch can still change what `release-branch.yml` runs there.

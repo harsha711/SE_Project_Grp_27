@@ -9,7 +9,7 @@ runner_dir: "{{ runner_home }}/actions-runner-{{ runner_version }}"
 # One name for every reservation, so registering a new one deletes the last reservation's runner first.
 runner_name: howl2go-deploy
 # Used on the controller only, to ask GitHub for a one-hour registration token; it never reaches a host.
-runner_admin_token: "{{ lookup('ansible.builtin.env', 'GITHUB_ADMIN_TOKEN') }}"
+runner_admin_token: "{{ github_admin_token }}"
 # owner/name, read from the controller's origin remote so it follows a fork or a renamed repository.
 # The last two parts of the URL, so an SSH host alias such as `github-ncsu:owner/name.git` works too.
 runner_repository: "{{ runner_origin.stdout | regex_replace('(\\.git)?/?$', '') | regex_replace('^.*[/:](?=[^/:]+/[^/:]+$)', '') }}"

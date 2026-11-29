@@ -1,3 +1,11 @@
 ---
 # Pinned so a dump is always restored by the same server version. The production backup CronJob uses it too.
 mongo_image: mongo:4.4.30@sha256:4be76f674fc4b27859816811b8baa3c51830eb1dbf4ca81a51e26b79edd662ef
+
+# The only place the three secrets are read. A non-empty environment variable on the controller wins over
+# deploy/ansible/vault.yml, which site.yml loads as howl2go_vault when it exists. Empty when neither has a value.
+groq_api_key: "{{ lookup('ansible.builtin.env', 'GROQ_API_KEY') or (howl2go_vault | default({})).vault_groq_api_key | default('', true) }}"
+# Required: site.yml checks it before changing any host
+grafana_admin_password: "{{ lookup('ansible.builtin.env', 'GRAFANA_ADMIN_PASSWORD') or (howl2go_vault | default({})).vault_grafana_admin_password | default('', true) }}"
+# Optional: without it the runner role registers no deploy runner
+github_admin_token: "{{ lookup('ansible.builtin.env', 'GITHUB_ADMIN_TOKEN') or (howl2go_vault | default({})).vault_github_admin_token | default('', true) }}"

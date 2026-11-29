@@ -17,6 +17,9 @@ spec:
         app.kubernetes.io/name: howl2go
         app.kubernetes.io/component: backend
         version: SET-BY-DEPLOY
+      annotations:
+        # deploy.sh sets the Secret's resourceVersion, so a changed Secret restarts the pods
+        howl2go/backend-secrets-version: "BACKEND-SECRETS-VERSION"
     spec:
       # Lets staging pull release images from the private registry (scripts/release/pull-secret.sh)
       imagePullSecrets:

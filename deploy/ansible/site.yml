@@ -37,14 +37,49 @@
           - staging_deployment_mode != 'experiment' or (groups['all'] | length == 1 and groups['db'] | default([]) | length == 0)
         fail_msg: Use dedicated Ubuntu 24.04 amd64 VCL VMs, with exactly one in the server group when there are several and at most one separate db host. Check mode is unsupported.
 
+    # Outside group_vars, which Ansible loads by itself, so the syntax check and CI need no vault password. Skipped
+    # when the run leaves the server out, since only the server's tasks use the secrets. Loaded under one name, so the
+    # file can't replace other variables.
+    - name: Load the Ansible Vault file
+      when: k3s_server_host in ansible_play_hosts_all and (playbook_dir ~ '/vault.yml') is exists
+      run_once: true
+      block:
+        # So a file left in plain text is noticed instead of working until someone commits it.
+        - name: Require the vault file to be encrypted
+          ansible.builtin.command:
+            argv: [grep, -q, '^\$ANSIBLE_VAULT;', "{{ playbook_dir }}/vault.yml"]
+          delegate_to: localhost
+          become: false
+          changed_when: false
+
+        - name: Decrypt the vault file
+          ansible.builtin.include_vars:
+            file: "{{ playbook_dir }}/vault.yml"
+            name: howl2go_vault
+          no_log: true
+      rescue:
+        - name: Stop without the vault
+          ansible.builtin.fail:
+            msg: deploy/ansible/vault.yml isn't encrypted, isn't valid YAML, or the vault password is missing or wrong. Pass --vault-password-file (see deploy/ansible/README.md). Nothing was changed.
+
     # The monitoring role needs it at the end of the run, so a missing value fails here, before any host changes.
     - name: Check GRAFANA_ADMIN_PASSWORD on the controller
       when: k3s_server_host in ansible_play_hosts_all
       run_once: true
       ansible.builtin.assert:
         that:
-          - lookup('ansible.builtin.env', 'GRAFANA_ADMIN_PASSWORD') is match('[A-Za-z0-9]{12,}\Z')
-        fail_msg: Set GRAFANA_ADMIN_PASSWORD on the controller to at least 12 letters and digits (see monitoring/README.md). Nothing was changed.
+          - grafana_admin_password is match('[A-Za-z0-9]{12,}\Z')
+        fail_msg: Set vault_grafana_admin_password in deploy/ansible/vault.yml, or GRAFANA_ADMIN_PASSWORD on the controller, to at least 12 letters and digits (see monitoring/README.md). Nothing was changed.
+        quiet: true
+
+    # The staging deploy reads one line, so a second one would be cut off there and kept in production.
+    - name: Check GROQ_API_KEY on the controller
+      when: k3s_server_host in ansible_play_hosts_all
+      run_once: true
+      ansible.builtin.assert:
+        that:
+          - groq_api_key is not search('[\r\n]')
+        fail_msg: The Groq key must be a single line without a line ending. Nothing was changed.
         quiet: true
 
     - name: Check for an existing experiment platform before changing it
@@ -208,7 +243,7 @@
               - 'IFS= read -r line || true; export GROQ_API_KEY="${line#key=}"; unset line; exec bash "$1"'
               - deploy
               - "{{ remote_root }}/{{ source_revision.stdout }}/deploy/staging/deploy.sh"
-            stdin: "key={{ lookup('ansible.builtin.env', 'GROQ_API_KEY') }}"
+            stdin: "key={{ groq_api_key }}"
           environment:
             KUBECONFIG: /etc/rancher/k3s/k3s.yaml
             PATH: "/usr/local/bin:{{ ansible_env.PATH }}"
@@ -218,7 +253,7 @@
             DEDICATED_EXPERIMENT_VM: "{{ 'true' if staging_deployment_mode == 'experiment' else 'false' }}"
             EXPECTED_CLUSTER_UID: "{{ expected_cluster_uid if expected_cluster_uid else (experiment_cluster.stdout | default('')) }}"
           register: deployment
-          changed_when: "deployment.stdout is search('(?m) (created|configured)$')"
+          changed_when: "deployment.stdout is search('(?m) (created|configured|patched)$')"
           no_log: true
 
         - name: Wait for the application rollouts

@@ -1,5 +1,8 @@
+import { readJsonBody } from "@/lib/readJsonBody";
+
 export async function POST(req: Request) {
-  const body = await req.json();
+  const body = await readJsonBody(req);
+  if (body instanceof Response) return body;
 
   const res = await fetch(`${process.env.BACKEND_URL}/api/food/recommend`, {
     method: "POST",

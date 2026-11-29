@@ -98,6 +98,13 @@ class RunnerRoleTests(unittest.TestCase):
         self.assertEqual(settings["ansible.builtin.copy"]["owner"], "root")
         env = next(i for i in settings["loop"] if i["name"] == ".env")["content"]
         self.assertIn("ACTIONS_RUNNER_HOOK_JOB_STARTED={{ runner_dir }}/check-job.sh", env)
+        # Without it every kubectl call in a job warns about the server's root-only K3s config directory
+        self.assertIn("K3S_CONFIG_FILE=/dev/null", env)
+
+    def test_a_restart_stops_the_old_listener(self):
+        unit = (ROLE / "templates/howl2go-runner.service.j2").read_text()
+        self.assertIn("Environment=RUNNER_MANUALLY_TRAP_SIG=1", unit)
+        self.assertIn("KillMode=mixed", unit)
 
     def test_the_repository_is_read_from_every_form_of_origin_remote(self):
         remotes = ["github-ncsu:octo/howl2go.git", "git@github.com:octo/howl2go.git", "https://github.com/octo/howl2go.git",
