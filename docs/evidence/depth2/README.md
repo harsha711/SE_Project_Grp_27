@@ -61,6 +61,16 @@ With faults on the live backend slot (10% errors, +600 ms) and steady traffic, a
 
 All of them cleared once the faults were removed and MongoDB was back. Two things this turned up are tracked separately: Prometheus can't reach node-exporter through the VCL firewall (#207, fixed by #210), and a backend pod that starts during a MongoDB outage crash-loops instead of waiting.
 
+## Releases through the workflow
+
+The runs above were started by hand. Once the deploy runner was registered, the same `release.sh` ran from `production.yml` on each merge into `main`:
+
+- [v0.6.1](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46049185241): the first release of both components through the workflow ([details](../final-release/README.md)).
+- [v0.7.0](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46225157719): cut by the Cut release workflow, and its [staging job](https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO/actions/runs/46223836510) passed. After the merge, the backend and then the frontend passed the gate before and after the switch: 1,517 and 1,487 backend requests, 1,409 and 1,412 frontend requests, no errors, p95 under 50 ms. v0.7.0 was published 27 minutes after the merge.
+
 ## Screenshots
 
-To add: the release blue/green dashboard for E1 (switch), E3 (slow candidate on preview) and E5 (switch and rollback), and the service overview with the password routes' p95.
+These are from a rebuilt cluster on 2026-11-27, where E1, E3 and E5 were repeated ([details](../final-release/README.md)). Times are EST.
+
+- [A healthy release, v0.6.1](../final-release/grafana-v061-production-release.png): the backend and then the frontend switch slots, each after its preview copy passed the gate under test traffic, with no errors.
+- [E3, then E5](../final-release/grafana-E5-rollback.png): the slow E3 candidate stays on preview with a core p95 near 1 s while users stay on green. The E5 candidate is then switched in, fails the live check, and users move back about two minutes later.
