@@ -112,6 +112,30 @@ k6 traffic and controlled failures test each release on staging, and larger stud
 | Spike and two-hour endurance                     | [ENDURANCE.md](app/docs/ENDURANCE.md)                                                                                                | By hand; [results](docs/evidence/endurance/2026-11-22-endurance.md)                                                               |
 | Failure and recovery evidence                    | [docs/evidence/](docs/evidence)                                                                                                      | [Pod recovery](docs/evidence/staging-checks/2026-11-20-backend-recovery.md), [manual experiments](docs/evidence/manual/README.md) |
 
+## Workflows
+
+All workflows are in [.github/workflows/](.github/workflows). Pull requests into `dev` run them too, and the path-filtered ones run only when their files change.
+
+| Workflow                                                                        | Runs on                                                            | What it does                                                                                                       |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| [Backend CI](.github/workflows/backend-ci.yml)                                  | Every pull request; push to `dev` or `main`                        | Backend lint and Jest tests against a throwaway MongoDB (`backend-test`, required)                                 |
+| [Frontend CI](.github/workflows/frontend-ci.yml)                                | Every pull request; push to `dev` or `main`                        | Frontend lint, Jest tests and production build (`frontend-test`, required)                                         |
+| [Static Analysis](.github/workflows/static-analysis.yml)                        | Every pull request; push to `dev` or `main`                        | Semgrep scan (`semgrep`, required)                                                                                 |
+| [Cut release](.github/workflows/cut-release.yml)                                | By hand, with a version                                            | Cuts `release/vX.Y.Z` from `dev` with [cut-release.sh](scripts/release/cut-release.sh)                             |
+| [Release branch](.github/workflows/release-branch.yml)                          | Push to `release/**`                                               | Reruns the checks, builds and scans images, deploys staging and runs the staging checks                            |
+| [Production release](.github/workflows/production.yml)                          | Push to `main` (the release merge); by hand                        | SLO-gated blue/green release of each changed component, with rollback                                              |
+| [Monitoring Rules](.github/workflows/monitoring-rules.yml)                      | Changes under `monitoring/`                                        | Unit tests for the Prometheus alert and SLI rules                                                                  |
+| [Release Scripts](.github/workflows/release-scripts.yml)                        | Changes to `scripts/release/`, `scripts/resilience/`, SLO settings | Tests the release scripts and the staging checks against local fixtures                                            |
+| [Ansible and staging deploy checks](.github/workflows/experiment-ci.yml)        | Changes under `deploy/ansible/` or `deploy/staging/`               | Playbook and shell syntax checks, and the playbook and deployment tests, without a cluster                         |
+| [Smoke tooling CI](.github/workflows/smoke-ci.yml)                              | Changes under `tests/k6/` or `scripts/performance/`                | Lints and tests the k6 smoke checks                                                                                |
+| [Performance tooling CI](.github/workflows/performance-ci.yml)                  | Changes to the baselines or `scripts/performance/`                 | Lints and tests the traffic profiles and measurement helpers                                                       |
+| [Capacity study contracts](.github/workflows/capacity-ci.yml)                   | Changes to the capacity and endurance scripts                      | Unit tests for the capacity, endurance and sampling scripts                                                        |
+| [Resilience planning CI](.github/workflows/resilience-ci.yml)                   | Changes under `scripts/resilience/`                                | Tests the read-only pod recovery planner ([README](scripts/resilience/README.md))                                  |
+| [Server SLI evidence CI](.github/workflows/server-sli-ci.yml)                   | Changes to `scripts/resilience/server_sli.py`                      | Tests the server-side SLO checks ([SERVER-SLI.md](scripts/resilience/SERVER-SLI.md))                               |
+| [Manual staging capacity and endurance](.github/workflows/manual-endurance.yml) | By hand                                                            | Plans, or runs on a dedicated staging window, the endurance study ([guide](app/docs/MANUAL-ENDURANCE-WORKFLOW.md)) |
+
+[Dependabot](.github/dependabot.yml) opens weekly update pull requests into `dev` for both apps' npm packages and the GitHub Actions, so they pass the same checks.
+
 ## Using the pipeline
 
 | To                              | Do                                                                                                                       | Details                                                                             |
@@ -136,9 +160,10 @@ k6 traffic and controlled failures test each release on staging, and larger stud
 ## Tests
 
 ```bash
-# Backend, from the repository root
+# Backend, from the repository root. USE_MEMORY_DB=true runs against a throwaway
+# in-memory MongoDB; without it the tests use MONGODB_URI from .env and delete its data
 cd app/Howl2Go_backend
-npm test
+USE_MEMORY_DB=true CI=true npm test
 
 # Frontend, from the repository root
 cd app/Howl2Go_frontend
@@ -199,8 +224,9 @@ Needs Node.js 22.23.5 (`.nvmrc`; `nvm use` picks it up), npm 10, a MongoDB datab
 git clone https://github.com/hpuvvad_ncstate/CSC-519-Project-HOWL2GO.git
 cd CSC-519-Project-HOWL2GO/app/Howl2Go_backend
 npm install
-echo "GROQ_API_KEY=your_groq_api_key" > .env
-echo "MONGODB_URI=your_mongodb_connection_string" >> .env
+cp .env.example .env
+# Edit .env: set MONGODB_URI and GROQ_API_KEY, and replace JWT_SECRET,
+# JWT_REFRESH_SECRET and SESSION_SECRET with random strings of 32+ characters
 npm run import:fastfood
 npm run dev
 
@@ -210,21 +236,25 @@ npm install
 npm run dev
 ```
 
-Then open **http://localhost:3000**. The [developer setup guide](app/docs/DEVELOPER_SETUP.md) has the details, and `deploy/local/k3d-up.sh` starts a local k3d cluster for the deployment files.
+Then open **http://localhost:3000**. Sign-up and login fail with a server error until `JWT_SECRET` is set. The [developer setup guide](app/docs/DEVELOPER_SETUP.md) has the details, and `deploy/local/k3d-up.sh` starts a local k3d cluster for the deployment files.
 
 ### Documentation
 
-| Document                                           | Description                                                               |
-| -------------------------------------------------- | ------------------------------------------------------------------------- |
-| [Continuous Integration](app/docs/CI.md)           | Branch triggers, quality gates, runner requirements, and local checks     |
-| [Releasing to production](app/docs/RELEASE.md)     | From a release branch to production, the release workflow, and going back |
-| [VCL provisioning](deploy/ansible/README.md)       | Ansible provisioning, repeat runs and validation                          |
-| [Monitoring](monitoring/README.md)                 | Prometheus, Grafana, alerts and SLOs                                      |
-| [k6 Smoke Tests](tests/k6/README.md)               | Configurable frontend/backend smoke checks and release-gate interface     |
-| [Getting Started](app/docs/GETTING_STARTED.md)     | Complete user guide with search examples                                  |
-| [Developer Setup](app/docs/DEVELOPER_SETUP.md)     | Development environment setup                                             |
-| [API Documentation](app/docs/API_DOCUMENTATION.md) | REST API reference                                                        |
-| [Features](app/docs/FEATURES.md)                   | Complete feature catalog                                                  |
+| Document                                                                                | Description                                                               |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| [Continuous Integration](app/docs/CI.md)                                                | Branch triggers, quality gates, runner requirements, and local checks     |
+| [Releasing to production](app/docs/RELEASE.md)                                          | From a release branch to production, the release workflow, and going back |
+| [VCL provisioning](deploy/ansible/README.md)                                            | Ansible provisioning, repeat runs and validation                          |
+| [Monitoring](monitoring/README.md)                                                      | Prometheus, Grafana, alerts and SLOs                                      |
+| [k6 Smoke Tests](tests/k6/README.md)                                                    | Configurable frontend/backend smoke checks and release-gate interface     |
+| [Getting Started](app/docs/GETTING_STARTED.md)                                          | Complete user guide with search examples                                  |
+| [Developer Setup](app/docs/DEVELOPER_SETUP.md)                                          | Development environment setup                                             |
+| [API Documentation](app/docs/API_DOCUMENTATION.md)                                      | REST API reference                                                        |
+| [Features](app/docs/FEATURES.md)                                                        | Complete feature catalog                                                  |
+| [Testing Guide](app/docs/TESTING_GUIDE.md)                                              | How the backend and frontend tests are organised and run                  |
+| [Git hooks](app/docs/PRE-COMMIT-HOOKS.md)                                               | The Husky pre-commit and post-commit hooks                                |
+| [Database Schema](app/docs/DATABASE_SCHEMA.md)                                          | MongoDB collections and fields                                            |
+| [Backend](app/Howl2Go_backend/README.md) and [frontend](app/Howl2Go_frontend/README.md) | Each app's own README                                                     |
 
 ## Contributing
 
